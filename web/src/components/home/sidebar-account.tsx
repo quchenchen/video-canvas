@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Cable, User } from "lucide-react";
+import { Cable, Terminal, User } from "lucide-react";
 import { useNavigate } from "react-router";
 
 import { NavUser } from "@/components/admin-ui/nav-user";
@@ -37,6 +37,11 @@ export function SidebarAccount({ children }: { children?: ReactNode }) {
       <DropdownMenuItem onClick={() => navigate("/mcp")}>
         <Cable />
         我的 MCP 接入
+      </DropdownMenuItem>
+      {/* 命令行是独立于 MCP 的另一条接入方式，安装说明在自己那页 */}
+      <DropdownMenuItem onClick={() => navigate("/cli")}>
+        <Terminal />
+        命令行（CLI）
       </DropdownMenuItem>
       {children}
     </NavUser>
