@@ -8,7 +8,10 @@ import (
 	"strings"
 )
 
-const maxPrice = 1_000_000
+// maxPrice 是单价的整数积分上限（积分 / 百万 Token）。
+// 积分基准按 1 元 = 10000 积分、汇率约 6.66 折算时，上游 $50/百万 Token 的模型
+// 折合 333 万积分，原来的 100 万上限会把这类高价模型直接拦死。
+const maxPrice = 10_000_000
 
 // validatePricing 校验 pricing，问题的路径以 "pricing" 开头。能力（capabilities）已先校验过。
 func validatePricing(kind string, c *Capabilities, p *Pricing, enabled bool, issues *[]Issue) {

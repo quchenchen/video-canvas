@@ -538,7 +538,7 @@ func TestParseModel_定价规则(t *testing.T) {
 		{"计费方式非法", func(m map[string]any) { mcPricing(m)["billing"] = "monthly" }, "pricing.billing", "per_call"},
 		{"按秒计费需要 duration 参数", func(m map[string]any) { delete(mcParams(m), "duration") }, "pricing.billing", "duration"},
 		{"默认价为 0", func(m map[string]any) { mcPricing(m)["per_second"] = 0 }, "pricing.per_second", "大于 0"},
-		{"价格超过上限", func(m map[string]any) { mcPricing(m)["per_second"] = 1000001 }, "pricing.per_second", "1000000"},
+		{"价格超过上限", func(m map[string]any) { mcPricing(m)["per_second"] = 10000001 }, "pricing.per_second", "10000000"},
 		{"按次计费默认价为 0", func(m map[string]any) { m["pricing"] = map[string]any{"billing": "per_call"} }, "pricing.unit", "大于 0"},
 		{"视频不能按 Token 计费", func(m map[string]any) {
 			m["pricing"] = map[string]any{"billing": "token", "token": map[string]any{"in": 1, "out": 1}}
