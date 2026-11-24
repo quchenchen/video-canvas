@@ -86,10 +86,24 @@ export function boardLine(shots: number, ratio: string, lang: PromptLang = "zh")
   );
 }
 
-/** 【时间轴】里一个镜头行：「0-3秒：」「6-9.5秒：」开头 */
-const SHOT_RE = /^\s*\d+(?:\.\d+)?\s*[-–~]\s*\d+(?:\.\d+)?\s*秒\s*[:：]\s*(.*)$/;
+/** 【时间轴】里一个镜头的开头：「0-3秒：」「6-9.5秒：」。不锚行首：模型有时把几个镜头连写成一段 */
+const SHOT_HEAD = /\d+(?:\.\d+)?\s*[-–~]\s*\d+(?:\.\d+)?\s*秒\s*[:：]/;
 /** 不画进宫格的句子：台词、对白、声音 */
 const SPOKEN_RE = /^(台词|对白|声音|音效|环境声)/;
+
+/** 取【时间轴】整段正文（到下一个分栏为止）；标题后面紧跟的内容也算进来 */
+function timelineBody(prompt: string): string {
+  const lines = prompt.split("\n");
+  const start = lines.findIndex((line) => line.trim().startsWith("【时间轴】"));
+  if (start < 0) return "";
+  const head = lines[start].trim().slice("【时间轴】".length).trim();
+  const body: string[] = head ? [head] : [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim().startsWith("【")) break;
+    body.push(line);
+  }
+  return body.join("\n");
+}
 
 /** 取某个分栏（【名】开头那一行）冒号后的正文；没有为空串 */
 function section(prompt: string, name: string): string {
@@ -117,14 +131,13 @@ function visual(text: string): string {
  * 没有时间轴分栏为空数组。
  */
 export function shotLines(prompt: string): string[] {
-  const lines = prompt.split("\n");
-  const start = lines.findIndex((line) => line.trim().startsWith("【时间轴】"));
-  if (start < 0) return [];
+  const body = timelineBody(prompt);
   const out: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (line.trim().startsWith("【")) break;
-    const match = line.match(SHOT_RE);
-    if (match) out.push(visual(match[1]));
+  // 按镜头开头切，不能只按行拆：模型可能把几个镜头连写成一段
+  for (const part of body.split(new RegExp(`(?=${SHOT_HEAD.source})`))) {
+    const text = part.trim();
+    if (!SHOT_HEAD.test(text)) continue;
+    out.push(visual(text.replace(SHOT_HEAD, "")));
   }
   return out;
 }

@@ -6,30 +6,23 @@ import (
 	"strings"
 )
 
-// boardShotRE 是【时间轴】里一个镜头行：「0-3秒：」「6-9.5秒：」开头，要和前端 shotLines 保持一致。
-var boardShotRE = regexp.MustCompile(`^\s*\d+(?:\.\d+)?\s*[-–~]\s*\d+(?:\.\d+)?\s*秒\s*[:：]`)
+// boardShotRE 是【时间轴】里一个镜头的开头：「0-3秒：」「6-9.5秒：」。不锚行首：
+// 模型有时把几个镜头连写在一段里，甚至接在【时间轴】标题后面，按行数会数成 0。
+var boardShotRE = regexp.MustCompile(`\d+(?:\.\d+)?\s*[-–~]\s*\d+(?:\.\d+)?\s*秒\s*[:：]`)
 
 // BoardShotCount 数片段原稿【时间轴】里的镜头数；没有时间轴为 0。
 func BoardShotCount(prompt string) int {
-	in := false
-	n := 0
-	for _, line := range strings.Split(prompt, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "【时间轴】") {
-			in = true
-			continue
-		}
-		if !in {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "【") {
-			break
-		}
-		if boardShotRE.MatchString(line) {
-			n++
-		}
+	const head = "【时间轴】"
+	i := strings.Index(prompt, head)
+	if i < 0 {
+		return 0
 	}
-	return n
+	rest := prompt[i+len(head):]
+	// 时间轴到下一个分栏为止，后面的时间词不算镜头
+	if end := strings.Index(rest, "【"); end >= 0 {
+		rest = rest[:end]
+	}
+	return len(boardShotRE.FindAllString(rest, -1))
 }
 
 // BoardLayout 按镜头数选宫格（整图 16:9 横版）：1–4 镜 2x2；5–6 镜 3x2；7 镜以上 3x3；识别不到镜头也是 2x2。要和前端 boardLayout 一致。
