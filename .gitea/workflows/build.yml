@@ -26,7 +26,18 @@ jobs:
     runs-on: linux
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      # 2.88 出不去 GitHub：checkout@v4 会按 GITHUB_SERVER_URL(https://github.com) 拉代码，
+      # HTTPS 无响应，卡到超时后整个 job 被 kill（exit 137）。改从 ci_default 内网的 gitea 拉，
+      # 私有仓库要带 token（Gitea 给每个 job 注入 GITEA_TOKEN）。
+      - name: 检出代码
+        run: |
+          set -e
+          if [ -z "${GITEA_TOKEN}" ]; then echo "缺少 GITEA_TOKEN，无法拉取私有仓库"; exit 1; fi
+          git init -q .
+          git remote add origin "http://oauth2:${GITEA_TOKEN}@gitea:3000/quchenchen/video-canvas.git"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+          echo "head=$(git rev-parse --short HEAD)"
 
       - name: 计算 tag
         # tag 形如 0.7.2-202611241530-abc1234，registry 的保留策略按 tag 名倒序取最近 N 个
