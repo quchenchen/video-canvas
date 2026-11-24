@@ -27,14 +27,17 @@ jobs:
     timeout-minutes: 40
     steps:
       # 2.88 出不去 GitHub：checkout@v4 会按 GITHUB_SERVER_URL(https://github.com) 拉代码，
-      # HTTPS 无响应，卡到超时后整个 job 被 kill（exit 137）。改从 ci_default 内网的 gitea 拉，
-      # 私有仓库要带 token（Gitea 给每个 job 注入 GITEA_TOKEN）。
+      # HTTPS 无响应，卡到超时后整个 job 被 kill（exit 137）。改从 ci_default 内网的 gitea 拉。
+      # 私有仓库要认证：Gitea 的令牌不是普通 env，必须从 secrets.GITEA_TOKEN 显式取。
       - name: 检出代码
+        env:
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
         run: |
           set -e
-          if [ -z "${GITEA_TOKEN}" ]; then echo "缺少 GITEA_TOKEN，无法拉取私有仓库"; exit 1; fi
+          if [ -z "${TOKEN}" ]; then echo "GITEA_TOKEN 为空，无法拉取私有仓库"; exit 1; fi
           git init -q .
-          git remote add origin "http://oauth2:${GITEA_TOKEN}@gitea:3000/quchenchen/video-canvas.git"
+          git remote remove origin >/dev/null 2>&1 || true
+          git remote add origin "http://oauth2:${TOKEN}@gitea:3000/quchenchen/video-canvas.git"
           git fetch -q --depth 1 origin "${GITHUB_SHA}"
           git checkout -q FETCH_HEAD
           echo "head=$(git rev-parse --short HEAD)"
