@@ -35,7 +35,8 @@ fail() { echo "[错误] $*" >&2; exit 1; }
 [ -f "$DIR/docker-compose.yml" ] || fail "部署目录缺 docker-compose.yml：$DIR"
 [ -f "$DIR/docker-compose.override.yml" ] || fail "部署目录缺 docker-compose.override.yml：$DIR"
 
-env_value() { grep -E "^$1=" "$DIR/.env" | head -1 | cut -d= -f2-; }
+# .env 里没有这个键时返回空串而不是非零（set -e 会因此静默退出）
+env_value() { grep -E "^$1=" "$DIR/.env" | head -1 | cut -d= -f2- || true; }
 
 set_tag() {
   if grep -qE '^IMAGE_TAG=' "$DIR/.env"; then

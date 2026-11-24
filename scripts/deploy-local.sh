@@ -46,7 +46,8 @@ fail() { echo "[错误] $*" >&2; exit 1; }
 [ -d "$SRC/.git" ] || fail "源码目录不是 git 仓库：$SRC"
 command -v docker >/dev/null || fail "未找到 docker"
 
-env_value() { grep -E "^$1=" "$DIR/.env" | head -1 | cut -d= -f2-; }
+# .env 里没有这个键时返回空串而不是非零（set -e 会因此静默退出）
+env_value() { grep -E "^$1=" "$DIR/.env" | head -1 | cut -d= -f2- || true; }
 
 # ---------- 1. 更新源码 ----------
 say "更新源码 $SRC（$BRANCH）"
