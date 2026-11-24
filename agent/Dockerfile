@@ -6,7 +6,9 @@
 FROM node:22-alpine AS build
 WORKDIR /rt
 COPY package.json package-lock.json ./
-RUN npm ci
+# 包源：默认官方 registry；国内构建传 --build-arg NPM_REGISTRY=https://registry.npmmirror.com
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN npm ci --registry="${NPM_REGISTRY}"
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build && test -f dist/serve.js
@@ -15,7 +17,8 @@ RUN npm run build && test -f dist/serve.js
 FROM node:22-alpine AS deps
 WORKDIR /rt
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN npm ci --omit=dev --registry="${NPM_REGISTRY}"
 
 FROM alpine:3.22
 WORKDIR /app

@@ -18,6 +18,9 @@ BRANCH="local/0.7.2"
 BACKUP=true
 KEEP_TAGS=3
 TIMEOUT=420
+# 构建时的包源：国内服务器默认走镜像，官方源经常拉不动（proxy.golang.org 直接超时）
+GOPROXY="${VC_GOPROXY:-https://goproxy.cn,direct}"
+NPM_REGISTRY="${VC_NPM_REGISTRY:-https://registry.npmmirror.com}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -56,15 +59,16 @@ say "提交 $COMMIT，新 tag $NEW_TAG（当前 $OLD_TAG）"
 # ---------- 2. 构建 ----------
 build() {
   local tag="$1"
+  local mirrors=(--build-arg "GOPROXY=$GOPROXY" --build-arg "NPM_REGISTRY=$NPM_REGISTRY")
   ( cd "$SRC"
-    say "构建 backend:$tag"
+    say "构建 backend:$tag（GOPROXY=$GOPROXY）"
     docker build -f backend/Dockerfile -t "video-canvas-backend:$tag" \
       --build-arg VERSION="$VERSION" --build-arg COMMIT="$COMMIT" \
-      --build-arg BUILDTIME="$(date -u +%FT%TZ)" . >/dev/null
-    say "构建 web:$tag"
-    docker build -f web/Dockerfile -t "video-canvas-web:$tag" . >/dev/null
-    say "构建 agent:$tag"
-    docker build -f agent/Dockerfile -t "video-canvas-agent:$tag" . >/dev/null
+      --build-arg BUILDTIME="$(date -u +%FT%TZ)" "${mirrors[@]}" . >/dev/null
+    say "构建 web:$tag（registry=$NPM_REGISTRY）"
+    docker build -f web/Dockerfile -t "video-canvas-web:$tag" "${mirrors[@]}" . >/dev/null
+    say "构建 agent:$tag（registry=$NPM_REGISTRY）"
+    docker build -f agent/Dockerfile -t "video-canvas-agent:$tag" "${mirrors[@]}" . >/dev/null
   )
 }
 build "$NEW_TAG" || fail "镜像构建失败，线上仍是 $OLD_TAG，未做任何切换"

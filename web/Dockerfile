@@ -4,7 +4,9 @@ FROM --platform=$BUILDPLATFORM oven/bun:1.3 AS build
 
 WORKDIR /app
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile
+# 包源：默认官方 registry；国内构建传 --build-arg NPM_REGISTRY=https://registry.npmmirror.com
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN bun install --frozen-lockfile --registry "${NPM_REGISTRY}"
 
 COPY . .
 ARG VITE_API_BASE_URL=/api/v1

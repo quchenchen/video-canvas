@@ -4,6 +4,11 @@
 
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS build
 
+# 模块源：默认官方代理；国内构建传 --build-arg GOPROXY=https://goproxy.cn,direct，
+# 否则 proxy.golang.org 不通时会卡在 go mod download（表现为构建长时间无输出）
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+
 WORKDIR /src
 
 COPY backend/go.mod backend/go.sum ./
