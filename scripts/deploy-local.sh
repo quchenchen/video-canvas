@@ -21,7 +21,7 @@ TIMEOUT=420
 # 构建时的包源：国内服务器默认走镜像，官方源经常拉不动（proxy.golang.org 直接超时）
 GOPROXY="${VC_GOPROXY:-https://goproxy.cn,direct}"
 NPM_REGISTRY="${VC_NPM_REGISTRY:-https://registry.npmmirror.com}"
-APK_MIRROR="${VC_APK_MIRROR:-mirrors.aliyun.com/alpine}"
+APK_MIRROR="${VC_APK_MIRROR:-mirrors.aliyun.com}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -63,13 +63,15 @@ build() {
   local mirrors=(--build-arg "GOPROXY=$GOPROXY" --build-arg "NPM_REGISTRY=$NPM_REGISTRY" --build-arg "APK_MIRROR=$APK_MIRROR")
   ( cd "$SRC"
     say "构建 backend:$tag（GOPROXY=$GOPROXY apk=$APK_MIRROR）"
+    # backend 的 Dockerfile 读 backend/ 下的 go.mod，上下文是仓库根
     docker build -f backend/Dockerfile -t "video-canvas-backend:$tag" \
       --build-arg VERSION="$VERSION" --build-arg COMMIT="$COMMIT" \
       --build-arg BUILDTIME="$(date -u +%FT%TZ)" "${mirrors[@]}" . >/dev/null
     say "构建 web:$tag（registry=$NPM_REGISTRY）"
-    docker build -f web/Dockerfile -t "video-canvas-web:$tag" "${mirrors[@]}" . >/dev/null
+    # web / agent 的 Dockerfile 从上下文根读 package.json，上下文各自是子目录
+    docker build -f web/Dockerfile -t "video-canvas-web:$tag" "${mirrors[@]}" web >/dev/null
     say "构建 agent:$tag（registry=$NPM_REGISTRY）"
-    docker build -f agent/Dockerfile -t "video-canvas-agent:$tag" "${mirrors[@]}" . >/dev/null
+    docker build -f agent/Dockerfile -t "video-canvas-agent:$tag" "${mirrors[@]}" agent >/dev/null
   )
 }
 build "$NEW_TAG" || fail "镜像构建失败，线上仍是 $OLD_TAG，未做任何切换"

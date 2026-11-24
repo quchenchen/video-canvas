@@ -27,7 +27,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 
 FROM alpine:3.22
 
-# Alpine 源：默认官方 CDN；国内构建传 --build-arg APK_MIRROR=mirrors.aliyun.com/alpine
+# Alpine 源：默认官方 CDN；国内构建传 --build-arg APK_MIRROR=mirrors.aliyun.com
 # 官方 CDN 在国内经常连不上，apk 会静默卡在 “Installing …” 上很久
 ARG APK_MIRROR=dl-cdn.alpinelinux.org
 

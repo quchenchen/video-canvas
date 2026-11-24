@@ -22,7 +22,7 @@ RUN npm ci --omit=dev --registry="${NPM_REGISTRY}"
 
 FROM alpine:3.22
 WORKDIR /app
-# Alpine 源：默认官方 CDN；国内构建传 --build-arg APK_MIRROR=mirrors.aliyun.com/alpine
+# Alpine 源：默认官方 CDN；国内构建传 --build-arg APK_MIRROR=mirrors.aliyun.com
 ARG APK_MIRROR=dl-cdn.alpinelinux.org
 # node 二进制取自官方镜像（alpine 仓库里的版本可能低于 pi 要求的 22.19）；它动态链接 libstdc++。运行镜像里没有 npm
 RUN sed -i "s|dl-cdn.alpinelinux.org|${APK_MIRROR}|g" /etc/apk/repositories \
