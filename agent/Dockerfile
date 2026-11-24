@@ -22,8 +22,11 @@ RUN npm ci --omit=dev --registry="${NPM_REGISTRY}"
 
 FROM alpine:3.22
 WORKDIR /app
+# Alpine 源：默认官方 CDN；国内构建传 --build-arg APK_MIRROR=mirrors.aliyun.com/alpine
+ARG APK_MIRROR=dl-cdn.alpinelinux.org
 # node 二进制取自官方镜像（alpine 仓库里的版本可能低于 pi 要求的 22.19）；它动态链接 libstdc++。运行镜像里没有 npm
-RUN apk add --no-cache libstdc++ && addgroup -S app && adduser -S -G app app \
+RUN sed -i "s|dl-cdn.alpinelinux.org|${APK_MIRROR}|g" /etc/apk/repositories \
+    && apk add --no-cache libstdc++ && addgroup -S app && adduser -S -G app app \
     # 数据目录：挂命名卷时 Docker 会按镜像里这个目录的属主初始化卷，不预先建好卷就归 root、服务（app 用户）写不进去
     && mkdir -p /data && chown app:app /data
 COPY --from=node:22-alpine /usr/local/bin/node /usr/local/bin/node

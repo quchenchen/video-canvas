@@ -27,9 +27,14 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 
 FROM alpine:3.22
 
+# Alpine 源：默认官方 CDN；国内构建传 --build-arg APK_MIRROR=mirrors.aliyun.com/alpine
+# 官方 CDN 在国内经常连不上，apk 会静默卡在 “Installing …” 上很久
+ARG APK_MIRROR=dl-cdn.alpinelinux.org
+
 WORKDIR /app
 # 画布 Agent 看视频、截帧需要 ffmpeg / ffprobe（抽帧由 backend 做，Agent 服务不联网也不碰素材）。
-RUN apk add --no-cache ffmpeg && addgroup -S app && adduser -S -G app app
+RUN sed -i "s|dl-cdn.alpinelinux.org|${APK_MIRROR}|g" /etc/apk/repositories \
+    && apk add --no-cache ffmpeg && addgroup -S app && adduser -S -G app app
 COPY --from=build /out/server /app/server
 COPY --from=build /src/configs/config.yaml /app/configs/config.yaml
 # /run/plugin-runner 是 backend 与 plugin-runner 容器共享 Unix socket 的卷挂载点，首次挂载时命名卷继承这里的属主

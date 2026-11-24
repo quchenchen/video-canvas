@@ -21,6 +21,7 @@ TIMEOUT=420
 # 构建时的包源：国内服务器默认走镜像，官方源经常拉不动（proxy.golang.org 直接超时）
 GOPROXY="${VC_GOPROXY:-https://goproxy.cn,direct}"
 NPM_REGISTRY="${VC_NPM_REGISTRY:-https://registry.npmmirror.com}"
+APK_MIRROR="${VC_APK_MIRROR:-mirrors.aliyun.com/alpine}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -59,9 +60,9 @@ say "提交 $COMMIT，新 tag $NEW_TAG（当前 $OLD_TAG）"
 # ---------- 2. 构建 ----------
 build() {
   local tag="$1"
-  local mirrors=(--build-arg "GOPROXY=$GOPROXY" --build-arg "NPM_REGISTRY=$NPM_REGISTRY")
+  local mirrors=(--build-arg "GOPROXY=$GOPROXY" --build-arg "NPM_REGISTRY=$NPM_REGISTRY" --build-arg "APK_MIRROR=$APK_MIRROR")
   ( cd "$SRC"
-    say "构建 backend:$tag（GOPROXY=$GOPROXY）"
+    say "构建 backend:$tag（GOPROXY=$GOPROXY apk=$APK_MIRROR）"
     docker build -f backend/Dockerfile -t "video-canvas-backend:$tag" \
       --build-arg VERSION="$VERSION" --build-arg COMMIT="$COMMIT" \
       --build-arg BUILDTIME="$(date -u +%FT%TZ)" "${mirrors[@]}" . >/dev/null
