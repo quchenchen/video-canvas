@@ -68,12 +68,12 @@ build() {
     # backend 的 Dockerfile 读 backend/ 下的 go.mod，上下文是仓库根
     docker build -f backend/Dockerfile -t "video-canvas-backend:$tag" \
       --build-arg VERSION="$VERSION" --build-arg COMMIT="$COMMIT" \
-      --build-arg BUILDTIME="$(date -u +%FT%TZ)" "${mirrors[@]}" . >/dev/null
+      --build-arg BUILDTIME="$(date -u +%FT%TZ)" "${mirrors[@]}" . >/dev/null || return 1
     say "构建 web:$tag（registry=$NPM_REGISTRY）"
     # web / agent 的 Dockerfile 从上下文根读 package.json，上下文各自是子目录
-    docker build -f web/Dockerfile -t "video-canvas-web:$tag" "${mirrors[@]}" web >/dev/null
+    docker build -f web/Dockerfile -t "video-canvas-web:$tag" "${mirrors[@]}" web >/dev/null || return 1
     say "构建 agent:$tag（registry=$NPM_REGISTRY）"
-    docker build -f agent/Dockerfile -t "video-canvas-agent:$tag" "${mirrors[@]}" agent >/dev/null
+    docker build -f agent/Dockerfile -t "video-canvas-agent:$tag" "${mirrors[@]}" agent >/dev/null || return 1
   )
 }
 build "$NEW_TAG" || fail "镜像构建失败，线上仍是 $OLD_TAG，未做任何切换"
