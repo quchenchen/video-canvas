@@ -1,0 +1,86 @@
+name: build-images
+
+# 在 2.88 的 act_runner 上构建三个镜像并推到自建 registry。
+# 部署不在这里做：8.130 侧用 scripts/deploy-pull.sh 拉取 + 切 tag + 健康检查 + 回退。
+on:
+  push:
+    branches:
+      - local/0.7.2
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - ".workbuddy/**"
+  workflow_dispatch:
+
+concurrency:
+  group: build-images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: registry.igeewa.com
+  PROJECT: video-canvas
+
+jobs:
+  build:
+    runs-on: linux
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 计算 tag
+        # tag 形如 0.7.2-202611241530-abc1234，registry 的保留策略按 tag 名倒序取最近 N 个
+        run: |
+          set -e
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          TAG="${VERSION}-$(date +%Y%m%d%H%M)-$(printf '%s' "${GITHUB_SHA}" | cut -c1-7)"
+          echo "TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "${TAG}" > /tmp/vc-tag
+          echo "tag=${TAG}"
+
+      - name: 登录 registry
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -e
+          echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+
+      - name: 构建 backend
+        run: |
+          set -e
+          TAG="$(cat /tmp/vc-tag)"
+          docker build -f backend/Dockerfile \
+            --build-arg VERSION="$TAG" \
+            --build-arg COMMIT="${GITHUB_SHA}" \
+            --build-arg BUILDTIME="$(date -u +%FT%TZ)" \
+            --build-arg GOPROXY=https://goproxy.cn,direct \
+            --build-arg APK_MIRROR=mirrors.aliyun.com \
+            -t "$REGISTRY/$PROJECT/backend:$TAG" .
+
+      - name: 构建 web
+        run: |
+          set -e
+          TAG="$(cat /tmp/vc-tag)"
+          docker build -f web/Dockerfile \
+            --build-arg VITE_API_BASE_URL=/api/v1 \
+            --build-arg NPM_REGISTRY=https://registry.npmmirror.com \
+            --build-arg BUN_INSTALL_FLAGS=--ignore-scripts \
+            -t "$REGISTRY/$PROJECT/web:$TAG" web
+
+      - name: 构建 agent
+        run: |
+          set -e
+          TAG="$(cat /tmp/vc-tag)"
+          docker build -f agent/Dockerfile \
+            --build-arg NPM_REGISTRY=https://registry.npmmirror.com \
+            --build-arg APK_MIRROR=mirrors.aliyun.com \
+            -t "$REGISTRY/$PROJECT/agent:$TAG" agent
+
+      - name: 推送
+        run: |
+          set -e
+          TAG="$(cat /tmp/vc-tag)"
+          for svc in backend web agent; do
+            docker push "$REGISTRY/$PROJECT/$svc:$TAG"
+          done
+          echo "已推送 tag=${TAG}"
