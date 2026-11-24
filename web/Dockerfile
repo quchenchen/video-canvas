@@ -6,7 +6,11 @@ WORKDIR /app
 COPY package.json bun.lock ./
 # 包源：默认官方 registry；国内构建传 --build-arg NPM_REGISTRY=https://registry.npmmirror.com
 ARG NPM_REGISTRY=https://registry.npmjs.org
-RUN bun install --frozen-lockfile --registry "${NPM_REGISTRY}"
+# 额外的安装参数：默认空（与本地开发一致）。国内构建可传 --ignore-scripts，
+# 绕开 fabric 的可选依赖 canvas 的 install 脚本——它要下 GitHub 上的预编译包，
+# 下不到就退回 node-gyp 现场编译，构建机上既没编译工具也会卡很久；浏览器构建用不到它
+ARG BUN_INSTALL_FLAGS=
+RUN bun install --frozen-lockfile --registry "${NPM_REGISTRY}" ${BUN_INSTALL_FLAGS}
 
 COPY . .
 ARG VITE_API_BASE_URL=/api/v1

@@ -22,6 +22,8 @@ TIMEOUT=420
 GOPROXY="${VC_GOPROXY:-https://goproxy.cn,direct}"
 NPM_REGISTRY="${VC_NPM_REGISTRY:-https://registry.npmmirror.com}"
 APK_MIRROR="${VC_APK_MIRROR:-mirrors.aliyun.com}"
+# web 安装参数：--ignore-scripts 绕开可选依赖 canvas 的 GitHub 预编译包下载（国内下不到）
+BUN_FLAGS="${VC_BUN_FLAGS---ignore-scripts}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -60,7 +62,7 @@ say "提交 $COMMIT，新 tag $NEW_TAG（当前 $OLD_TAG）"
 # ---------- 2. 构建 ----------
 build() {
   local tag="$1"
-  local mirrors=(--build-arg "GOPROXY=$GOPROXY" --build-arg "NPM_REGISTRY=$NPM_REGISTRY" --build-arg "APK_MIRROR=$APK_MIRROR")
+  local mirrors=(--build-arg "GOPROXY=$GOPROXY" --build-arg "NPM_REGISTRY=$NPM_REGISTRY" --build-arg "APK_MIRROR=$APK_MIRROR" --build-arg "BUN_INSTALL_FLAGS=$BUN_FLAGS")
   ( cd "$SRC"
     say "构建 backend:$tag（GOPROXY=$GOPROXY apk=$APK_MIRROR）"
     # backend 的 Dockerfile 读 backend/ 下的 go.mod，上下文是仓库根
