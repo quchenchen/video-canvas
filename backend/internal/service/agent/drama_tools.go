@@ -152,14 +152,20 @@ func (b *AgentBridge) dramaDirect(ctx context.Context, tc *toolCall, kind string
 	return &toolOut{content: content, summary: p.Title, terminate: true}, nil
 }
 
+// externalDramaKeyBit 是外部幂等键的标记位。approval_id 落 PG bigint（有符号 64 位），
+// 置最高位（1<<63）会让值超过 int64 上限、编码直接失败，所以标记放在第 62 位；
+// 自增审批 ID 远小于 2^62，两者仍然不会相撞。
+const externalDramaKeyBit uint64 = 1 << 62
+
 // externalDramaKey 把外部工具调用 ID 折成 createAgentJob 需要的幂等键。
 //
 // 短剧服务要求审批 ID 非零，并把它当幂等键：同一次审批重放不会重复建任务、重复扣积分。
-// 外部接入没有审批单，用调用 ID 派生一个，最高位置 1 以免与自增审批 ID 相撞。
+// 外部接入没有审批单，用调用 ID 派生一个，标记位置 1 以免与自增审批 ID 相撞。
 // 注意它挡的是「同一次调用被内部重放」，不是「客户端主动重发」——重发是新调用、新键，会新建任务。
 func externalDramaKey(toolCallID string) uint64 {
 	sum := sha256.Sum256([]byte("mcp-drama:" + toolCallID))
-	return binary.BigEndian.Uint64(sum[:8]) | (1 << 63)
+	// 先清掉高两位再置标记位，保证结果落在 [2^62, 2^63) 内，作为 int64 始终为正
+	return binary.BigEndian.Uint64(sum[:8])&(externalDramaKeyBit-1) | externalDramaKeyBit
 }
 
 // toolDramaOutline 只允许审批大纲和人物传记；revision由实际读取结果提供。

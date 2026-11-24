@@ -71,7 +71,7 @@ func TestStoryboardCreativePromptHasNoFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, word := range []string{"max_seconds", "景别", "运镜", "声音", "台词", "纯文本"} {
+	for _, word := range []string{"max_seconds", "episode_seconds", "八成到一点三倍", "景别", "运镜", "声音", "台词", "纯文本"} {
 		if !strings.Contains(prompt, word) {
 			t.Fatalf("创作提示词缺少 %s", word)
 		}
@@ -89,7 +89,7 @@ func TestStoryboardFormatPromptResource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, word := range []string{"segments", "max_seconds", "@[名称](node_id)", "女子抬头。", "不增加"} {
+	for _, word := range []string{"segments", "max_seconds", "@[名称](node_id)", "女子抬头。", "不增加", "台词逐字照稿"} {
 		if !strings.Contains(prompt, word) {
 			t.Fatalf("格式提示词缺少 %s", word)
 		}

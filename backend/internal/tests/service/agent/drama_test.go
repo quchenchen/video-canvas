@@ -351,8 +351,12 @@ func TestDrama_ExternalRunJob(t *testing.T) {
 		t.Fatalf("应该建一个任务，得到 %d", len(f.jobs))
 	}
 	for key := range f.jobs {
-		if key&(1<<63) == 0 {
-			t.Fatalf("外部接入的幂等键要置最高位，避免与自增审批 ID 相撞：%d", key)
+		if key&(1<<62) == 0 {
+			t.Fatalf("外部接入的幂等键要置第 62 位，避免与自增审批 ID 相撞：%d", key)
+		}
+		// approval_id 落 PG bigint（有符号 64 位），置最高位会溢出
+		if key >= 1<<63 {
+			t.Fatalf("幂等键必须落在 int64 正数范围，得到 %d", key)
 		}
 		if key == 0 {
 			t.Fatal("幂等键不能是 0：短剧服务会当成缺少审批 ID 拒掉")
