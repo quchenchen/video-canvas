@@ -59,15 +59,20 @@ OLD_TAG="$(env_value IMAGE_TAG)"; OLD_TAG="${OLD_TAG:-latest}"
 say "目标 tag $TAG（当前 $OLD_TAG）"
 
 # ---------- 2. 备份数据库 ----------
+# 全新部署（库还没起）没有东西可备份，不能因此中止；只有库在跑却没备份成功才算异常
 if $BACKUP; then
-  PG_USER="$(env_value POSTGRES_USER)"; PG_USER="${PG_USER:-postgres}"
-  PG_DB="$(env_value POSTGRES_DB)"; PG_DB="${PG_DB:-video_canvas}"
-  STAMP="$(date +%Y%m%d_%H%M%S)"
-  mkdir -p "$DIR/backups"
-  say "备份数据库到 backups/pre-pull-$STAMP.dump"
-  ( cd "$DIR" && docker compose exec -T postgres pg_dump -U "$PG_USER" -d "$PG_DB" --no-owner ) \
-    > "$DIR/backups/pre-pull-$STAMP.dump" \
-    || fail "数据库备份失败，已中止（线上未改动）"
+  if ( cd "$DIR" && docker compose ps --status running --services 2>/dev/null | grep -qx postgres ); then
+    PG_USER="$(env_value POSTGRES_USER)"; PG_USER="${PG_USER:-postgres}"
+    PG_DB="$(env_value POSTGRES_DB)"; PG_DB="${PG_DB:-video_canvas}"
+    STAMP="$(date +%Y%m%d_%H%M%S)"
+    mkdir -p "$DIR/backups"
+    say "备份数据库到 backups/pre-pull-$STAMP.dump"
+    ( cd "$DIR" && docker compose exec -T postgres pg_dump -U "$PG_USER" -d "$PG_DB" --no-owner ) \
+      > "$DIR/backups/pre-pull-$STAMP.dump" \
+      || fail "数据库备份失败，已中止（线上未改动）"
+  else
+    say "postgres 未运行，视为全新部署，跳过备份"
+  fi
 fi
 
 # ---------- 3. 拉镜像 ----------
