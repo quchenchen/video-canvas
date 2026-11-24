@@ -15,7 +15,12 @@ RUN bun install --frozen-lockfile --registry "${NPM_REGISTRY}" ${BUN_INSTALL_FLA
 COPY . .
 ARG VITE_API_BASE_URL=/api/v1
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
-RUN bun run build
+# 直接调用 tsc / vite 的真实入口，而不是 package.json 的 build 脚本。
+# 原因：Bun 1.3.14 起执行 node_modules/.bin/* 符号链接时，会以「链接所在的路径」解析
+# 入口文件的相对 require，于是报 `Cannot find module '../lib/tsc.js' from
+# '/app/node_modules/.bin/tsc'`（vite 同理报 '../dist/node/cli.js'）。
+# 这里与 `tsc -b && vite build` 完全等价，只是绕开 .bin 符号链接层。
+RUN bun node_modules/typescript/bin/tsc -b && bun node_modules/vite/bin/vite.js build
 
 FROM nginx:1.29-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
