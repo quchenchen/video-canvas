@@ -1,0 +1,67 @@
+name: Deploy (manual)
+
+# 手动上线：在服务器上本地构建并切换（镜像不推任何仓库）。
+# 打 tag 不会自动上线——生产切换要有人看着，备份、健康检查和回退都在 deploy-local.sh 里跑。
+#
+# 需要在仓库 Settings → Secrets 里配置：
+#   DEPLOY_HOST      服务器地址
+#   DEPLOY_USER      登录用户（默认 root）
+#   DEPLOY_SSH_KEY   部署私钥（公钥已加到服务器 authorized_keys）
+#
+# 这个 workflow 只是把服务器上的一条命令搬到这里，方便留痕；直接在服务器执行
+#   /zjdata/dk_project/dk_app/video-canvas-src/scripts/deploy-local.sh
+# 是等价的做法。
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 要上线的分支
+        required: false
+        default: local/0.7.2
+        type: string
+      skip_backup:
+        description: 跳过数据库备份（不推荐）
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 60
+    steps:
+      - name: Prepare SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+      - name: Run deploy-local.sh on server
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          BRANCH: ${{ inputs.branch }}
+          SKIP_BACKUP: ${{ inputs.skip_backup }}
+        run: |
+          set -euo pipefail
+          EXTRA=""
+          [ "$SKIP_BACKUP" = "true" ] && EXTRA="--no-backup"
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+            "bash /zjdata/dk_project/dk_app/video-canvas-src/scripts/deploy-local.sh --branch '$BRANCH' $EXTRA"
+
+      - name: Summarize
+        if: always()
+        run: |
+          echo "### 部署 ${{ inputs.branch }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 结果：${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 方式：服务器本地构建（镜像不推仓库）" >> "$GITHUB_STEP_SUMMARY"

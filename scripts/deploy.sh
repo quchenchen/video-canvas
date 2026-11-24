@@ -4,7 +4,9 @@
 # 可选参数：bash -s -- --dir PATH --port 8080 --origin https://canvas.example.com --tag 0.1.6
 set -euo pipefail
 
-REPO="zaylora/video-canvas"
+# 仓库与镜像归属都可以覆盖：用 fork 自建（如 quchenchen/video-canvas）时
+#   VC_REPO=quchenchen/video-canvas VC_IMAGE_OWNER=quchenchen bash deploy.sh
+REPO="${VC_REPO:-zaylora/video-canvas}"
 RAW="https://raw.githubusercontent.com/$REPO"
 DIR="$PWD/video-canvas"
 ORIGIN=""
@@ -42,6 +44,9 @@ if [ -z "$TAG" ]; then
 fi
 TAG="${TAG#v}"
 REF="v$TAG"
+# 镜像主体：默认跟随仓库 owner，允许单独指定（镜像推到别处、或用 ACR 这类国内仓库时用得上）
+IMAGE_REGISTRY="${VC_IMAGE_REGISTRY:-ghcr.io}"
+IMAGE_OWNER="${VC_IMAGE_OWNER:-${REPO%%/*}}"
 [ "$TAG" = "latest" ] && REF="master"
 
 mkdir -p "$DIR"
@@ -50,7 +55,10 @@ cd "$DIR"
 echo "==> 部署目录：$DIR，版本：$TAG"
 # compose 文件在仓库根目录；取与镜像同一版本的那份
 curl -fsSL "$RAW/$REF/docker-compose.yml" -o docker-compose.yml
-curl -fsSL "$RAW/master/scripts/update.sh" -o update.sh && chmod +x update.sh || echo "[提示] 未能下载 update.sh，已跳过。" >&2
+# 与 compose 同版本的 update.sh：fork 上的脚本可能改过（如 VC_REPO），不能用 master 顶替
+curl -fsSL "$RAW/$REF/scripts/update.sh" -o update.sh \
+  || curl -fsSL "$RAW/master/scripts/update.sh" -o update.sh \
+  && chmod +x update.sh || echo "[提示] 未能下载 update.sh，已跳过。" >&2
 
 if [ -f .env ]; then
   echo "==> 沿用已有 .env（不重新生成密钥）"
@@ -69,6 +77,10 @@ UPDATER_TOKEN=$(rand)
 AGENT_SERVICE_TOKEN=$(rand)
 EOF
 )
+  # 镜像不在上游默认位置时写死 registry 与 owner，避免 compose 落回 ghcr.io/zaylora
+  if [ "$IMAGE_REGISTRY" != "ghcr.io" ] || [ "$IMAGE_OWNER" != "zaylora" ]; then
+    printf 'IMAGE_REGISTRY=%s\nIMAGE_OWNER=%s\n' "$IMAGE_REGISTRY" "$IMAGE_OWNER" >> .env
+  fi
   echo "    请备份 $DIR/.env：APP_AI_SECRET_KEY 丢失后，已加密保存的密钥无法解密。"
 fi
 # 老部署的 .env 里没有 Agent 服务令牌（旧版本的 Agent 跑在 backend 容器里）：补一个，否则 backend 启用 Agent 时拒绝启动

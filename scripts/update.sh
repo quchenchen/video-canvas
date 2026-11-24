@@ -6,7 +6,9 @@
 # 任何一步失败都会退回更新前的 IMAGE_TAG 和 compose 文件。后台「一键升级」（updater 容器）调用的也是这个脚本。
 set -euo pipefail
 
-REPO="zaylora/video-canvas"
+# 仓库与镜像归属都可以覆盖：自建（比如用公司或个人的 fork 构建镜像）时设 VC_REPO=owner/name，
+# 脚本就从这个仓库取 compose 文件与版本信息。
+REPO="${VC_REPO:-zaylora/video-canvas}"
 RAW="https://raw.githubusercontent.com/$REPO"
 ROOT=""
 TAG=""
