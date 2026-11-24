@@ -157,16 +157,16 @@ func NewGenerationTaskService(deps GenerationTaskDeps, opts ...GenerationTaskOpt
 	return s
 }
 
+// SetCanvasNodeBackfill 绑定「任务终态写回画布节点」的组件，必须在接收请求前调用。
+func (s *GenerationTaskService) SetCanvasNodeBackfill(backfill CanvasNodeBackfiller) {
+	// 与观察者一样是初始化后注入：画布仓储晚于任务服务创建。
+	s.nodeBackfill = backfill
+}
+
 // SetTaskObserver 在初始化时绑定关联业务观察者，必须在接收请求和启动队列前调用。
 func (s *GenerationTaskService) SetTaskObserver(observer GenerationTaskObserver) {
 	// 1. 关联业务依赖任务服务，通过初始化后注入解除构造顺序的循环。
 	s.observer = observer
-}
-
-// SetCanvasNodeBackfill 绑定「任务终态写回画布节点」的组件，必须在接收请求前调用。
-// 与观察者分开注入：观察者面向短剧/营销等关联业务，这个只负责把产物落到画布节点上。
-func (s *GenerationTaskService) SetCanvasNodeBackfill(w CanvasNodeBackfiller) {
-	s.nodeBackfill = w
 }
 
 // maxActiveTasks 返回用户进行中任务的上限：单用户覆盖 > 系统设置默认 > DefaultMaxActiveTasks。

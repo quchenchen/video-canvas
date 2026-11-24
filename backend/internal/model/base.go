@@ -65,6 +65,8 @@ func All() []any {
 		&VirtualHuman{},
 		&VirtualHumanImage{},
 		&DramaProject{},
+		&DramaViewer{},
+		&DramaDelivery{},
 		&DramaSourceDraft{},
 		&DramaUnit{},
 		&DramaPrompt{},
@@ -88,5 +90,6 @@ func All() []any {
 		&AIChannelKey{},
 		&MCPProject{},
 		&MCPProjectToken{},
+		&CLIDeviceCode{},
 	}
 }

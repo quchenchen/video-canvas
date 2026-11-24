@@ -88,6 +88,8 @@ func (s *CanvasNodeBackfill) BackfillNode(ctx context.Context, task *model.Gener
 }
 
 // write 在最新画布上重读重放，最多三次；每次都用最新的 revision 做 CAS。
+//
+//nolint:gocognit // 读图、定位节点、按状态映射字段是一条平铺流程，拆成多层反而看不出先后
 func (s *CanvasNodeBackfill) write(
 	ctx context.Context, task *model.GenerationTask, outputs []model.TaskOutput, canvasID uint64,
 ) (nodeWrite, error) {
@@ -142,6 +144,8 @@ func (s *CanvasNodeBackfill) write(
 
 // applyTaskToNode 按任务终态改节点，返回是否真的改了。
 // 规则与前端 utils/tasks/backfill.ts 的 planMediaBackfill 保持一致，两边不能各写一套。
+//
+//nolint:gocognit,funlen // 成功 / 失败 / 取消三种终态各自要动哪些字段，并排写才看得出差别
 func applyTaskToNode(d map[string]any, task *model.GenerationTask, outputs []model.TaskOutput, now int64) bool {
 	taskKey := strconv.FormatUint(task.ID, 10)
 	switch task.Status {

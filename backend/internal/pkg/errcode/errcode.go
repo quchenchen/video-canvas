@@ -346,3 +346,13 @@ var (
 	ErrMCPScopeDenied     = New(62005, "这个 MCP 项目没有该能力的权限", http.StatusForbidden)
 	ErrMCPToolDenied      = New(62006, "这个能力不对外开放", http.StatusForbidden)
 )
+
+// 命令行设备授权（RFC 8628 简化版）20xxx：拿到令牌之前的申请、确认与轮询。
+// 与网页登录的 401 / 403 分开报，CLI 才能据此判断「重登」还是「等一会儿再轮询」。
+var (
+	ErrCLIDeviceInvalid  = New(20010, "设备码无效或已过期，请重新执行登录", http.StatusBadRequest)
+	ErrCLIDeviceState    = New(20011, "设备码当前状态不允许这个操作", http.StatusConflict)
+	ErrCLIDeviceSlowDown = New(20012, "轮询太快，请按返回的 interval 间隔重试", http.StatusTooManyRequests)
+	ErrCLIDeviceUserCode = New(20013, "用户码不对或已过期", http.StatusBadRequest)
+	ErrCLIDeviceDisabled = New(20014, "账号已停用，不能授权命令行登录", http.StatusForbidden)
+)

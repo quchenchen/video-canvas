@@ -14,6 +14,8 @@ export interface RegisterSettings {
   mcp_token_days: number;
   /** 外部接入单次调用的服务端上限（秒），5 到 300：超过就中止并回可读错误 */
   mcp_call_timeout: number;
+  /** 命令行登录有效期（天），1 到 365：命令行设备授权签发的登录态多久过期，网页会话不受影响 */
+  cli_token_days: number;
 }
 
 /** SMTP 加密方式 */

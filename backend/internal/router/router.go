@@ -18,6 +18,7 @@ type Handlers struct {
 	Me             *handler.MeHandler // 个人中心：资料、头像、改密码、统计、热力图、积分流水
 	CanvasProject  *handler.CanvasProjectHandler
 	CanvasTransfer *handler.CanvasTransferHandler // 画布导出为文档、从文档导入为新画布
+	CanvasOps      *handler.CanvasOpsHandler      // 节点级编辑：只提交差异，服务端用 canvasgraph 应用
 	Storyboard     *handler.StoryboardHandler     // 画布分镜表：从剧本拆分镜
 	CanvasCompose  *handler.CanvasComposeHandler  // 画布成片合成：把已生成的片段按顺序拼成一个 mp4
 	CanvasArchive  *handler.CanvasArchiveHandler  // 画布素材按节点归类打包下载（票据签发 + 流式 zip）
@@ -34,17 +35,23 @@ type Handlers struct {
 	// Agent 技能：用户端目录 + 管理端导入 / 版本 / 启停
 	AgentSkill *agenthandler.SkillHandler
 
+	// 命令行设备授权：CLI 申请短码 → 用户在网页确认 → 轮询换 JWT
+	CLIDevice *handler.CLIDeviceHandler
+	// 命令行一键安装脚本：内嵌的静态文本，免登录（装 CLI 时还没有凭据）
+	CLIInstall *handler.CLIInstallHandler
+
 	// Agent 运行观测：后台只读查看与导出、分析令牌
 	AgentObserve  *agenthandler.AgentObserveHandler // 后台运行记录（只读）和分析令牌管理
 	AnalysisToken middleware.TokenAuthenticator     // 校验分析令牌，本地 agent-trace 用它只读拉取运行记录
 
 	// 长任务生成相关
-	GenerationTask *handler.GenerationTaskHandler      // 任务提交 / 对账 / 取消 / 积分 / webhook
-	WS             *handler.WSHandler                  // 用户级 WebSocket 推送
-	Asset          *handler.AssetHandler               // 素材上传与查询
-	AssetLibrary   *handler.AssetLibraryHandler        // 资产库：文件夹、库归属、生成历史
-	VirtualHuman   *handler.VirtualHumanHandler        // 真人库：方舟虚拟人像库备案
-	Drama          *handler.DramaHandler               // 短剧项目、分集剧本、资产流水线
+	GenerationTask *handler.GenerationTaskHandler // 任务提交 / 对账 / 取消 / 积分 / webhook
+	WS             *handler.WSHandler             // 用户级 WebSocket 推送
+	Asset          *handler.AssetHandler          // 素材上传与查询
+	AssetLibrary   *handler.AssetLibraryHandler   // 资产库：文件夹、库归属、生成历史
+	VirtualHuman   *handler.VirtualHumanHandler   // 真人库：方舟虚拟人像库备案
+	Drama          *handler.DramaHandler          // 短剧项目、分集剧本、资产流水线
+	DramaShare     *handler.DramaShareHandler
 	DramaSegment   *handler.DramaSegmentHandler        // 分集片段编辑、排序与视频/首帧生成
 	Files          gin.HandlerFunc                     // 素材稳定地址 /files/*：本地存储直出，对象存储签名后 302
 	AIModel        *handler.AIModelHandler             // 面向画布的模型清单
@@ -94,6 +101,12 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		v1.POST("/auth/register/code", h.User.SendRegisterCode)
 		v1.POST("/auth/register", h.User.Register)
 		v1.POST("/auth/login", h.User.Login)
+		// 命令行登录：设备授权（RFC 8628 简化版）。申请与轮询发生在拿到令牌之前，不能要求登录态。
+		v1.POST("/auth/cli/device", h.CLIDevice.Start)
+		v1.POST("/auth/cli/token", h.CLIDevice.Poll)
+		// 命令行一键安装：脚本是内嵌的固定内容，不读请求头；安装包从 GitHub Release 下载并校验 sha256
+		v1.GET("/cli/install.sh", h.CLIInstall.Unix)
+		v1.GET("/cli/install.ps1", h.CLIInstall.Windows)
 		v1.GET("/showcase", h.Showcase.Public) // 登录页背景轮播：未登录即可读取，只暴露播放所需字段
 
 		// 支付渠道的异步通知：渠道服务器调用，不带 JWT，身份由渠道的签名保证；GET（易支付）和 POST（其余）都要接
@@ -116,9 +129,20 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		v1.Any("/admin/river/*path", h.RiverUI.Serve)
 		// 需要登录：JWT 校验之后再查用户状态（停用 → 403，token_version 不符 → 401），封禁与重置密码立即生效
 		auth := v1.Group("", middleware.JWTAuth(jwtSecret), middleware.RequireActive(h.UserState))
+		mediaSecret := jwtSecret + ":drama-media"
+		v1.GET("/drama-media/:id/:asset", func(c *gin.Context) {
+			ticket, _ := c.Cookie("drama_media")
+			c.Request.Header.Set("Authorization", "Bearer "+ticket)
+			middleware.JWTAuth(mediaSecret + ":" + c.Param("id"))(c)
+		}, middleware.RequireActive(h.UserState), h.DramaShare.Media)
 
 		// 首页公告：生效中的公告，最多 5 条，全站共享；只在登录后的首页外壳展示，所以要登录
 		auth.GET("/announcements", h.Announcement.Public)
+
+		// CLI 设备授权的确认页：要认当前登录用户，未登录会被 middleware 挡回 401。
+		auth.GET("/auth/cli/device", h.CLIDevice.Describe) // ?code=ABCD-EFGH
+		auth.POST("/auth/cli/device/approve", h.CLIDevice.Approve)
+		auth.POST("/auth/cli/device/deny", h.CLIDevice.Deny)
 
 		// 个人中心：只操作当前登录用户自己的数据
 		me := auth.Group("/me")
@@ -153,6 +177,7 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		canvas.DELETE("/:id", h.CanvasProject.Delete)
 		canvas.GET("/:id/export", h.CanvasTransfer.Export)
 		canvas.POST("/import", h.CanvasTransfer.Import)
+		canvas.POST("/:id/ops", h.CanvasOps.Apply)                         // 节点级编辑：ops + deleteNodeIds，带 revision 乐观锁
 		canvas.POST("/:id/storyboard/split", h.Storyboard.Split)           // 异步任务：建任务 + 入队，立刻返回 pending
 		canvas.GET("/:id/storyboard/split/active", h.Storyboard.ActiveJob) // 按 node_id 补查进行中的任务（弹窗打开 / 刷新页面）
 		canvas.GET("/:id/storyboard/split/:jobId", h.Storyboard.Job)       // 按 id 读任务当前状态（断线对账）
@@ -281,6 +306,13 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		auth.DELETE("/drama-prompts/:id", h.Drama.DeletePrompt)
 		auth.GET("/drama-skills", h.Drama.Skills)
 		dramas := auth.Group("/dramas")
+		dramas.GET("/shared", h.DramaShare.Shared)
+		dramas.POST("/:id/shares", h.DramaShare.Share)
+		dramas.GET("/:id/shares", h.DramaShare.Members)
+		dramas.DELETE("/:id/shares/:member", h.DramaShare.Remove)
+		dramas.GET("/:id/reader", h.DramaShare.Read)
+		dramas.GET("/:id/reader/workspace", h.DramaShare.Workspace(mediaSecret))
+		dramas.GET("/:id/reader/media/:asset", h.DramaShare.Media)
 		dramas.GET("", h.Drama.List)
 		dramas.POST("", h.Drama.Create)
 		dramas.GET("/:id", h.Drama.Get)

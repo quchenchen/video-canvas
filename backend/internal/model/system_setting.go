@@ -12,6 +12,10 @@ const (
 	SettingMCPTokenDays          = "mcp_token_days"           //nolint:gosec // 设置键名，不是凭证
 	// MCP 令牌默认有效期（天，1–90），签发时不填就用它，缺省 30
 	SettingMCPCallTimeout = "mcp_call_timeout" // MCP 单次调用超时（秒，5–300），超过就中止并回可读错误，缺省 60
+
+	// SettingCLITokenDays 是命令行登录态的有效期（天，1–365），缺省 30。
+	// 它只决定「命令行设备授权签发的 JWT 多久过期」，网页会话仍按 jwt.expire_hours 走。
+	SettingCLITokenDays = "cli_token_days" //nolint:gosec // 设置键名，不是凭证
 )
 
 // SystemSetting 系统设置的键值表（值统一存文本）。
@@ -27,13 +31,16 @@ func (SystemSetting) TableName() string { return "system_settings" }
 
 // RegisterSettingsView 是注册设置的读写结构：GET / PUT /admin/settings/register。
 type RegisterSettingsView struct {
-	RegisterEnabled       bool `json:"register_enabled"`                                                    // 是否开放注册
-	InitialCredits        int  `json:"initial_credits" binding:"min=0,max=100000000" label:"初始积分"`          // 新用户初始积分
-	DefaultMaxActiveTasks int  `json:"default_max_active_tasks" binding:"min=1,max=64" label:"默认并发上限"`      // 默认并发上限
-	QueueMultiplier       int  `json:"queue_multiplier" binding:"min=1,max=20" label:"排队倍数"`                // 排队上限 = 用户并发上限 × 倍数
-	QueueMaxWaitMinutes   int  `json:"queue_max_wait_minutes" binding:"min=5,max=1440" label:"排队超时"`        // 排队等名额的最长时间（分钟）
-	MCPTokenDays          int  `json:"mcp_token_days" binding:"omitempty,min=1,max=90" label:"令牌默认有效期"`     // 外部接入令牌不填天数时用它（天）
-	MCPCallTimeout        int  `json:"mcp_call_timeout" binding:"omitempty,min=5,max=300" label:"MCP 调用超时"` // 外部接入单次调用的服务端上限（秒）
+	RegisterEnabled       bool `json:"register_enabled"`                                               // 是否开放注册
+	InitialCredits        int  `json:"initial_credits" binding:"min=0,max=100000000" label:"初始积分"`     // 新用户初始积分
+	DefaultMaxActiveTasks int  `json:"default_max_active_tasks" binding:"min=1,max=64" label:"默认并发上限"` // 默认并发上限
+	QueueMultiplier       int  `json:"queue_multiplier" binding:"min=1,max=20" label:"排队倍数"`           // 排队上限 = 用户并发上限 × 倍数
+	QueueMaxWaitMinutes   int  `json:"queue_max_wait_minutes" binding:"min=5,max=1440" label:"排队超时"`   // 排队等名额的最长时间（分钟）
+	// 外部接入令牌不填天数时用它（天）；外部接入单次调用的服务端上限（秒）
+	MCPTokenDays   int `json:"mcp_token_days" binding:"omitempty,min=1,max=90" label:"令牌默认有效期"`
+	MCPCallTimeout int `json:"mcp_call_timeout" binding:"omitempty,min=5,max=300" label:"MCP 调用超时"`
+	// 命令行设备授权签发的登录态有效天数
+	CLITokenDays int `json:"cli_token_days" binding:"omitempty,min=1,max=365" label:"命令行登录有效期"`
 }
 
 // 登录页展示（showcase）相关的系统设置键，值统一存文本；库值缺省或非法时由 service 回落默认。
