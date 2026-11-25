@@ -309,6 +309,8 @@ export default function ChannelsPage() {
               <ChannelKeysSection
                 key={channel.key}
                 channelKey={channel.key}
+                channelName={channel.name}
+                baseUrl={channel.base_url}
                 canWrite={canWrite}
                 onChanged={refreshAll}
               />

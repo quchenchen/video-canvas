@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLabel } from "@/components/admin-ui/status-dot";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { channelSummary } from "@/utils/admin/channel-summary";
 import type { ChannelStatusFilter } from "@/utils/admin/channel-route";
 
 import type { LoadStatus } from "../../use-admin";
@@ -193,7 +194,7 @@ export function ChannelList({
   );
 }
 
-/** 一个渠道项：（可拖动时）左侧拖动手柄、名称、“N 个模型 · ● 状态”。只有手柄能拖，免得点选时误触发排序 */
+/** 一个渠道项：（可拖动时）左侧拖动手柄、名称、“N 个模型 · N 把 Key · ● 状态”。只有手柄能拖，免得点选时误触发排序 */
 function ChannelItem({
   channel,
   modelCount,
@@ -232,7 +233,7 @@ function ChannelItem({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{channel.name}</span>
           <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
-            {modelCount} 个模型 ·
+            {channelSummary(modelCount, channel.key_count)} ·
             <StatusLabel tone={channel.enabled ? "success" : "danger"}>
               {channel.enabled ? "已启用" : "已停用"}
             </StatusLabel>

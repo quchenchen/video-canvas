@@ -182,6 +182,8 @@ export interface ChannelView {
   key_count?: number;
   /** Secret Key（可选的第二凭证，AK/SK 签名类协议用）是否已设置（只写不读） */
   secret_key_set: boolean;
+  /** 已配置的 API Key 把数；旧后端没有这个字段 */
+  key_count?: number;
   /** 虚拟人像库（方舟真人素材备案）配置；旧后端没有这个字段 */
   filing?: ChannelFilingView;
   /** 最后修改人 */

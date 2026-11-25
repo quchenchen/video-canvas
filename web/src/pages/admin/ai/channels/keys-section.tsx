@@ -23,15 +23,21 @@ import { SUPER_ONLY } from "./channel-list";
  * 安全：明文只写不读。列表只回显末四位与备注，输入框提交后立刻清空。
  * 只有 super_admin 能读这个列表（后端接口同样是 super_admin）。
  * @param channelKey 渠道 key
+ * @param channelName 渠道显示名；逐个看多个渠道时，标题上标明归属免得混
+ * @param baseUrl 渠道上游地址；同名渠道靠域名区分
  * @param canWrite 是否 super_admin
  * @param onChanged Key 增删或启停后回调父级刷新渠道清单（secret_set / key_count 变了）
  */
 export function ChannelKeysSection({
   channelKey,
+  channelName,
+  baseUrl,
   canWrite,
   onChanged,
 }: {
   channelKey: string;
+  channelName: string;
+  baseUrl: string;
   canWrite: boolean;
   onChanged: () => void;
 }) {
@@ -59,7 +65,13 @@ export function ChannelKeysSection({
   if (!canWrite) {
     return (
       <section data-slot="channel-keys" className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">API Key</h3>
+        <h3 className="text-sm font-medium">
+          API Key
+          <span className="text-muted-foreground ml-2 text-xs font-normal">
+            {channelName}
+            {baseUrl && ` · ${baseUrl}`}
+          </span>
+        </h3>
         <p className="text-muted-foreground text-xs">{SUPER_ONLY}</p>
       </section>
     );
@@ -128,7 +140,13 @@ export function ChannelKeysSection({
   return (
     <section data-slot="channel-keys" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-sm font-medium">API Key</h3>
+        <h3 className="text-sm font-medium">
+          API Key
+          <span className="text-muted-foreground ml-2 text-xs font-normal">
+            {channelName}
+            {baseUrl && ` · ${baseUrl}`}
+          </span>
+        </h3>
         {keys && keys.length > 0 && (
           <Tag tone="neutral">
             共 {keys.length} 把·启用 {enabledCount} 把
