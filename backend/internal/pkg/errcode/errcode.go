@@ -90,6 +90,7 @@ var (
 	ErrConfigNotFound      = New(40011, "配置不存在", http.StatusNotFound)
 	ErrSecretNotSet        = New(40013, "凭证尚未设置", http.StatusConflict)
 	ErrWSTicketInvalid     = New(40014, "连接凭证无效或已过期", http.StatusUnauthorized)
+	ErrAssetInUse          = New(40015, "素材仍被画布引用，无法删除", http.StatusConflict)
 )
 
 // 协议插件 / 渠道 / 模型删除 5xxxx

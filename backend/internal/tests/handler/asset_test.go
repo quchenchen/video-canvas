@@ -96,6 +96,16 @@ func (f *fakeAssetHandlerRepo) SetSha256IfEmpty(ctx context.Context, id uint64, 
 	return nil
 }
 
+// Delete handler 测试删除素材用：按 user_id 删行，不存在或不属于该用户返回 ErrNotFound。
+func (f *fakeAssetHandlerRepo) Delete(ctx context.Context, userID, id uint64) error {
+	a, ok := f.rows[id]
+	if !ok || a.UserID != userID {
+		return repository.ErrNotFound
+	}
+	delete(f.rows, id)
+	return nil
+}
+
 // handlerRegistry 实现 service.StoreRegistry：只有一套存储，id 固定为 1。
 type handlerRegistry struct{ h *storage.Handle }
 
@@ -117,6 +127,24 @@ type assetTestEnv struct {
 	store  *storage.LocalStorage
 }
 
+// fakeHandlerScanner 实现 service.AssetCanvasScanner，供删除测试注入画布引用。
+type fakeHandlerScanner struct {
+	payloads []model.CanvasPayloadRef
+}
+
+func (f *fakeHandlerScanner) ListPayloadsByUser(ctx context.Context, userID, afterID uint64, limit int) ([]model.CanvasPayloadRef, error) {
+	var out []model.CanvasPayloadRef
+	for _, p := range f.payloads {
+		if p.ID > afterID {
+			out = append(out, p)
+		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // newAssetTestEnv 用真实 service + 真实本地存储（临时目录）+ fake repo 组装路由，userID 固定为 1。
 func newAssetTestEnv(t *testing.T, maxUpload int64) *assetTestEnv {
 	t.Helper()
@@ -133,6 +161,7 @@ func newAssetTestEnv(t *testing.T, maxUpload int64) *assetTestEnv {
 	r.Use(func(c *gin.Context) { c.Set(middleware.CtxUserIDKey, uint(1)) })
 	r.POST("/api/v1/assets", h.Upload)
 	r.GET("/api/v1/assets/:id", h.Get)
+	r.DELETE("/api/v1/assets/:id", h.Delete)
 	return &assetTestEnv{router: r, repo: repo, store: store}
 }
 
@@ -401,4 +430,33 @@ func TestAssetHandler_Upload_RelaxedReadDeadline(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), `"code":0`) {
 		t.Fatalf("期望上传成功，实际 %d：%s", resp.StatusCode, b)
 	}
+}
+
+func TestAssetHandler_Delete(t *testing.T) {
+	env := newAssetTestEnv(t, 1<<20)
+	env.repo.rows[9] = &model.Asset{ID: 9, UserID: 1, Kind: "image", StorageID: 1, StorageKey: "u1/x.png", Source: model.AssetSourceUpload, MimeType: "image/png"}
+
+	t.Run("删除成功返回 code 0 且行被删", func(t *testing.T) {
+		w, resp := doAssetRequest(t, env.router, http.MethodDelete, "/api/v1/assets/9", nil, "")
+		if w.Code != http.StatusOK || resp.Code != 0 {
+			t.Fatalf("期望 200/0，实际 %d/%d：%s", w.Code, resp.Code, w.Body.String())
+		}
+		if _, ok := env.repo.rows[9]; ok {
+			t.Fatal("删除后素材行应不存在")
+		}
+	})
+
+	t.Run("他人素材或不存在返回 404", func(t *testing.T) {
+		w, resp := doAssetRequest(t, env.router, http.MethodDelete, "/api/v1/assets/999", nil, "")
+		if w.Code != http.StatusNotFound || resp.Code != 40007 {
+			t.Fatalf("期望 404/40007，实际 %d/%d：%s", w.Code, resp.Code, w.Body.String())
+		}
+	})
+
+	t.Run("id 不是数字返回 400", func(t *testing.T) {
+		w, resp := doAssetRequest(t, env.router, http.MethodDelete, "/api/v1/assets/abc", nil, "")
+		if w.Code != http.StatusBadRequest || resp.Code != 10001 {
+			t.Fatalf("期望 400/10001，实际 %d/%d：%s", w.Code, resp.Code, w.Body.String())
+		}
+	})
 }

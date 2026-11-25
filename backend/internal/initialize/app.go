@@ -146,7 +146,8 @@ func NewApp(cfg *config.Config) (*App, error) {
 	// 图片处理服务：给素材所在存储配置的云厂商缩略图 / 视频封面；素材服务通过它解析 /files?v=thumb|poster
 	processorSvc := service.NewImageProcessorService(repository.NewImageProcessorRepository(db), storageRepo, storeRegistry, service.NewHTTPProcessorFetcher())
 	assetSvc.SetVariantResolver(processorSvc)
-	assetSvc.SetAvatarLocator(userRepo) // /files/avatars/... 从用户表反查头像所在的存储
+	assetSvc.SetAvatarLocator(userRepo)          // /files/avatars/... 从用户表反查头像所在的存储
+	assetSvc.SetCanvasScanner(canvasProjectRepo) // 删除素材时扫描画布引用，被引用的素材不允许删除
 
 	// 登录页展示：条目引用素材表里的视频 / 封面，地址复用素材服务的稳定地址（/files/<key>），设置走 system_settings 键值表；
 	// 后台素材库列表另需生成任务（带出提示词 / 模型名）和用户名（显示作者）

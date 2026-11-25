@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"video-canvas/internal/canvasdoc"
 	"video-canvas/internal/config"
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
@@ -56,6 +58,14 @@ type AssetRepo interface {
 	FindBySha256(ctx context.Context, sha string, byteSize int64) ([]model.Asset, error)
 	// SetSha256IfEmpty 给还没有哈希的素材回填 sha256，已有哈希时不覆盖（幂等），素材不存在也返回 nil。
 	SetSha256IfEmpty(ctx context.Context, id uint64, sha string) error
+	// Delete 删除素材行（只删数据库行，存储对象由 service 先删），不存在或不属于该用户返回 repository.ErrNotFound。
+	Delete(ctx context.Context, userID, id uint64) error
+}
+
+// AssetCanvasScanner 是删除素材时扫描画布引用的依赖，由 repository.CanvasProjectRepository 实现。
+type AssetCanvasScanner interface {
+	// ListPayloadsByUser 分页返回该用户未删除画布的 (id, payload_json)，按 id 升序，afterID 之后最多 limit 条。
+	ListPayloadsByUser(ctx context.Context, userID, afterID uint64, limit int) ([]model.CanvasPayloadRef, error)
 }
 
 // StoreRegistry 是素材服务依赖的存储解析接口，由 storage.Registry 实现。
@@ -79,6 +89,7 @@ type AssetService struct {
 	intents   UploadIntentRepo     // 浏览器直传的上传意图；没有开启直传能力时为 nil
 	variants  AssetVariantResolver // 缩略图 / 封面的处理服务解析；没有配置时变体一律回退
 	avatars   AvatarLocator        // 头像反查（头像不在 assets 表里）；为 nil 时 /files/avatars/... 一律 404
+	scanner   AssetCanvasScanner   // 删除素材时扫描画布引用；为 nil 时删除不做画布引用检查
 }
 
 // AvatarLocator 按头像 key 反查它所在的存储，由 repository.UserRepository 实现。
@@ -89,6 +100,9 @@ type AvatarLocator interface {
 
 // SetAvatarLocator 开启 /files 对头像 key 的反查。
 func (s *AssetService) SetAvatarLocator(l AvatarLocator) { s.avatars = l }
+
+// SetCanvasScanner 开启删除素材时的画布引用检查。
+func (s *AssetService) SetCanvasScanner(sc AssetCanvasScanner) { s.scanner = sc }
 
 var (
 	_ provider.AssetStore = (*AssetService)(nil)
@@ -165,8 +179,96 @@ func (s *AssetService) View(ctx context.Context, userID, id uint64) (*model.Asse
 	return s.ViewOf(ctx, asset)
 }
 
-// ViewOf 把素材行转成对前端的视图。调用方必须已确认素材归属当前用户（或是系统官方素材）。
+// Delete 删除素材：先检查画布引用，再删存储对象，最后删数据库行。
 //
+// 素材被画布节点引用时返回 errcode.ErrAssetInUse，阻止删除，避免画布留下死链。
+// 官方素材（source=official）不是用户资产，不允许通过这里删除。删除顺序是“先删对象再删行”：
+// 若先删行后删对象，删除对象失败会留下永不引用的孤儿文件；反过来，对象删了行还在只是多一条无对象
+// 的行，前端读取时按“素材不存在”处理，代价更小。
+func (s *AssetService) Delete(ctx context.Context, userID, id uint64) error {
+	// 1. 归属校验：不是自己的或不存在统一 404
+	asset, err := s.repo.GetByID(ctx, userID, id)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return errcode.ErrAssetNotFound
+		}
+		return err
+	}
+	// 官方素材不是用户可删资产
+	if asset.Source == model.AssetSourceOfficial {
+		return errcode.ErrAssetNotFound
+	}
+
+	// 2. 画布引用检查：被引用则阻止删除
+	if s.scanner != nil {
+		used, err := s.anyCanvasReferences(ctx, userID, id)
+		if err != nil {
+			return err
+		}
+		if used {
+			return errcode.ErrAssetInUse.WithMsg("素材仍被画布使用，请先在画布中移除后再删除")
+		}
+	}
+
+	// 3. 删存储对象（尽力而为，失败只记日志不阻断，避免行删不掉卡住删除流程）
+	if asset.PublicURL == "" {
+		h, err := s.stores.Get(ctx, asset.StorageID)
+		if err != nil {
+			if errors.Is(err, storage.ErrStorageNotFound) {
+				logger.Error("素材所属存储已不存在，跳过删除对象", zap.Uint64("asset_id", asset.ID), zap.Uint64("storage_id", asset.StorageID))
+			} else {
+				return fmt.Errorf("获取素材所在存储失败: %w", err)
+			}
+		} else {
+			s.cleanup(ctx, h.Storage, asset.StorageKey)
+		}
+	}
+
+	// 4. 删数据库行
+	if err := s.repo.Delete(ctx, userID, id); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return errcode.ErrAssetNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+// anyCanvasReferences 扫描该用户未删除画布，判断是否有画布引用了 assetID。
+// 用 CollectRefs 复用导出的引用语义，保证不漏节点内嵌角色、分镜等位置的引用。
+func (s *AssetService) anyCanvasReferences(ctx context.Context, userID, assetID uint64) (bool, error) {
+	const page = 100
+	target := strconv.FormatUint(assetID, 10)
+	var afterID uint64
+	for {
+		rows, err := s.scanner.ListPayloadsByUser(ctx, userID, afterID, page)
+		if err != nil {
+			return false, err
+		}
+		if len(rows) == 0 {
+			return false, nil
+		}
+		for i := range rows {
+			refs, err := canvasdoc.CollectRefs(rows[i].PayloadJSON)
+			if err != nil {
+				// 画布内容损坏不应阻断其它画布的扫描，记日志继续
+				logger.Error("解析画布内容失败，跳过引用检查", zap.Uint64("canvas_id", rows[i].ID), zap.Error(err))
+				continue
+			}
+			for _, id := range refs.AssetIDs {
+				if id == target {
+					return true, nil
+				}
+			}
+		}
+		afterID = rows[len(rows)-1].ID
+		if len(rows) < page {
+			return false, nil
+		}
+	}
+}
+
+// ViewOf 把素材行转成对前端的视图。调用方必须已确认素材归属当前用户（或是系统官方素材）。
 // URL 是稳定地址 {站点前缀}/files/<key>：它会被前端写进画布 payload 持久化，所以必须永不过期、
 // 换存储也不变。签名发生在浏览器真正访问 /files 的那一刻（见 ResolveFile），而不是这里。
 //
