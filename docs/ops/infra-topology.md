@@ -195,6 +195,8 @@ ssh lan88 "cd /opt/video-canvas && \
 
 > ⚠ **踩坑记录**：`/opt/video-canvas` 的 override 文件叫 `docker-compose.filing.yml`，不是 compose 默认加载的 `docker-compose.override.yml`。任何 `docker compose` 命令都必须显式 `-f docker-compose.yml -f docker-compose.filing.yml`，否则会回退到 `.env` 里的 `IMAGE_TAG=0.6.17`。
 
+> ⚠ **不在 192.168.2.x 网段时**：`ssh lan88`（直连 192.168.2.88）不可达，改走 §4.3 的 `ssh2` 隧道 —— `ssh -p 2289 -i ~/.ssh/lan_192_168_2_88_ed25519 root@39.98.114.52`，登录后即为 2.88 本机。
+
 ### 6.3 回滚
 
 ```bash
@@ -220,6 +222,7 @@ ssh lan88 "cd /opt/video-canvas && docker compose up -d --force-recreate"
 
 | 日期 | 变更 | 说明 |
 |---|---|---|
+| 2026-11-25 | 2.88 测试环境部署 `0.7.3-beta.1-202611251045-f7bde0a` | 带素材删除能力（DELETE /assets/:id）+ 新画风「超写实3A级CG」；无新迁移，纯镜像替换；配置备份 `docker-compose.filing.yml.bak-20261125-1935` |
 | 2026-11-25 | CI 镜像推送改走内网 `127.0.0.1:5005` | 绕开 frps 公网 nginx 的 registry `/v2/` 404/403；删 docker login |
 | 2026-11-25 | 建立本文档 | 固化拓扑 + git 维护机制，作为单一事实来源 |
 | 2026-11-24 | CI 从 39.98 迁到 2.88 | frpc 加 `ci-git`/`ci-registry` 穿透（registry 半迁移，frps 侧未配 /v2/）|
