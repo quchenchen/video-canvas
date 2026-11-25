@@ -127,3 +127,65 @@ func TestCanvasProjectRepository_ExcludesDramaFromLists(t *testing.T) {
 		t.Fatalf("短剧画布应照常可写：%v", err)
 	}
 }
+
+func TestCanvasProjectRepository_ListPayloadsByUser(t *testing.T) {
+	db := isolatedDB(t, &model.CanvasProject{})
+	r := NewCanvasProjectRepository(db)
+	ctx := context.Background()
+
+	// 三个普通画布 + 一个短剧画布 + 一个软删除画布
+	ids := []uint64{}
+	for i := 0; i < 3; i++ {
+		p := &model.CanvasProject{UserID: 1, Title: "普通", PayloadJSON: []byte(`{"nodes":[]}`)}
+		if err := r.Create(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, p.ID)
+	}
+	// 短剧画布：应被排除
+	drama := &model.CanvasProject{UserID: 1, DramaID: new(uint64(9)), Title: "短剧", PayloadJSON: []byte(`{}`)}
+	if err := r.Create(ctx, drama); err != nil {
+		t.Fatal(err)
+	}
+	// 软删除画布：应被排除
+	deleted := &model.CanvasProject{UserID: 1, Title: "已删", PayloadJSON: []byte(`{}`)}
+	if err := r.Create(ctx, deleted); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Delete(ctx, 1, deleted.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// 一次性取全部：只应返回 3 个普通画布，按 id 升序
+	all, err := r.ListPayloadsByUser(ctx, 1, 0, 100)
+	if err != nil || len(all) != 3 {
+		t.Fatalf("应只返回 3 个普通画布：len=%d err=%v", len(all), err)
+	}
+	for i := 1; i < len(all); i++ {
+		if all[i-1].ID >= all[i].ID {
+			t.Fatalf("应按 id 升序：%v", all)
+		}
+	}
+	// payload 应完整带出（payload_json 是 jsonb，读回来会被规范化，按 JSON 语义比较而不是字节）
+	var got map[string]any
+	if err := json.Unmarshal(all[0].PayloadJSON, &got); err != nil {
+		t.Fatalf("payload 不是合法 JSON：%v", err)
+	}
+	if nodes, ok := got["nodes"].([]any); !ok || len(nodes) != 0 {
+		t.Fatalf("payload 内容不对：%s", all[0].PayloadJSON)
+	}
+
+	// 分页：limit=2，afterID 续页
+	page1, err := r.ListPayloadsByUser(ctx, 1, 0, 2)
+	if err != nil || len(page1) != 2 {
+		t.Fatalf("第一页应 2 条：%v %v", page1, err)
+	}
+	page2, err := r.ListPayloadsByUser(ctx, 1, page1[1].ID, 2)
+	if err != nil || len(page2) != 1 {
+		t.Fatalf("第二页应 1 条：%v %v", page2, err)
+	}
+	// 另一用户的画布不返回
+	if _, err := r.ListPayloadsByUser(ctx, 2, 0, 100); err != nil {
+		t.Fatal(err)
+	}
+}

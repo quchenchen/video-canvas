@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gorm.io/datatypes"
 
 	. "video-canvas/internal/service"
 
@@ -134,6 +137,16 @@ func (f *fakeAssetRepo) SetSha256IfEmpty(ctx context.Context, id uint64, sha str
 	if a, ok := f.rows[id]; ok && a.Sha256 == "" {
 		a.Sha256 = sha
 	}
+	return nil
+}
+
+// Delete 模拟仓库实现：按 user_id 删行，不存在或不属于该用户返回 ErrNotFound。
+func (f *fakeAssetRepo) Delete(ctx context.Context, userID, id uint64) error {
+	a, ok := f.rows[id]
+	if !ok || a.UserID != userID {
+		return repository.ErrNotFound
+	}
+	delete(f.rows, id)
 	return nil
 }
 
@@ -1018,4 +1031,103 @@ func TestAssetService_DiscardCopies_RemovesObjects(t *testing.T) {
 	if _, ok := store.objects["u2/keep.png"]; !ok {
 		t.Fatal("不在列表里的对象不能删")
 	}
+}
+
+// ---- Delete ----
+
+// fakeCanvasScanner 实现 AssetCanvasScanner：内存里放若干画布 payload。
+type fakeCanvasScanner struct {
+	payloads []model.CanvasPayloadRef
+}
+
+func (f *fakeCanvasScanner) ListPayloadsByUser(ctx context.Context, userID, afterID uint64, limit int) ([]model.CanvasPayloadRef, error) {
+	var out []model.CanvasPayloadRef
+	for _, p := range f.payloads {
+		if p.ID > afterID {
+			out = append(out, p)
+		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// canvasPayloadRef 构造一个引用了 assetID 的画布 payload（一个 image 节点的 data.assetId）。
+func canvasPayloadRef(id, assetID uint64) model.CanvasPayloadRef {
+	payload := fmt.Sprintf(`{"nodes":[{"data":{"assetId":"%d"}}]}`, assetID)
+	return model.CanvasPayloadRef{ID: id, PayloadJSON: datatypes.JSON(payload)}
+}
+
+func TestAssetService_Delete(t *testing.T) {
+	cfg := config.Storage{SignedTTL: 30 * time.Minute}
+
+	t.Run("删除成功：先删存储对象再删行", func(t *testing.T) {
+		svc, repo, store := newAssetTestService(cfg)
+		repo.rows[1] = &model.Asset{ID: 1, UserID: 7, Kind: "image", StorageID: 1, StorageKey: "u7/x.png", Source: model.AssetSourceUpload, MimeType: "image/png"}
+		store.objects["u7/x.png"] = []byte("x")
+
+		if err := svc.Delete(context.Background(), 7, 1); err != nil {
+			t.Fatalf("删除失败：%v", err)
+		}
+		if _, ok := repo.rows[1]; ok {
+			t.Fatal("素材行应被删除")
+		}
+		if _, ok := store.objects["u7/x.png"]; ok {
+			t.Fatal("存储对象应被删除")
+		}
+	})
+
+	t.Run("被画布引用时返回冲突且不删", func(t *testing.T) {
+		svc, repo, store := newAssetTestService(cfg)
+		repo.rows[1] = &model.Asset{ID: 1, UserID: 7, Kind: "image", StorageID: 1, StorageKey: "u7/x.png", Source: model.AssetSourceUpload}
+		store.objects["u7/x.png"] = []byte("x")
+		svc.SetCanvasScanner(&fakeCanvasScanner{payloads: []model.CanvasPayloadRef{
+			canvasPayloadRef(10, 1),
+		}})
+
+		err := svc.Delete(context.Background(), 7, 1)
+		if assetErrCode(t, err) != errcode.ErrAssetInUse.Code {
+			t.Fatalf("期望素材被引用冲突，实际：%v", err)
+		}
+		if _, ok := repo.rows[1]; !ok {
+			t.Fatal("被引用时素材行不能删")
+		}
+		if _, ok := store.objects["u7/x.png"]; !ok {
+			t.Fatal("被引用时存储对象不能删")
+		}
+	})
+
+	t.Run("未被引用时正常删除", func(t *testing.T) {
+		svc, repo, store := newAssetTestService(cfg)
+		repo.rows[1] = &model.Asset{ID: 1, UserID: 7, Kind: "image", StorageID: 1, StorageKey: "u7/x.png", Source: model.AssetSourceUpload}
+		store.objects["u7/x.png"] = []byte("x")
+		svc.SetCanvasScanner(&fakeCanvasScanner{payloads: []model.CanvasPayloadRef{
+			canvasPayloadRef(10, 999), // 引用的是别的素材
+		}})
+
+		if err := svc.Delete(context.Background(), 7, 1); err != nil {
+			t.Fatalf("未被引用应删除成功：%v", err)
+		}
+	})
+
+	t.Run("他人素材或不存在返回 404", func(t *testing.T) {
+		svc, repo, _ := newAssetTestService(cfg)
+		repo.rows[1] = &model.Asset{ID: 1, UserID: 8, Kind: "image", StorageID: 1, StorageKey: "u8/x.png", Source: model.AssetSourceUpload}
+
+		err := svc.Delete(context.Background(), 7, 1)
+		if assetErrCode(t, err) != errcode.ErrAssetNotFound.Code {
+			t.Fatalf("期望 404，实际：%v", err)
+		}
+	})
+
+	t.Run("官方素材不允许删除", func(t *testing.T) {
+		svc, repo, _ := newAssetTestService(cfg)
+		repo.rows[1] = &model.Asset{ID: 1, UserID: 7, Kind: "audio", StorageID: 1, StorageKey: "o/x.mp3", Source: model.AssetSourceOfficial, PublicURL: "https://cdn/1.mp3"}
+
+		err := svc.Delete(context.Background(), 7, 1)
+		if assetErrCode(t, err) != errcode.ErrAssetNotFound.Code {
+			t.Fatalf("官方素材应视为不可删返回 404，实际：%v", err)
+		}
+	})
 }

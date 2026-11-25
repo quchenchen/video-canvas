@@ -24,6 +24,12 @@ type CanvasProject struct {
 
 func (CanvasProject) TableName() string { return "canvas_projects" }
 
+// CanvasPayloadRef 是删除素材时扫描画布引用用的最小投影：只取 id 与 payload_json。
+type CanvasPayloadRef struct {
+	ID          uint64         `json:"id"`
+	PayloadJSON datatypes.JSON `json:"payload_json"`
+}
+
 // CanvasProjectView 返回给前端的画布详情：ID 是十六进制串，不暴露自增主键。
 type CanvasProjectView struct {
 	ID          idcodec.ID     `json:"id"`           // 画布 ID

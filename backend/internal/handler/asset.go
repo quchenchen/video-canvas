@@ -105,6 +105,19 @@ func (h *AssetHandler) Get(c *gin.Context) {
 	response.OK(c, view)
 }
 
+// 删除素材：删除前检查画布引用，被引用时返回冲突错误；删除时先删存储对象再删数据库行。
+func (h *AssetHandler) Delete(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	if err := h.svc.Delete(c.Request.Context(), currentUserID(c), id); err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, nil)
+}
+
 // ListOfficial 官方参考音色列表：?kind=audio&offset=0&limit=100。
 // 官方音色是系统公共素材，所有登录用户可见，供资产页与参考音频选择器列出。
 func (h *AssetHandler) ListOfficial(c *gin.Context) {

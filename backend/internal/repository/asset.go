@@ -49,6 +49,19 @@ func (r *AssetRepository) GetByID(ctx context.Context, userID, id uint64) (*mode
 	return &a, nil
 }
 
+// Delete 删除素材行：按 id + user_id 删除，不存在或不属于该用户返回 ErrNotFound。
+// 只删数据库行，存储对象的删除由 service 层在删除行之前完成（先删对象再删行，防止留孤儿对象）。
+func (r *AssetRepository) Delete(ctx context.Context, userID, id uint64) error {
+	res := r.db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).Delete(&model.Asset{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // GetByIDAnyUser 按 ID 查询，不带用户条件：给读取系统官方素材用，调用方必须自己校验 source。
 // 写操作不能用它，归属校验一律走 GetByID。
 func (r *AssetRepository) GetByIDAnyUser(ctx context.Context, id uint64) (*model.Asset, error) {

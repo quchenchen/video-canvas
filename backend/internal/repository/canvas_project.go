@@ -132,3 +132,19 @@ func (r *CanvasProjectRepository) BriefsByIDs(ctx context.Context, userID uint64
 	}
 	return rows, nil
 }
+
+// ListPayloadsByUser 分页返回该用户未删除画布的 (id, payload_json)，只取这两个字段避免一次拉全量大字段。
+// 按 id 升序稳定遍历，供删除素材时扫描画布引用；afterID 非 0 时只返回 id 更大的行，最多 limit 条。
+func (r *CanvasProjectRepository) ListPayloadsByUser(ctx context.Context, userID, afterID uint64, limit int) ([]model.CanvasPayloadRef, error) {
+	var rows []model.CanvasPayloadRef
+	db := r.db.WithContext(ctx).Model(&model.CanvasProject{}).
+		Select("id, payload_json").
+		Where("user_id = ? AND deleted_at IS NULL AND drama_id IS NULL", userID)
+	if afterID != 0 {
+		db = db.Where("id > ?", afterID)
+	}
+	if err := db.Order("id ASC").Limit(limit).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
