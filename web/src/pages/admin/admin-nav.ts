@@ -2,6 +2,7 @@ import {
   Activity,
   ArrowUpCircle,
   Cable,
+  Clapperboard,
   Coins,
   Film,
   HardDrive,
@@ -41,6 +42,8 @@ export const ADMIN_NAV: AdminNavSection[] = [
       { to: "ai/overview", label: "总览", icon: LayoutDashboard },
       { to: "ai/queue", label: "任务队列", icon: ListOrdered },
       { to: "ai/channels", label: "模型渠道", icon: RadioTower },
+      // 开拍设置的题材 / 画风目录就在模型渠道下面：都属于「给创作端提供可选能力」的配置
+      { to: "drama-presets", label: "短剧预设", icon: Clapperboard },
       { to: "ai/plugins", label: "插件", icon: Puzzle },
       { to: "agent/skills", label: "技能", icon: Lightbulb },
       { to: "agent/runs", label: "运行记录", icon: History },
