@@ -18,7 +18,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REGISTRY: registry.igeewa.com
+  # 内网直连本机 ci-registry（127.0.0.1:5005），绕开 frps 公网 nginx 认证。
+  # 构建容器经挂载的宿主机 docker.sock 执行 push，127.0.0.1 回环即宿主机，dockerd 对回环 http 默认放行，无需 insecure-registries。
+  REGISTRY: 127.0.0.1:5005
   PROJECT: video-canvas
 
 jobs:
@@ -52,13 +54,8 @@ jobs:
           echo "${TAG}" > /tmp/vc-tag
           echo "tag=${TAG}"
 
-      - name: 登录 registry
-        env:
-          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
-          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
-        run: |
-          set -e
-          echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+      # 内网 ci-registry 未开启认证，匿名即可推拉，无需 docker login。
+      # 保留 REGISTRY_USER/PASSWORD secrets 定义但不再使用，避免误删后其他地方报缺。
 
       - name: 构建 backend
         run: |
