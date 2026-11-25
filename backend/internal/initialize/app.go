@@ -465,6 +465,7 @@ func NewApp(cfg *config.Config) (*App, error) {
 			Repo: virtualHumanRepo, Canvases: canvasProjectRepo, Assets: assetSvc, AssetRows: assetRepo, Views: assetSvc,
 			Filing: aiChannelSvc, Client: arkAssets,
 		})),
+		Gallery:      handler.NewGalleryHandler(assetSvc),
 		Files:        handler.NewFilesHandler(assetSvc),
 		AIModel:      handler.NewAIModelHandler(aiCfgSvc),
 		AdminAI:      handler.NewAdminAIHandler(aiCfgSvc),

@@ -49,6 +49,7 @@ type Handlers struct {
 	WS             *handler.WSHandler             // 用户级 WebSocket 推送
 	Asset          *handler.AssetHandler          // 素材上传与查询
 	AssetLibrary   *handler.AssetLibraryHandler   // 资产库：文件夹、库归属、生成历史
+	Gallery        *handler.GalleryHandler        // 人物捏合三库只读参考索引（内置数据，不查库）
 	VirtualHuman   *handler.VirtualHumanHandler   // 真人库：方舟虚拟人像库备案
 	Drama          *handler.DramaHandler          // 短剧项目、分集剧本、资产流水线
 	DramaShare     *handler.DramaShareHandler
@@ -253,6 +254,11 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		auth.POST("/asset-library/items", h.AssetLibrary.AddItem)
 		auth.PATCH("/asset-library/items/:id", h.AssetLibrary.MoveItem)
 		auth.DELETE("/asset-library/items/:id", h.AssetLibrary.RemoveItem)
+
+		// 人物捏合内置三库：一次返回整库索引，前端内存筛选；slot ∈ portrait|costume|pose
+		auth.GET("/character-gallery/:slot", h.Gallery.Get)
+		// 把内置图转成用户素材（参考图只认数字 assetId，内置图必须先落地）
+		auth.POST("/character-gallery/:slot/:id/materialize", h.Gallery.Materialize)
 
 		// 真人库（方舟虚拟人像库备案）：真人与图片的 id 是十六进制串；新建真人、加图返回 201；图片被角色卡使用时移除返回 409
 		auth.GET("/virtual-humans", h.VirtualHuman.List) // ?refresh=1 先向方舟刷新审核中的图片

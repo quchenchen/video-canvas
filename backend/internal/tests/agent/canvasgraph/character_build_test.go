@@ -48,7 +48,7 @@ func TestCreateCharacterBuild_RejectsBadInput(t *testing.T) {
 		`[{"op":"create_node","kind":"character_build","characterBuild":{"portrait":{"source":"gallery"}}}]`:                        "id",
 		`[{"op":"create_node","kind":"character_build","characterBuild":{"pose":{"source":"upload"}}}]`:                             "assetId",
 		`[{"op":"create_node","kind":"character_build","characterBuild":{"costume":{"source":"bad"}}}]`:                             "source",
-		`[{"op":"create_node","kind":"character_build","characterBuild":{"portrait":{"source":"gallery","id":"1","assetId":"2"}}}]`: "同时",
+		`[{"op":"create_node","kind":"character_build","characterBuild":{"portrait":{"source":"upload","id":"1","assetId":"2"}}}]`: "不能带内置库 id",
 		`[{"op":"create_node","kind":"image","characterBuild":{"portrait":{"source":"gallery","id":"1"}}}]`:                         "人物捏合",
 	} {
 		if _, err := applyOps(t, basePayload, raw); err == nil || !strings.Contains(err.Error(), want) {

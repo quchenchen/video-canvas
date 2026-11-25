@@ -42,8 +42,9 @@ const STYLE_PROMPTS: Record<string, string> = {
 
 /**
  * 按三槽位配方组装语义提示词，与后端 composeCharacterBuildPrompt 一致：
- * 「图1人像 + 图2服装 + 图3姿势 + 风格」。编号只数 source=upload 的槽位（有真实参考图进编号通道），
- * gallery 槽位只在文字里描述内置库条目。
+ * 「图1人像 + 图2服装 + 图3姿势 + 风格」。编号只数**有真实参考图**的槽位（assetId 非空）：
+ * 上传槽位天然有；内置库槽位在选图时被转存成用户素材后也有。只有内置库 id、没转存的槽位没有图，
+ * 退回纯文字描述。
  */
 export function composeCharacterBuildPrompt(build: NodeCharacterBuild): string {
   const portrait = build.portrait ?? null;
@@ -57,21 +58,21 @@ export function composeCharacterBuildPrompt(build: NodeCharacterBuild): string {
   const clauses: string[] = [];
   if (portrait) {
     clauses.push(
-      portrait.source === "upload"
+      portrait.assetId
         ? `• 人物：图${nextImg()}中的人物，保持其脸型、五官、发型和发色一致。人物的肤色必须与图1人物一致，所有裸露皮肤必须与脸部肤色统一。`
         : "• 人物：以选中的内置人像参考为人物基准，保持其脸型、五官、发型和发色一致。",
     );
   }
   if (costume) {
     clauses.push(
-      costume.source === "upload"
+      costume.assetId
         ? `• 服装：让人物穿上图${nextImg()}中展示的整套服装和配饰，每件单品的颜色、款式、面料与配饰都以图${imgIdx}为准。`
         : "• 服装：让人物穿上选中的内置服装参考（整套服装和配饰）。",
     );
   }
   if (pose) {
     clauses.push(
-      pose.source === "upload"
+      pose.assetId
         ? `• 姿势：按照图${nextImg()}中人体模型的动作和镜头角度摆姿势；仅参考姿势与构图，不复制图中人物的外观与服装。`
         : "• 姿势：按照选中的内置姿势参考（人体模型的动作和镜头角度）摆姿势。",
     );
@@ -85,12 +86,15 @@ export function composeCharacterBuildPrompt(build: NodeCharacterBuild): string {
   return lines.join("\n");
 }
 
-/** 取三槽位里 source=upload 的素材 id，按人像/服装/姿势顺序（即参考图编号顺序） */
-export function characterBuildUploadIds(build: NodeCharacterBuild): string[] {
+/**
+ * 取三槽位里能进参考图的素材 id，按人像/服装/姿势顺序（即参考图编号顺序）。
+ * 只看 assetId，不看 source：内置库的图被转存成素材后同样有 assetId，它和自传图一样要进编号通道。
+ */
+export function characterBuildRefIds(build: NodeCharacterBuild): string[] {
   const ids: string[] = [];
   for (const slot of CHARACTER_BUILD_SLOTS) {
     const item = build[slot.key] as CharacterBuildSlot | null | undefined;
-    if (item?.source === "upload" && item.assetId) ids.push(item.assetId);
+    if (item?.assetId) ids.push(item.assetId);
   }
   return ids;
 }

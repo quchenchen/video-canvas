@@ -20,7 +20,12 @@ var slotKeys = []struct {
 	{"pose", "姿势"},
 }
 
-// validateSlot 校验单个槽位：来源只能是 gallery / upload，且给对对应的 id 字段。
+// validateSlot 校验单个槽位。
+//
+// 来源只有两种，且**来源与「有没有真实参考图」是两件事**：
+//   - gallery：内置库条目，必须给 id；若该条目已被转存成用户素材，可以再带 assetId，
+//     这时它既能在提示词里指代内置条目，也能进参考图编号（选内置图就是这条路径）。
+//   - upload：用户自传，必须给 assetId，不给 id。
 func validateSlot(field string, s *CharacterBuildSlot) error {
 	if s == nil {
 		return nil
@@ -34,11 +39,11 @@ func validateSlot(field string, s *CharacterBuildSlot) error {
 		if s.AssetID == "" {
 			return errors.New("上传槽位要写 assetId")
 		}
+		if s.ID != "" {
+			return errors.New("上传槽位不能带内置库 id")
+		}
 	default:
 		return errors.New("槽位 source 只能是 gallery 或 upload")
-	}
-	if s.ID != "" && s.AssetID != "" {
-		return errors.New("槽位不能同时给 id 和 assetId")
 	}
 	return nil
 }
@@ -139,34 +144,35 @@ var stylePresets = map[string]string{
 
 // composeCharacterBuildPrompt 按三槽位配方组装语义提示词，语义与原站 buildRecipePrompt 一致：
 // 「图1人像 + 图2服装 + 图3姿势 + 风格」，用自然语言逐项描述。槽位缺失时自动跳过并重排编号。
-// 编号只数 source=upload 的槽位（它们才有真实参考图进编号通道）；gallery 槽位只在文字里描述内置库条目。
+// 编号只数「有真实参考图」的槽位（AssetID 非空）：上传槽位一定有，内置库槽位在图片被转存后也有；
+// 只有内置库 id、没转存的槽位没图进通道，退回纯文字描述。
 func composeCharacterBuildPrompt(meta map[string]any) string {
 	portrait := buildMeta(meta, "portrait")
 	costume := buildMeta(meta, "costume")
 	pose := buildMeta(meta, "pose")
 	styleKey := buildStyle(meta)
 
-	// 只有 source=upload 的槽位有参考图编号；gallery 槽位无编号，只描述
+	// 有 assetId 的槽位才进编号通道；只有内置库 id 的槽位无图，只描述
 	imgIdx := 0
 	nextImg := func() int { imgIdx++; return imgIdx }
 
 	var clauses []string
 	if portrait != nil {
-		if portrait.Source == "upload" {
+		if portrait.AssetID != "" {
 			clauses = append(clauses, fmt.Sprintf("• 人物：图%d中的人物，保持其脸型、五官、发型和发色一致。人物的肤色必须与图1人物一致，所有裸露皮肤必须与脸部肤色统一。", nextImg()))
 		} else {
 			clauses = append(clauses, "• 人物：以选中的内置人像参考为人物基准，保持其脸型、五官、发型和发色一致。")
 		}
 	}
 	if costume != nil {
-		if costume.Source == "upload" {
+		if costume.AssetID != "" {
 			clauses = append(clauses, fmt.Sprintf("• 服装：让人物穿上图%d中展示的整套服装和配饰，每件单品的颜色、款式、面料与配饰都以图%d为准。", nextImg(), imgIdx))
 		} else {
 			clauses = append(clauses, "• 服装：让人物穿上选中的内置服装参考（整套服装和配饰）。")
 		}
 	}
 	if pose != nil {
-		if pose.Source == "upload" {
+		if pose.AssetID != "" {
 			clauses = append(clauses, fmt.Sprintf("• 姿势：按照图%d中人体模型的动作和镜头角度摆姿势；仅参考姿势与构图，不复制图中人物的外观与服装。", nextImg()))
 		} else {
 			clauses = append(clauses, "• 姿势：按照选中的内置姿势参考（人体模型的动作和镜头角度）摆姿势。")
@@ -187,14 +193,15 @@ func composeCharacterBuildPrompt(meta map[string]any) string {
 	return strings.Join(lines, "\n")
 }
 
-// mergeCharacterBuildSlots 把三槽位里 source=upload 的素材 assetId 合并进 src.Params["images"]，
+// mergeCharacterBuildSlots 把三槽位里有 assetId 的素材合并进 src.Params["images"]，
 // 让它们走手动参考通道被编号成「图片1/图片2/图片3」，与提示词里的图 N 指代一致。
-// gallery 槽位的图是内置库静态资源（走对象存储 URL），不进 assetId 通道，只在提示词里作文字描述。
+// 上传槽位天然有 assetId；内置库槽位在选图时被转存成用户素材后也有（见 gallery.Materialize），
+// 所以这里只认 assetId，不再看 source——来源与「有没有参考图」是两件事。
 func (s *GenSource) mergeCharacterBuildSlots(meta map[string]any) {
 	var ids []string
 	for _, slot := range slotKeys {
 		m := buildMeta(meta, slot.key)
-		if m == nil || m.Source != "upload" || m.AssetID == "" {
+		if m == nil || m.AssetID == "" {
 			continue
 		}
 		ids = append(ids, m.AssetID)

@@ -11,16 +11,19 @@ import { NODE_META } from "@/constants/canvas";
 import { useTaskGeneration } from "@/hooks/use-task-generation";
 import { useTaskNode } from "@/hooks/use-task-node";
 import { cn } from "@/lib/utils";
+import { nodeFrameSize } from "@/utils/canvas/node-frame";
 import { newCharacterData } from "@/utils/characters/node-character";
 import {
   CHARACTER_BUILD_SLOTS,
   CHARACTER_BUILD_STYLES,
-  characterBuildUploadIds,
+  characterBuildRefIds,
   composeCharacterBuildPrompt,
 } from "@/utils/characters/character-build";
+import type { GalleryItem, GallerySlot } from "@/api/gallery/type";
 import type { CanvasNode, CanvasNodeData, NodeCharacterBuild } from "@/types";
 
 import { AssetPickerDialog } from "@/components/assets/asset-picker-dialog";
+import { GalleryBrowser, type GalleryConfirmPayload } from "@/components/gallery/gallery-browser";
 import { useRegisterNodeActions } from "./node-actions";
 import { NodeOverlays, NodeOverlaysPresence } from "./node-overlays";
 import { useDragSelected } from "./overlay-gate";
@@ -34,6 +37,13 @@ const HANDLES: NodeCardHandle[] = [
 ];
 
 type BuildSlotKey = "portrait" | "costume" | "pose";
+
+/**
+ * 产物框的画幅：人物形象图固定 3:4（竖）。
+ * 节点宽度按画布范式由 nodeFrameSize 反推——框的短边恒为 NODE_FRAME_SHORT_SIDE，
+ * 不传宽度会回落到 NodeCard 的默认宽（比标准框大一截），把下方的槽位和画风挤出视野。
+ */
+const BUILD_ASPECT = 3 / 4;
 
 /** 三槽位里选中的素材：缩略图取 paramAssets 里的展示信息，拿不到就用空占位 */
 function slotThumb(data: CanvasNodeData, assetId?: string) {
@@ -74,8 +84,15 @@ export function CharacterBuildCanvasNode({
     stylePreset: "",
   };
   const KindIcon = NODE_META.get("character_build")?.icon;
-  // 素材库选择框此刻给哪个槽位选图；null 关着
-  const [pickingSlot, setPickingSlot] = useState<BuildSlotKey | null>(null);
+  const PlaceholderIcon = NODE_META.get("character_build")?.placeholderIcon;
+  // 参考图浏览台：记住是哪个槽位点开的，打开时定位到那个槽对应的库
+  const [gallery, setGallery] = useState<{ open: boolean; slot: BuildSlotKey }>({
+    open: false,
+    slot: "portrait",
+  });
+  // 个人资产库弹框（自传图），由浏览台里的「我的资产库」入口打开
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const openGallery = useCallback((slot: BuildSlotKey) => setGallery({ open: true, slot }), []);
 
   /** 清掉一个槽位：同步 params.images + 清理不再被引用的缩略图 + 重算提示词 */
   const clearSlot = useCallback(
@@ -85,7 +102,7 @@ export function CharacterBuildCanvasNode({
           ...(node.data.characterBuild ?? {}),
           [slot]: null,
         };
-        const images = characterBuildUploadIds(next);
+        const images = characterBuildRefIds(next);
         const kept = new Set(images);
         const paramAssets = Object.fromEntries(
           Object.entries(node.data.paramAssets ?? {}).filter(([assetId]) => kept.has(assetId)),
@@ -112,7 +129,7 @@ export function CharacterBuildCanvasNode({
           ...(node.data.characterBuild ?? {}),
           [slot]: { source: "upload", assetId: asset.id },
         };
-        const images = characterBuildUploadIds(next);
+        const images = characterBuildRefIds(next);
         const paramAssets = { ...(node.data.paramAssets ?? {}) };
         paramAssets[asset.id] = { url: asset.url, mediaType: "image" };
         return {
@@ -143,6 +160,44 @@ export function CharacterBuildCanvasNode({
       input.click();
     },
     [applySlot],
+  );
+
+  /**
+   * 内置库选好图后写进槽位：来源记 gallery（可溯源），但**同时带转存出来的 assetId**，
+   * 这样它和自传图一样能进 params.images 参与编号——参考图通道只认数字素材 id。
+   */
+  const applyGallerySlot = useCallback(
+    (slot: BuildSlotKey, item: GalleryItem, assetId: string) => {
+      updateNodeData(id, (node) => {
+        const next: NodeCharacterBuild = {
+          ...(node.data.characterBuild ?? {}),
+          [slot]: { source: "gallery", id: item.id, assetId },
+        };
+        const images = characterBuildRefIds(next);
+        const paramAssets = { ...(node.data.paramAssets ?? {}) };
+        paramAssets[assetId] = { url: item.thumb, mediaType: "image" };
+        return {
+          characterBuild: next,
+          params: {
+            ...(node.data.params ?? {}),
+            images,
+            prompt: composeCharacterBuildPrompt(next),
+          },
+          paramAssets,
+        };
+      });
+    },
+    [id, updateNodeData],
+  );
+
+  /** 浏览台确认：把这次新选的槽位逐个写回（没动的槽位保持原样） */
+  const applyGalleryPicks = useCallback(
+    (payload: GalleryConfirmPayload) => {
+      for (const [slot, picked] of Object.entries(payload)) {
+        if (picked) applyGallerySlot(slot as BuildSlotKey, picked.item, picked.assetId);
+      }
+    },
+    [applyGallerySlot],
   );
 
   /** 换画风：横向卡片里点选 */
@@ -179,6 +234,13 @@ export function CharacterBuildCanvasNode({
     });
   }, [addNodes, data.assetId, data.src, getNodes]);
 
+  /** 装填条回显：三槽位现在挂着的缩略图（内置库与自传图都走同一条 paramAssets） */
+  const initialPicks: Partial<Record<GallerySlot, { name: string; thumb: string } | null>> = {};
+  for (const slot of CHARACTER_BUILD_SLOTS) {
+    const thumb = slotThumb(data, build[slot.key]?.assetId);
+    initialPicks[slot.key] = thumb ? { name: slot.name, thumb } : null;
+  }
+
   const done = vm.view.phase === "done";
   const multiSelected = useMultiSelected();
   const dragSelected = useDragSelected(id);
@@ -193,14 +255,16 @@ export function CharacterBuildCanvasNode({
         status={vm.view.phase !== "idle" ? <NodeStatusLabel view={vm.view} /> : undefined}
         handles={HANDLES}
         canAcceptConnection={() => true}
+        width={nodeFrameSize(BUILD_ASPECT).width}
       >
         <BaseNodeContent>
           {/* 产物 / 生成状态 / 空占位 */}
           <NodeVideoBody
             view={vm.view}
-            aspect={3 / 4}
+            aspect={BUILD_ASPECT}
             mediaType="image"
             placeholder="选好三槽位后点生成"
+            placeholderIcon={PlaceholderIcon ? <PlaceholderIcon className="size-10" /> : undefined}
             onCancel={vm.cancel}
             cancelling={vm.cancelling}
             onRetry={vm.view.phase === "failed" ? () => void vm.submit() : undefined}
@@ -218,7 +282,7 @@ export function CharacterBuildCanvasNode({
                   <div key={slot.key} className="flex flex-col gap-1">
                     <button
                       type="button"
-                      onClick={() => setPickingSlot(slot.key)}
+                      onClick={() => openGallery(slot.key)}
                       className="bg-muted hover:bg-accent focus-visible:ring-ring/60 relative flex aspect-[3/4] flex-col items-center justify-center gap-1 overflow-hidden rounded-lg outline-none focus-visible:ring-2"
                     >
                       {thumb ? (
@@ -258,11 +322,11 @@ export function CharacterBuildCanvasNode({
                           </span>
                           <span
                             role="button"
-                            aria-label={`从素材库选${slot.name}参考`}
-                            title={`从素材库选${slot.name}参考`}
+                            aria-label={`从内置库挑${slot.name}参考`}
+                            title={`从内置库挑${slot.name}参考`}
                             onClick={(event) => {
                               event.stopPropagation();
-                              setPickingSlot(slot.key);
+                              openGallery(slot.key);
                             }}
                             className="hover:bg-accent hover:text-foreground grid size-7 place-items-center rounded-md"
                           >
@@ -322,18 +386,25 @@ export function CharacterBuildCanvasNode({
         )}
       </NodeOverlaysPresence>
 
+      {/* 参考图浏览台：内置三库，三槽位在台内连续装填 */}
+      <GalleryBrowser
+        open={gallery.open}
+        onOpenChange={(open) => setGallery((prev) => ({ ...prev, open }))}
+        initialSlot={gallery.slot as GallerySlot}
+        initialPicks={initialPicks}
+        onConfirm={applyGalleryPicks}
+        onPickFromLibrary={() => setLibraryOpen(true)}
+      />
+
+      {/* 个人资产库（自传图）：能力保留，从浏览台里的「我的资产库」进来 */}
       <AssetPickerDialog
-        open={pickingSlot !== null}
-        onOpenChange={(open) => !open && setPickingSlot(null)}
+        open={libraryOpen}
+        onOpenChange={setLibraryOpen}
         kind="image"
         limit={1}
-        title={
-          pickingSlot
-            ? `选择${CHARACTER_BUILD_SLOTS.find((s) => s.key === pickingSlot)?.name}参考`
-            : undefined
-        }
+        title={`选择${CHARACTER_BUILD_SLOTS.find((s) => s.key === gallery.slot)?.name}参考`}
         onConfirm={(assets) => {
-          if (pickingSlot && assets[0]) applySlot(pickingSlot, assets[0]);
+          if (assets[0]) applySlot(gallery.slot, assets[0]);
         }}
       />
     </>

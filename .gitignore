@@ -37,3 +37,9 @@
 .traces/
 
 .claude/worktrees/
+
+# 人物捏合内置三库的图片（thumbs 79 MB / img 1.1 GB），由 scripts/sync-gallery-assets.sh 同步
+/gallery/
+
+# 项目记忆（不随代码走）
+.workbuddy/
