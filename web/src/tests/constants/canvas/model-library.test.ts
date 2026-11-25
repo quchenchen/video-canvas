@@ -20,13 +20,7 @@ describe("节点种类与后端 kind 的映射", () => {
   });
 
   test("四种节点的清单都由服务端下发，本地不再放演示模型", () => {
-    expect([...REMOTE_MODEL_KINDS].sort()).toEqual([
-      "audio",
-      "character_build",
-      "image",
-      "script",
-      "video",
-    ]);
+    expect([...REMOTE_MODEL_KINDS].sort()).toEqual(["audio", "image", "script", "video"]);
     expect(isRemoteModelKind("image")).toBe(true);
     for (const kind of REMOTE_MODEL_KINDS) expect(MODEL_LIBRARY[kind]).toHaveLength(0);
   });

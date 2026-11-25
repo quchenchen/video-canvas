@@ -22,7 +22,6 @@ export interface PersistedCanvasNodeDto {
       | "audio"
       | "director"
       | "character"
-      | "character_build"
       | "storyboard"
       | "compose";
     /** 节点标题 */

@@ -92,14 +92,6 @@ export const NODE_LIBRARY = [
     placeholderIcon: CharacterPlaceholderIcon,
   },
   {
-    kind: "character_build",
-    label: "人物捏合",
-    description: "人像 + 服装 + 姿势三张参考图，生成一张人物形象图",
-    placeholder: "分别选择人像、服装、姿势参考，再选画风，生成一张人物形象图。",
-    icon: UserRound,
-    placeholderIcon: CharacterPlaceholderIcon,
-  },
-  {
     kind: "storyboard",
     label: "分镜表",
     description: "把剧本拆成镜头，逐镜出图出视频",
@@ -137,6 +129,5 @@ export const ADD_NODE_MENU: { kind: NodeKind; title: string; description: string
   { kind: "audio", title: "音频", description: "配乐、音效、配音" },
   { kind: "director", title: "导演台", description: "3D 摆位与运镜预演" },
   { kind: "character", title: "角色卡", description: "人物形象与声音，只属于当前画布" },
-  { kind: "character_build", title: "人物捏合", description: "人像 + 服装 + 姿势，生成人物形象图" },
   { kind: "storyboard", title: "分镜表", description: "把剧本拆成镜头，逐镜出图出视频" },
 ];

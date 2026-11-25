@@ -36,8 +36,6 @@ export const MODEL_LIBRARY = {
   director: [],
   // 角色卡只引用资产页的角色，不调模型
   character: [],
-  // 人物捏合复用图片生成能力：清单由服务端下发（GET /models?kind=image）
-  character_build: [],
   // 分镜表手动编辑，迭代 1 不调模型
   storyboard: [],
   // 成片合成走 ffmpeg 拼接，不调模型
@@ -54,8 +52,6 @@ export const REMOTE_KIND_OF_NODE = {
   image: "image",
   video: "video",
   audio: "audio",
-  // 人物捏合复用图片生成能力：模型清单按 image 下发
-  character_build: "image",
 } as const satisfies Partial<Record<NodeKind, string>>;
 
 /** 模型清单由服务端下发的种类 */

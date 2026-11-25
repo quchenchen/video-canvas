@@ -129,8 +129,6 @@ export const PORTS_OF_KIND: Record<NodeKind, ReadonlyArray<"text" | RefKind>> = 
   audio: ["audio"],
   director: [],
   character: ["image", "audio"],
-  // 人物捏合产物是图片：提供 image
-  character_build: ["image"],
   storyboard: [],
   // 成片节点只收视频、不往下游提供任何东西
   compose: [],

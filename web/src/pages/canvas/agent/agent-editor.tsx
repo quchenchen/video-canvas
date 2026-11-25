@@ -82,7 +82,6 @@ const KIND_ICON = {
   video: Clapperboard,
   audio: Music,
   character: UserRound,
-  character_build: UserRound,
   storyboard: GalleryHorizontalEnd,
   compose: Combine,
 } as const;

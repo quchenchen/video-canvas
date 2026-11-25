@@ -127,8 +127,6 @@ export const NODE_TOOLBAR: Record<NodeKind, NodeToolbarConfig> = {
   director: { actions: [], tail: [] },
   // 角色卡在资产页编辑，节点上没有加工类按钮
   character: { actions: [], tail: [] },
-  // 人物捏合产物是图片：复用图片的查看类按钮；「存为角色卡」在节点正文里，不占功能区
-  character_build: { actions: [], tail: IMAGE_TAIL },
   // 分镜表：「编辑分镜」打开表格编辑弹窗；没有素材，不出查看类按钮
   storyboard: {
     actions: [{ id: "edit-storyboard", label: "编辑分镜", icon: Maximize2 }],

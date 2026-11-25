@@ -57,9 +57,6 @@ services:
       APP_AGENT_SERVICE_TOKEN: ${AGENT_SERVICE_TOKEN:-}
       # 一键升级（可选，见下方 updater）：与 updater 共用的 token，为空表示没启用
       APP_UPDATE_UPDATER_TOKEN: ${UPDATER_TOKEN:-}
-      # 人物捏合内置三库：把内置图转成用户素材时，后端按这个前缀下载原图。
-      # 默认走 compose 内网的 web 容器（它的 /gallery/ 挂着 thumbs、img）；换对象存储时改成绝对地址。
-      GALLERY_CDN_BASE: ${GALLERY_CDN_BASE:-http://web/gallery/}
     volumes:
       - backend_assets:/app/data/assets
       # 日志：app.log（过程和结果，保留 30 天）、payload.log（每次上游调用的请求和响应全文，保留 7 天）
@@ -128,11 +125,6 @@ services:
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-38080}:80"
-    volumes:
-      # 人物捏合内置三库的缩略图与原图：把参照仓库的 thumbs、img 放在宿主机同一目录下，
-      # 由 scripts/sync-gallery-assets.sh 同步（79 MB 缩略图 + 1.1 GB 原图，不进镜像、不进 git）。
-      # 目录为空只是图 404，不影响启动。
-      - "${GALLERY_ASSETS_DIR:-./gallery}:/usr/share/nginx/html/gallery:ro"
     depends_on:
       backend:
         condition: service_healthy

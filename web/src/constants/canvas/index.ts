@@ -23,8 +23,6 @@ export const DOWNSTREAM_KINDS: Record<NodeKind, NodeKind[]> = {
   director: [],
   // 角色卡把形象当参考图、声音当参考音频：只能往生图 / 生视频连，不接音频、文本、导演台
   character: ["image", "video"],
-  // 人物捏合产物是一张人物形象图：和图片一样可连图片、视频
-  character_build: ["image", "video"],
   // 分镜表只接剧本（文本）；能连到图片、视频：按行生成时由程序建线，也允许手动拉线。
   // 线只表示「来源」，下游不读分镜表的内容（见 utils/canvas/provenance-links.ts）
   storyboard: ["image", "video"],

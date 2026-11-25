@@ -262,9 +262,6 @@ func (a *applier) createNode(op Op) error {
 	if op.Character != nil && op.Kind != KindCharacter {
 		return errors.New("character 只能写在角色节点（kind 为 character）上")
 	}
-	if op.CharacterBuild != nil && op.Kind != KindCharacterBuild {
-		return errors.New("characterBuild 只能写在人物捏合节点（kind 为 character_build）上")
-	}
 	if op.Kind == KindCompose {
 		if op.Prompt != nil || op.Model != nil || len(op.Params) > 0 || op.Mode != nil || op.AssetID != "" {
 			return errors.New("成片合成节点不调模型，只能写标题、位置，连进来视频后用户点「合成成片」")
@@ -280,15 +277,8 @@ func (a *applier) createNode(op Op) error {
 			return err
 		}
 	}
-	var characterBuild map[string]any
-	if op.Kind == KindCharacterBuild {
-		var err error
-		if characterBuild, err = newCharacterBuild(op.CharacterBuild); err != nil {
-			return err
-		}
-	}
 	if !validKind(op.Kind) {
-		return fmt.Errorf("节点种类 %q 不认识，可选 script / image / video / audio / character / character_build / storyboard / compose", op.Kind)
+		return fmt.Errorf("节点种类 %q 不认识，可选 script / image / video / audio / character / storyboard / compose", op.Kind)
 	}
 	if err := checkParams(op.Params); err != nil {
 		return err
@@ -315,9 +305,6 @@ func (a *applier) createNode(op Op) error {
 	n := Node{"id": id, "type": "canvas", "data": map[string]any{"kind": op.Kind, "label": a.uniqueLabel(op.Label, defaultLabel)}}
 	if character != nil {
 		n.Data()["character"] = character
-	}
-	if characterBuild != nil {
-		n.Data()["characterBuild"] = characterBuild
 	}
 	if storyboard != nil {
 		n.Data()["storyboard"] = storyboard
@@ -404,7 +391,7 @@ func (a *applier) updateNode(op Op) error {
 	if n.Kind() == KindDirector {
 		return errors.New("导演台节点只能由用户在导演台里修改")
 	}
-	if op.Label == nil && op.Prompt == nil && op.Model == nil && len(op.Params) == 0 && op.Mode == nil && op.Character == nil && op.Storyboard == nil && op.CharacterBuild == nil && op.ComposeOrder == nil {
+	if op.Label == nil && op.Prompt == nil && op.Model == nil && len(op.Params) == 0 && op.Mode == nil && op.Character == nil && op.Storyboard == nil && op.ComposeOrder == nil {
 		return errors.New("没有要修改的内容")
 	}
 	if n.Kind() == KindCompose {
@@ -436,14 +423,6 @@ func (a *applier) updateNode(op Op) error {
 			return errors.New("character 只能改角色节点（kind 为 character）")
 		}
 		if err := patchAgentCharacter(n, op.Character); err != nil {
-			return err
-		}
-	}
-	if op.CharacterBuild != nil {
-		if n.Kind() != KindCharacterBuild {
-			return errors.New("characterBuild 只能改人物捏合节点（kind 为 character_build）")
-		}
-		if err := patchCharacterBuild(n, op.CharacterBuild); err != nil {
 			return err
 		}
 	}
