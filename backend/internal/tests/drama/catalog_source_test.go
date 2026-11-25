@@ -107,7 +107,9 @@ type seedRow struct {
 	sort                                int
 }
 
-var seedRowPattern = regexp.MustCompile(`\('(genre|style)', '([a-z0-9_]+)', '((?:[^']|'')*)', '((?:[^']|'')*)', '((?:[^']|'')*)', (\d+)\)`)
+// 一行形如 ('style', 'key', '名称', '描述', '预览地址', 3, true, true)：
+// 末尾两列是 enabled / is_builtin，种子恒为 true，但解析时允许缺省，免得以后加列又要改这里。
+var seedRowPattern = regexp.MustCompile(`\('(genre|style)', '([a-z0-9_]+)', '((?:[^']|'')*)', '((?:[^']|'')*)', '((?:[^']|'')*)', (\d+)(?:, (?:true|false), (?:true|false))?\)`)
 
 // TestSeedMatchesBuiltin 保证迁移种子与编译期内置目录逐字一致。
 //
