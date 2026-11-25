@@ -67,6 +67,10 @@ type ChannelRef struct {
 	Protocol      *Protocol `json:"protocol,omitempty"`    // 调用协议；非 Agent 模型必填，Agent 模型不能有（Agent 由宿主 LLM 网关直接请求渠道）
 	APIFormat     string    `json:"api_format,omitempty"`  // 仅 Agent：接口格式，不填等于 openai
 	PathPrefix    string    `json:"path_prefix,omitempty"` // 仅 Agent 的 OpenAI 兼容格式：请求路径里的版本段，如 /v4；不填等于 /v1，"/" 表示不加前缀
+	// KeySlots 是这个模型在该渠道下允许参与轮转的 Key 槽位（ai_channel_keys.slot）。
+	// 空表示不挑、用渠道全部启用的 Key；填了就只在这些槽位里轮转，解决同一渠道下不同 Key 分组权限不同的问题。
+	// 槽位号稳定不变，删掉某把 Key 不会让其它槽位重排；引用已删槽位时自动忽略，见 provider/plugin。
+	KeySlots []int `json:"key_slots,omitempty"`
 }
 
 // Format 返回接口格式；旧配置没有该字段，继续使用 OpenAI 兼容接口。

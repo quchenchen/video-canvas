@@ -11,7 +11,6 @@ import (
 	"go.uber.org/zap"
 
 	"video-canvas/internal/llmgateway"
-	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
 	"video-canvas/internal/pkg/logger"
 	"video-canvas/internal/provider"
@@ -112,6 +111,8 @@ type AgentBridge struct {
 	reqRec ModelRequestRecorder
 	// disabledTools 是配置里停用的工具名，下发工具声明时去掉；装配阶段用 SetDisabledTools 绑定
 	disabledTools []string
+	// keyCursor 是 Agent 模型 key_slots 的轮转游标，进程内共享；空白名单的模型不受影响
+	keyCursor KeyCursor
 }
 
 // SetDisabledTools 设置停用的工具名（配置项），PrepareRun 下发工具声明时去掉它们，并把名单告诉 Agent（它自己的工具靠名单决定启用与否）。
@@ -141,7 +142,7 @@ func (b *AgentBridge) resolveModel(ctx context.Context, modelKey string) (*provi
 	if snap.Model.Kind != "agent" {
 		return nil, "", errcode.ErrAgentModelNA
 	}
-	key, err := b.d.Secrets.Get(ctx, model.ChannelSecretName(snap.Channel.Key))
+	key, err := PickModelKey(ctx, b.d.Secrets, snap, &b.keyCursor)
 	if err != nil {
 		logger.Warn("Agent 渠道 Key 读取失败", zap.String("channel", snap.Channel.Key), zap.Error(err))
 		return nil, "", errcode.ErrAgentModelNA

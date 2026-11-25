@@ -24,6 +24,7 @@ const FIELD_OF: Record<string, { tab: ModelTabId; id: string }> = {
   tags: { tab: "basic", id: "model-tags" },
   sort: { tab: "basic", id: "model-sort" },
   channels: { tab: "basic", id: "model-channel" },
+  key_slots: { tab: "basic", id: "model-key-slots" },
   deadline: { tab: "params", id: "model-deadline" },
   capabilities: { tab: "params", id: "model-capabilities-params" },
   pricing: { tab: "price", id: "model-pricing" },
@@ -40,6 +41,7 @@ export function fieldOfPath(path: string): { tab: ModelTabId; id: string } | nul
   if (path.startsWith("channels[0].path_prefix")) return { tab: "basic", id: "model-path-prefix" };
   if (path.startsWith("channels[0].protocol")) return { tab: "basic", id: "model-protocol" };
   if (path.startsWith("channels[0].channel")) return { tab: "basic", id: "model-channel" };
+  if (path.startsWith("channels[0].key_slots")) return { tab: "basic", id: "model-key-slots" };
   if (path.startsWith("capabilities.prompt")) return { tab: "params", id: "model-prompt-length" };
   if (path === "capabilities.video") return { tab: "params", id: "model-video" };
   return FIELD_OF[path.split(/[.[]/)[0]] ?? null;
