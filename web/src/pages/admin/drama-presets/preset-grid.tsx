@@ -11,8 +11,8 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { KIND_LABEL } from "@/utils/admin/drama-preset";
 
-/** 卡片网格：媒体区按 16:10，最少 228px 一列，宽屏自动加列 */
-const GRID = "grid grid-cols-[repeat(auto-fill,minmax(228px,1fr))] gap-4";
+/** 卡片网格：一行四张，窄屏依次降到两列 / 一列 */
+const GRID = "grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4";
 
 /** 卡片里名称下面那块媒体区：画风是预览图，题材没有图就用渐变底 + 首字 */
 function PresetMedia({ item }: { item: DramaPresetAdminItem }) {
