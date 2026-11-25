@@ -73,6 +73,8 @@ export type CanvasNodeData = {
   scene?: DirectorScene;
   /** 角色卡节点自带的角色数据，只有 kind 为 character 时才有；主图沿用本节点的 assetId / src，数据只属于当前画布 */
   character?: NodeCharacter;
+  /** 人物捏合节点的三槽位配方，只有 kind 为 character_build 时才有；人像 / 服装 / 姿势各一个槽位 + 画风 */
+  characterBuild?: NodeCharacterBuild;
   /** 分镜表节点的镜头，只有 kind 为 storyboard 时才有；镜号按行序现算，不存 */
   storyboard?: NodeStoryboard;
   /**
@@ -146,6 +148,28 @@ export type NodeCharacter = {
   voicePrompt?: string;
   /** 生成声音选的音频模型 key；缺省或已下架时取音频模型清单的第一个。记在节点上，节点卸载、刷新后都还在 */
   voiceModel?: string;
+};
+
+/** 人物捏合的一个参考槽位：内置库条目或用户上传素材，二者选一 */
+export type CharacterBuildSlot = {
+  /** 来源：gallery 内置库 / upload 用户自传；空 = 未设置 */
+  source?: "gallery" | "upload";
+  /** 内置库条目 id（source=gallery 时） */
+  id?: string;
+  /** 用户上传素材 id（source=upload 时） */
+  assetId?: string;
+};
+
+/** 人物捏合节点的三槽位配方 */
+export type NodeCharacterBuild = {
+  /** 人像槽 */
+  portrait?: CharacterBuildSlot | null;
+  /** 服装槽 */
+  costume?: CharacterBuildSlot | null;
+  /** 姿势槽 */
+  pose?: CharacterBuildSlot | null;
+  /** 画风 key，空 = 无预设（跟随参考图） */
+  stylePreset?: string;
 };
 
 /**

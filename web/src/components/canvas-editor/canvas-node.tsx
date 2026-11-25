@@ -5,6 +5,7 @@ import type { CanvasNode } from "@/types";
 import { sameNodeProps } from "@/utils/canvas/node-props";
 
 import { CharacterCanvasNode } from "./character-node";
+import { CharacterBuildCanvasNode } from "./character-build-node";
 import { ComposeCanvasNode } from "./compose-node";
 import { DirectorCanvasNode } from "./director-node";
 import { StoryboardCanvasNode } from "./storyboard-node";
@@ -32,6 +33,8 @@ export const CanvasNodeView = memo((props: NodeProps<CanvasNode>) => {
       return <DirectorCanvasNode id={id} data={data} />;
     case "character":
       return <CharacterCanvasNode id={id} data={data} selected={selected} />;
+    case "character_build":
+      return <CharacterBuildCanvasNode id={id} data={data} selected={selected} />;
     case "storyboard":
       return <StoryboardCanvasNode id={id} data={data} selected={selected} />;
     case "compose":

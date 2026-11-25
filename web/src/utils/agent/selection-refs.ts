@@ -21,6 +21,7 @@ const KIND_NAME: Record<RefNode["kind"], string> = {
   video: "视频节点",
   audio: "音频节点",
   character: "角色卡节点",
+  character_build: "人物捏合节点",
   storyboard: "分镜表节点",
   compose: "成片节点",
 };
