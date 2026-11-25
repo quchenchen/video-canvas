@@ -28,6 +28,9 @@ const (
 	KindVideo     = "video"     // 视频
 	KindAudio     = "audio"     // 音频
 	KindCharacter = "character" // 角色卡（数据内嵌在 data.character）：生成、参考、连线按图片节点处理；短剧里的由拆解创建
+	// KindCharacterBuild 是人物捏合节点（数据内嵌在 data.characterBuild）：从人像/服装/姿势三张参考图组装提示词生成一张人物形象图；
+	// 生成、参考、连线按图片节点处理，产物可存为角色卡。
+	KindCharacterBuild = "character_build"
 	// KindDirector 是导演台（3D 摆位与运镜预演）：只在画布上手动建，Agent 能读到但不能建、不能改、不能连线。
 	KindDirector = "director"
 	// KindStoryboard 是分镜表（镜头数据内嵌在 data.storyboard）：不调模型，Agent 用 storyboard 字段建表、逐行改镜头；
@@ -40,17 +43,18 @@ const (
 
 // downstream 是每种节点能直接驱动生成的下游种类，与前端 constants/canvas 的 DOWNSTREAM_KINDS 一致。
 var downstream = map[string][]string{
-	KindScript:     {KindImage, KindVideo, KindAudio, KindStoryboard}, // 文本节点没有输入口，也就没有任何节点能连进它
-	KindImage:      {KindImage, KindVideo, KindAudio},                 // 接音频节点要音频模型开了图片参考，前端按模型能力把关，这里只看种类
-	KindVideo:      {KindVideo, KindCompose},                          // 成片合成只吃视频，不吃图片和音频
-	KindAudio:      {KindVideo},
-	KindDirector:   {},
-	KindStoryboard: {KindImage, KindVideo}, // 线只表示来源，下游不把分镜表当参考输入（见 GenSource.addUpstream）
-	KindCompose:    {},                     // 成片是终点：成片不能再喂给别人，也不能当参考
+	KindScript:         {KindImage, KindVideo, KindAudio, KindStoryboard}, // 文本节点没有输入口，也就没有任何节点能连进它
+	KindImage:          {KindImage, KindVideo, KindAudio},                 // 接音频节点要音频模型开了图片参考，前端按模型能力把关，这里只看种类
+	KindVideo:          {KindVideo, KindCompose},                          // 成片合成只吃视频，不吃图片和音频
+	KindAudio:          {KindVideo},
+	KindCharacterBuild: {KindImage, KindVideo}, // 人物捏合的产物是一张人物形象图，可当参考图连下游
+	KindDirector:       {},
+	KindStoryboard:     {KindImage, KindVideo}, // 线只表示来源，下游不把分镜表当参考输入（见 GenSource.addUpstream）
+	KindCompose:        {},                     // 成片是终点：成片不能再喂给别人，也不能当参考
 }
 
 // kindLabel 是节点的默认标题。
-var kindLabel = map[string]string{KindScript: "文本", KindImage: "图片", KindVideo: "视频", KindAudio: "音频", KindCharacter: "角色", KindDirector: "导演台", KindStoryboard: "分镜表", KindCompose: "成片"}
+var kindLabel = map[string]string{KindScript: "文本", KindImage: "图片", KindVideo: "视频", KindAudio: "音频", KindCharacter: "角色", KindCharacterBuild: "人物捏合", KindDirector: "导演台", KindStoryboard: "分镜表", KindCompose: "成片"}
 
 // hues 是组可选的颜色，与前端 GroupHue 一致。
 var hues = map[string]bool{"red": true, "orange": true, "yellow": true, "green": true, "cyan": true, "blue": true, "purple": true, "pink": true}
@@ -62,28 +66,29 @@ var mediaParamKeys = []string{"images", "videos", "audios"}
 // Op 是 Agent 提交的一个编辑操作。字段按操作种类使用，未知字段在解析时就被拒绝，
 // 这样 src、outputs、taskId 这类产物字段不可能由 Agent 写入。
 type Op struct {
-	Op            string         `json:"op"`                      // 操作种类
-	TempID        string         `json:"tempId,omitempty"`        // 新建时的临时 id，同一次调用内可以互相引用
-	ID            string         `json:"id,omitempty"`            // 目标节点 id（可以是前面操作的 tempId）
-	Kind          string         `json:"kind,omitempty"`          // create_node：节点种类
-	Label         *string        `json:"label,omitempty"`         // 标题
-	Prompt        *string        `json:"prompt,omitempty"`        // 提示词
-	Model         *string        `json:"model,omitempty"`         // 模型 key
-	Params        map[string]any `json:"params,omitempty"`        // 生成参数，浅合并
-	AssetID       string         `json:"assetId,omitempty"`       // create_node：用已有的图片素材（用户随消息发来的附件）建一个已完成的图片节点，只对图片节点有效
-	Mode          *string        `json:"mode,omitempty"`          // 生成方式（视频 t2v / i2v / omni，图片 t2i / i2i），要先有模型；写入 params.op
-	ParentGroup   string         `json:"parentGroup,omitempty"`   // create_node：所属组
-	Position      *Point         `json:"position,omitempty"`      // 位置，成员是相对组的
-	Color         *string        `json:"color,omitempty"`         // 组背景色，空串清除
-	LabelColor    *string        `json:"labelColor,omitempty"`    // 组名颜色，空串清除
-	MemberIDs     []string       `json:"memberIds,omitempty"`     // create_group：初始成员
-	AddMembers    []string       `json:"addMembers,omitempty"`    // set_group：加入的成员
-	RemoveMembers []string       `json:"removeMembers,omitempty"` // set_group：移出的成员
-	Source        string         `json:"source,omitempty"`        // connect：起点
-	Target        string         `json:"target,omitempty"`        // connect：终点
-	Character     *CharacterOp   `json:"character,omitempty"`     // 角色卡的人物数据：create_node 必填（至少有名字），update_node 只改给了的字段
-	Storyboard    *StoryboardOp  `json:"storyboard,omitempty"`    // 分镜表的镜头：create_node 可选（不给是空表），update_node 整表替换或逐行改
-	ComposeOrder  []string       `json:"composeOrder,omitempty"`  // 成片合成节点的段落顺序（上游节点 id 数组，只写用户调过的那部分，没列到的按位置排在后面）
+	Op             string            `json:"op"`                       // 操作种类
+	TempID         string            `json:"tempId,omitempty"`         // 新建时的临时 id，同一次调用内可以互相引用
+	ID             string            `json:"id,omitempty"`             // 目标节点 id（可以是前面操作的 tempId）
+	Kind           string            `json:"kind,omitempty"`           // create_node：节点种类
+	Label          *string           `json:"label,omitempty"`          // 标题
+	Prompt         *string           `json:"prompt,omitempty"`         // 提示词
+	Model          *string           `json:"model,omitempty"`          // 模型 key
+	Params         map[string]any    `json:"params,omitempty"`         // 生成参数，浅合并
+	AssetID        string            `json:"assetId,omitempty"`        // create_node：用已有的图片素材（用户随消息发来的附件）建一个已完成的图片节点，只对图片节点有效
+	Mode           *string           `json:"mode,omitempty"`           // 生成方式（视频 t2v / i2v / omni，图片 t2i / i2i），要先有模型；写入 params.op
+	ParentGroup    string            `json:"parentGroup,omitempty"`    // create_node：所属组
+	Position       *Point            `json:"position,omitempty"`       // 位置，成员是相对组的
+	Color          *string           `json:"color,omitempty"`          // 组背景色，空串清除
+	LabelColor     *string           `json:"labelColor,omitempty"`     // 组名颜色，空串清除
+	MemberIDs      []string          `json:"memberIds,omitempty"`      // create_group：初始成员
+	AddMembers     []string          `json:"addMembers,omitempty"`     // set_group：加入的成员
+	RemoveMembers  []string          `json:"removeMembers,omitempty"`  // set_group：移出的成员
+	Source         string            `json:"source,omitempty"`         // connect：起点
+	Target         string            `json:"target,omitempty"`         // connect：终点
+	Character      *CharacterOp      `json:"character,omitempty"`      // 角色卡的人物数据：create_node 必填（至少有名字），update_node 只改给了的字段
+	Storyboard     *StoryboardOp     `json:"storyboard,omitempty"`     // 分镜表的镜头：create_node 可选（不给是空表），update_node 整表替换或逐行改
+	CharacterBuild *CharacterBuildOp `json:"characterBuild,omitempty"` // 人物捏合的三槽位配方：create_node 可选，update_node 只改给了的槽位
+	ComposeOrder   []string          `json:"composeOrder,omitempty"`   // 成片合成节点的段落顺序（上游节点 id 数组，只写用户调过的那部分，没列到的按位置排在后面）
 }
 
 // CharacterOp 是角色卡的人物数据，对应节点的 data.character；字段为 nil 表示不改。
@@ -92,6 +97,21 @@ type CharacterOp struct {
 	Look        *string `json:"look,omitempty"`        // 形象名（如「雨夜造型」），≤64 字，不写是「基础形象」
 	Description *string `json:"description,omitempty"` // 外貌和设定，≤500 字
 	VoicePrompt *string `json:"voicePrompt,omitempty"` // 生成声音用的音色描述，≤500 字
+}
+
+// CharacterBuildSlot 是人物捏合的一个参考槽位：内置库条目或用户上传素材，二者选一。
+type CharacterBuildSlot struct {
+	Source  string `json:"source,omitempty"`  // gallery（内置库）或 upload（用户自传），空 = 未设置
+	ID      string `json:"id,omitempty"`      // 内置库条目 id（source=gallery 时）
+	AssetID string `json:"assetId,omitempty"` // 用户上传素材 id（source=upload 时）
+}
+
+// CharacterBuildOp 是人物捏合的三槽位配方，对应节点的 data.characterBuild；字段为 nil 表示不改。
+type CharacterBuildOp struct {
+	Portrait    *CharacterBuildSlot `json:"portrait,omitempty"`    // 人像槽
+	Costume     *CharacterBuildSlot `json:"costume,omitempty"`     // 服装槽
+	Pose        *CharacterBuildSlot `json:"pose,omitempty"`        // 姿势槽
+	StylePreset *string             `json:"stylePreset,omitempty"` // 画风 key，空 = 无预设
 }
 
 // Issue 是某一项操作的问题，Index 从 0 开始，对应 ops 数组下标。
@@ -145,9 +165,9 @@ func canLink(from, to string) bool {
 // validKind 判断是不是认识的节点种类。
 func validKind(k string) bool { _, ok := downstream[generationKind(k)]; return ok }
 
-// generationKind 角色节点保留卡片身份，生成、参考和连线规则复用图片能力。
+// generationKind 角色节点保留卡片身份，生成、参考和连线规则复用图片能力；人物捏合节点同理，生成走图片能力。
 func generationKind(kind string) string {
-	if kind == KindCharacter {
+	if kind == KindCharacter || kind == KindCharacterBuild {
 		return KindImage
 	}
 	return kind

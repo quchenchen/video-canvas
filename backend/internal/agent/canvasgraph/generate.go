@@ -72,6 +72,16 @@ func Generation(g *Graph, nodeID string) (*GenSource, error) {
 	if src.Prompt == "" {
 		src.Prompt = str(d["prompt"])
 	}
+	// 人物捏合节点没有显式提示词时，从三槽位配方组装语义提示词；有显式提示词则尊重用户/Agent 写的。
+	if n.Kind() == KindCharacterBuild {
+		if meta, _ := d["characterBuild"].(map[string]any); meta != nil {
+			if src.Prompt == "" {
+				src.Prompt = composeCharacterBuildPrompt(meta)
+			}
+			// 三槽位里 source=upload 的素材作为参考图，合并进 params.images，走手动参考通道编号（图1/图2/图3）
+			src.mergeCharacterBuildSlots(meta)
+		}
+	}
 	delete(src.Params, "prompt")
 	for _, e := range g.Edges {
 		if e.Target() == nodeID {
