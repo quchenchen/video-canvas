@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "要上线的 tag（必须是 2.88 上已验证的，例 0.7.3-beta.1-202611251606-f161b9d）"
+        description: "要上线的 tag（必须是 2.88 上已验证的，例 v0.7.3-beta.1-01）"
         required: true
       envs:
         description: "只上线这些环境（逗号分隔）；留空 = 按 PROD_TARGETS 顺序全上"
