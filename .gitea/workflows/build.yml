@@ -64,21 +64,45 @@ jobs:
         # 到 99 必须升 VERSION（beta.1 → beta.2），序号从 01 重新开始。
         run: |
           set -e
-          set -o pipefail
           VERSION="$(tr -d '[:space:]' < VERSION)"
           [ -n "$VERSION" ] || { echo "::error::VERSION 为空"; exit 1; }
-          API="http://127.0.0.1:5005/v2/${PROJECT}/backend/tags/list"
 
-          LAST="$(curl -sf --max-time 10 "$API" | jq -r --arg p "v${VERSION}-" '
+          # registry 在两种「视野」里地址不同：
+          #   docker CLI 走的是宿主机 dockerd（挂载 docker.sock），所以下面 push 用 127.0.0.1:5005；
+          #   curl 在 job 容器里执行，127.0.0.1 是容器自己 —— 打不到。
+          # ci_default 内实测只有 http://ci-registry:5000 通（容器名 + 容器端口）；
+          # 宿主映射绑在 127.0.0.1 上，网关 IP 172.29.0.1:5005 也不通。
+          # 按优先级逐个试，换 runner 网络时不至于再瞎一次。
+          tags_of() {
+            for base in http://ci-registry:5000 http://127.0.0.1:5005 http://172.29.0.1:5005; do
+              if out="$(curl -sf --max-time 6 "${base}/v2/${PROJECT}/backend/tags/list" 2>/dev/null)" \
+                 && [ -n "$out" ]; then
+                printf '%s' "$out"; return 0
+              fi
+            done
+            return 1
+          }
+          RAW="$(tags_of || true)"
+
+          # 光「能连上」不够：仓库名写错时 registry 可能回 200 + 空体/异常结构，
+          # 那样下面的 jq 会算出 0，静默降级成 -01 覆盖既有镜像。
+          # 正常响应一定带 name 字段，用它当结构校验。
+          NAME="$(printf '%s' "$RAW" | jq -r '.name // empty' 2>/dev/null || true)"
+          if [ -z "$NAME" ]; then
+            echo "::error::registry 响应异常，缺少 name 字段：$(printf '%s' "$RAW" | head -c 120)"
+            exit 1
+          fi
+
+          LAST="$(printf '%s' "$RAW" | jq -r --arg p "v${VERSION}-" '
             [ .tags[]? | select(startswith($p)) | ltrimstr($p)
               | select(test("^[0-9]{2}$")) | tonumber ]
             | if length == 0 then 0 else max end
-          ' || true)"
+          ' 2>/dev/null || true)"
 
           # 读不到就停。降级成 01 会静默覆盖已有镜像，比构建失败严重得多。
           case "$LAST" in
             ''|*[!0-9]*)
-              echo "::error::读不到 registry tag 列表（${API}），无法确定构建序号，拒绝盲推"
+              echo "::error::读不到 registry 的 tag 列表（ci-registry:5000 / 127.0.0.1:5005 / 172.29.0.1:5005 全不通），无法确定构建序号，拒绝盲推"
               exit 1 ;;
           esac
 
