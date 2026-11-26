@@ -88,7 +88,6 @@ func All() []any {
 		&MarketingScript{},
 		&StoryboardSplitJob{},
 		&CanvasComposeJob{},
-		&AIChannelKey{},
 		&MCPProject{},
 		&MCPProjectToken{},
 		&CLIDeviceCode{},
