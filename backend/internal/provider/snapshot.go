@@ -29,7 +29,6 @@ type ModelSnapshot struct {
 	UpstreamModel string                `json:"upstream_model"`
 	APIFormat     string                `json:"api_format,omitempty"`  // 仅 agent：接口格式，默认 openai 省略以保持旧快照形状
 	PathPrefix    string                `json:"path_prefix,omitempty"` // 仅 agent 的 openai 格式：请求路径的版本段，空等于 /v1
-	KeySlots      []int                 `json:"key_slots,omitempty"`   // 这个模型在渠道下参与轮转的 Key 槽位；空等于全部
 	Capabilities  modelcfg.Capabilities `json:"capabilities"`
 	Pricing       modelcfg.Pricing      `json:"pricing"` // 定价规则：运营中途调价不影响进行中的任务
 }
@@ -118,11 +117,9 @@ func channelSnapshotOf(ch *model.AIChannel) (*ChannelSnapshot, error) {
 // cfg.Channels 为空时上游模型名与接口格式为空，由调用方（已校验过配置）保证不会发生。
 func NewSnapshot(cfg *modelcfg.ModelConfig, rt *ChannelRuntime, modelRevisionID uint64) *Snapshot {
 	upstream, apiFormat, pathPrefix := "", "", ""
-	var keySlots []int
 	if len(cfg.Channels) > 0 {
 		upstream = cfg.Channels[0].UpstreamModel
 		pathPrefix = cfg.Channels[0].PathPrefix
-		keySlots = append([]int(nil), cfg.Channels[0].KeySlots...)
 		if format := cfg.Channels[0].Format(); format != modelcfg.APIFormatOpenAI {
 			apiFormat = format
 		}
@@ -130,8 +127,7 @@ func NewSnapshot(cfg *modelcfg.ModelConfig, rt *ChannelRuntime, modelRevisionID 
 	return &Snapshot{
 		Model: ModelSnapshot{
 			Key: cfg.Key, Kind: cfg.Kind, Label: cfg.Label, Deadline: cfg.Deadline, IdleTimeout: cfg.IdleTimeout,
-			UpstreamModel: upstream, APIFormat: apiFormat, PathPrefix: pathPrefix, KeySlots: keySlots,
-			Capabilities: cfg.Capabilities, Pricing: cfg.Pricing,
+			UpstreamModel: upstream, APIFormat: apiFormat, PathPrefix: pathPrefix, Capabilities: cfg.Capabilities, Pricing: cfg.Pricing,
 		},
 		Channel:         rt.Channel,
 		Plugin:          rt.Plugin,

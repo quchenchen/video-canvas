@@ -199,91 +199,29 @@ func (s *AIConfigService) Get(ctx context.Context, name string) (string, error) 
 // 这里只是避免轮询把槽位查询打热。
 const aiSlotCacheTTL = 5 * time.Second
 
-// aiSlotCacheItem 是渠道 Key 槽位行的缓存项（含每把 Key 的可用模型白名单）。
+// aiSlotCacheItem 是槽位名列表的缓存项。
 type aiSlotCacheItem struct {
-	rows    []model.AIChannelKey
+	names   []string
 	expires time.Time
-}
-
-// channelKeyRows 读取渠道的 Key 槽位行，5 秒缓存；增删启停由 ForgetChannelSlots 精确失效。
-func (s *AIConfigService) channelKeyRows(ctx context.Context, channelKey string) ([]model.AIChannelKey, error) {
-	now := s.now()
-	s.slotMu.Lock()
-	if it, ok := s.slotCache[channelKey]; ok && now.Before(it.expires) {
-		s.slotMu.Unlock()
-		return it.rows, nil
-	}
-	s.slotMu.Unlock()
-
-	var rows []model.AIChannelKey
-	if s.channels != nil {
-		var err error
-		rows, err = s.channels.ListChannelKeys(ctx, channelKey)
-		if err != nil {
-			return nil, err
-		}
-	}
-	s.slotMu.Lock()
-	s.slotCache[channelKey] = aiSlotCacheItem{rows: rows, expires: now.Add(aiSlotCacheTTL)}
-	s.slotMu.Unlock()
-	return rows, nil
 }
 
 // SecretSlots 实现 provider.SecretSlotResolver：返回渠道当前启用的 Key 凭证名，按槽位升序。
 // 没有槽位行的老渠道退回单 Key（channel:<渠道 key>），与加多 Key 之前完全一致。
 func (s *AIConfigService) SecretSlots(ctx context.Context, channelKey string) ([]string, error) {
-	rows, err := s.channelKeyRows(ctx, channelKey)
+	now := s.now()
+	s.slotMu.Lock()
+	if it, ok := s.slotCache[channelKey]; ok && now.Before(it.expires) {
+		s.slotMu.Unlock()
+		return it.names, nil
+	}
+	s.slotMu.Unlock()
+
+	if s.channels == nil {
+		return []string{model.ChannelSecretName(channelKey)}, nil
+	}
+	rows, err := s.channels.ListChannelKeys(ctx, channelKey)
 	if err != nil {
 		return nil, err
-	}
-	return channelKeyNames(rows, channelKey), nil
-}
-
-// SecretSlotsForModel 实现 provider.ModelSecretSlotResolver：返回指定模型在渠道里能用的 Key 凭证名。
-//
-// 真源是 Key 侧的 allowed_model_keys：空 = 所有模型；非空 = 只有列出的模型 key 能轮到。
-// 只有渠道里没有任何一把 Key 声明过白名单时，才退回旧模型侧 key_slots（存量配置兼容），
-// 避免一次升级就把 2.88 上已配好的模型白名单全清空。
-func (s *AIConfigService) SecretSlotsForModel(ctx context.Context, channelKey, modelKey string, legacySlots []int) ([]string, error) {
-	rows, err := s.channelKeyRows(ctx, channelKey)
-	if err != nil {
-		return nil, err
-	}
-	hasWhitelist := false
-	for _, r := range rows {
-		if len(decodeAllowedModelKeys(r.AllowedModelKeys)) > 0 {
-			hasWhitelist = true
-			break
-		}
-	}
-	if !hasWhitelist {
-		return filterLegacySlotNames(channelKeyNames(rows, channelKey), channelKey, legacySlots), nil
-	}
-	var out []string
-	for _, r := range rows {
-		if !r.Enabled {
-			continue
-		}
-		allowed := decodeAllowedModelKeys(r.AllowedModelKeys)
-		if len(allowed) == 0 || containsModelKey(allowed, modelKey) {
-			out = append(out, model.ChannelKeySecretName(channelKey, r.Slot))
-		}
-	}
-	if len(out) == 0 && len(rows) > 0 {
-		// 全停用：与 SecretSlots 的兜底一致，用最早的槽位；但白名单明确排除了这个模型时不兜底。
-		first := rows[0]
-		allowed := decodeAllowedModelKeys(first.AllowedModelKeys)
-		if len(allowed) == 0 || containsModelKey(allowed, modelKey) {
-			out = []string{model.ChannelKeySecretName(channelKey, first.Slot)}
-		}
-	}
-	return out, nil
-}
-
-// channelKeyNames 从槽位行派生凭证名：老渠道（无行）用历史单 Key；全停用兜底最早槽位。
-func channelKeyNames(rows []model.AIChannelKey, channelKey string) []string {
-	if len(rows) == 0 {
-		return []string{model.ChannelSecretName(channelKey)}
 	}
 	names := make([]string, 0, len(rows))
 	for _, r := range rows {
@@ -291,38 +229,24 @@ func channelKeyNames(rows []model.AIChannelKey, channelKey string) []string {
 			names = append(names, model.ChannelKeySecretName(channelKey, r.Slot))
 		}
 	}
-	if len(names) == 0 {
+	if len(rows) == 0 {
+		names = append(names, model.ChannelSecretName(channelKey))
+	} else if len(names) == 0 {
+		// 全停用：调度侧已禁止停用最后一把，这里兜底用最早的槽位，不让渠道彻底不可用
 		names = append(names, model.ChannelKeySecretName(channelKey, rows[0].Slot))
 	}
-	return names
-}
-
-// containsModelKey 判断白名单里有没有指定模型 key。
-func containsModelKey(keys []string, modelKey string) bool {
-	for _, k := range keys {
-		if k == modelKey {
-			return true
+	// 关掉轮转的渠道只用第一把启用 Key：这类渠道的 Key 与外部资源绑定（方舟的人像库 AK/SK），
+	// 换一把 Key 就等于换了一套资源，宁可让其余 Key 待命也不能轮过去。
+	if len(names) > 1 {
+		if ch, chErr := s.channels.GetChannel(ctx, channelKey); chErr == nil && ch != nil && !ch.KeyRotation {
+			names = names[:1]
 		}
 	}
-	return false
-}
 
-// filterLegacySlotNames 按旧模型侧 key_slots 过滤（存量兼容）；空表示不挑。
-func filterLegacySlotNames(names []string, channelKey string, slots []int) []string {
-	if len(slots) == 0 {
-		return names
-	}
-	allowed := make(map[string]bool, len(slots))
-	for _, slot := range slots {
-		allowed[model.ChannelKeySecretName(channelKey, slot)] = true
-	}
-	out := make([]string, 0, len(names))
-	for _, name := range names {
-		if allowed[name] {
-			out = append(out, name)
-		}
-	}
-	return out
+	s.slotMu.Lock()
+	s.slotCache[channelKey] = aiSlotCacheItem{names: names, expires: now.Add(aiSlotCacheTTL)}
+	s.slotMu.Unlock()
+	return names, nil
 }
 
 // ForgetChannelSlots 清掉渠道槽位名的缓存：增删 Key、改启停后调用，让宿主立刻看到新列表。

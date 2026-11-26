@@ -3,7 +3,7 @@ import { Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { addChannelKey, deleteChannelKey, listChannelKeys, updateChannelKey } from "@/api/admin/ai";
-import type { ChannelKeyView, ConfigListItem } from "@/api/admin/ai/type.d";
+import type { ChannelKeyView } from "@/api/admin/ai/type.d";
 import { confirm } from "@/components/admin-ui/confirm-dialog";
 import { FormField } from "@/components/admin-ui/form-field";
 import { Notice } from "@/components/admin-ui/notice";
@@ -12,7 +12,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { SUPER_ONLY } from "./channel-list";
-import { KeyModelScope } from "./key-model-scope";
 
 /**
  * 渠道详情里的「API Key」区块：同一渠道可以配多把 Key。
@@ -27,7 +26,6 @@ import { KeyModelScope } from "./key-model-scope";
  * @param channelName 渠道显示名；逐个看多个渠道时，标题上标明归属免得混
  * @param baseUrl 渠道上游地址；同名渠道靠域名区分
  * @param canWrite 是否 super_admin
- * @param models 全部模型的轻量清单（只列这个渠道下的），用于给每把 Key 指定可用模型
  * @param onChanged Key 增删或启停后回调父级刷新渠道清单（secret_set / key_count 变了）
  */
 export function ChannelKeysSection({
@@ -35,14 +33,12 @@ export function ChannelKeysSection({
   channelName,
   baseUrl,
   canWrite,
-  models,
   onChanged,
 }: {
   channelKey: string;
   channelName: string;
   baseUrl: string;
   canWrite: boolean;
-  models: ConfigListItem[];
   onChanged: () => void;
 }) {
   const [keys, setKeys] = useState<ChannelKeyView[] | null>(null);
@@ -110,19 +106,6 @@ export function ChannelKeysSection({
       setKeys((prev) => prev?.map((k) => (k.slot === updated.slot ? updated : k)) ?? null);
       toast.success(enabled ? `第 ${item.slot} 把已启用` : `第 ${item.slot} 把已停用`);
       onChanged();
-    } catch {
-      // toast 已弹，列表保持原样
-    } finally {
-      setBusySlot(null);
-    }
-  };
-
-  const saveAllowedModels = async (item: ChannelKeyView, next: string[]) => {
-    setBusySlot(item.slot);
-    try {
-      const updated = await updateChannelKey(channelKey, item.slot, { allowed_model_keys: next });
-      setKeys((prev) => prev?.map((k) => (k.slot === updated.slot ? updated : k)) ?? null);
-      toast.success(next.length === 0 ? "已改为所有模型可用" : `已指定 ${next.length} 个模型`);
     } catch {
       // toast 已弹，列表保持原样
     } finally {
@@ -215,13 +198,6 @@ export function ChannelKeysSection({
                 <Tag tone={item.enabled ? "success" : "neutral"}>
                   {item.enabled ? "启用" : "停用"}
                 </Tag>
-                <KeyModelScope
-                  channelKey={channelKey}
-                  allowed={item.allowed_model_keys ?? []}
-                  models={models}
-                  busy={busy}
-                  onSave={(next) => void saveAllowedModels(item, next)}
-                />
                 <div className="ml-auto flex items-center gap-1.5">
                   <Switch
                     aria-label={item.enabled ? "停用这把 Key" : "启用这把 Key"}

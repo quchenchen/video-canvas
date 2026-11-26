@@ -289,28 +289,19 @@ export const listChannelKeys = (key: string) => service.get<ChannelKeyView[]>(ep
  * @param value Key 明文
  * @param remark 备注，如「账号 A」
  */
-export const addChannelKey = (
-  key: string,
-  value: string,
-  remark = "",
-  allowedModelKeys: string[] = [],
-) =>
-  service.post<ChannelKeyView>(ep.channelKeys(key), {
-    value,
-    remark,
-    allowed_model_keys: allowedModelKeys,
-  });
+export const addChannelKey = (key: string, value: string, remark = "") =>
+  service.post<ChannelKeyView>(ep.channelKeys(key), { value, remark });
 
 /**
- * 修改一把 Key 的备注 / 启停 / 可用模型（super_admin）；停用后不再被轮转选中
+ * 修改一把 Key 的备注 / 启停（super_admin）；停用后不再被轮转选中
  * @param key 渠道 key
  * @param slot 槽位号
- * @param data 要改的字段；allowed_model_keys 传空数组表示清空白名单（所有模型可用）
+ * @param data 要改的字段
  */
 export const updateChannelKey = (
   key: string,
   slot: number,
-  data: { remark?: string; enabled?: boolean; allowed_model_keys?: string[] },
+  data: { remark?: string; enabled?: boolean },
 ) => service.put<ChannelKeyView>(ep.channelKey(key, slot), data);
 
 /**

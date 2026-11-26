@@ -203,32 +203,6 @@ func validateChannels(kind string, list []ChannelRef, add func(path, msg string)
 			add(base+".api_format", "接口格式只能是 openai 或 gemini")
 		}
 		validatePathPrefix(kind, c, base+".path_prefix", add)
-		validateKeySlots(c.KeySlots, base+".key_slots", add)
-	}
-}
-
-// maxModelKeySlots 是单模型能挑的 Key 槽位数，与渠道单渠道最多 Key 数一致（service.maxChannelKeys）。
-const maxModelKeySlots = 10
-
-// validateKeySlots 校验模型的 Key 槽位白名单：空表示用渠道全部 Key；填了就必须是正整数、不重复、不超上限。
-// 不检查槽位在当前渠道是否存在：Key 会被增删，运行时的过滤负责忽略已删的槽位。
-func validateKeySlots(slots []int, path string, add func(path, msg string)) {
-	if len(slots) == 0 {
-		return
-	}
-	if len(slots) > maxModelKeySlots {
-		add(path, fmt.Sprintf("最多选 %d 把 Key", maxModelKeySlots))
-	}
-	seen := make(map[int]bool, len(slots))
-	for _, slot := range slots {
-		if slot < 1 {
-			add(path, "槽位必须是大于 0 的整数")
-			continue
-		}
-		if seen[slot] {
-			add(path, fmt.Sprintf("槽位 %d 重复了", slot))
-		}
-		seen[slot] = true
 	}
 }
 

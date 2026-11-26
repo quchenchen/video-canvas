@@ -306,14 +306,6 @@ type SecretSlotResolver interface {
 	SecretSlots(ctx context.Context, channelKey string) ([]string, error)
 }
 
-// ModelSecretSlotResolver 是 SecretSlotResolver 的进一步扩展：按「这把 Key 允许哪些模型」返回指定模型能用的凭证名。
-// 真源在 Key 侧（ai_channel_keys.allowed_model_keys）：空 = 所有模型；非空 = 只有列出的模型能轮到。
-// legacySlots 是老模型配置里的 key_slots：仅当渠道没有一把 Key 声明过白名单时才生效（存量兼容）。
-// 没有实现这个接口时按渠道全部 Key 处理（老插件宿主行为不变）。
-type ModelSecretSlotResolver interface {
-	SecretSlotsForModel(ctx context.Context, channelKey, modelKey string, legacySlots []int) ([]string, error)
-}
-
 // AssetFile 是打开的一份素材，调用方负责关闭 Body。
 type AssetFile struct {
 	Asset *model.Asset

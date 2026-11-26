@@ -167,11 +167,6 @@ func channelRefSchema() obj {
 			"type": "string", "maxLength": maxPathPrefixLen, "pattern": pathPrefixRe.String(),
 			"description": "接口路径里的版本段（仅 agent 的 openai 格式），如 /v4；不填等于 /v1，填 / 表示不加前缀",
 		},
-		"key_slots": obj{
-			"type": "array", "maxItems": maxModelKeySlots, "uniqueItems": true,
-			"items":       obj{"type": "integer", "minimum": 1},
-			"description": "这个模型在该渠道下用哪几把 Key 轮转（渠道 Key 管理里的槽位号）；不填或空数组表示用全部启用的 Key",
-		},
 	}, "channel", "upstream_model")
 }
 

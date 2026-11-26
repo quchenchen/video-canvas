@@ -312,7 +312,6 @@ export default function ChannelsPage() {
                 channelName={channel.name}
                 baseUrl={channel.base_url}
                 canWrite={canWrite}
-                models={modelCounts.models}
                 onChanged={refreshAll}
               />
               <ChannelModelsPanel

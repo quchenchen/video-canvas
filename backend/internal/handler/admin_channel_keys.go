@@ -18,17 +18,15 @@ type channelSlotURI struct {
 
 // addChannelKeyReq 是新增一把 Key 的请求体。
 type addChannelKeyReq struct {
-	Value            string   `json:"value" binding:"required,max=4096" label:"API Key"`
-	Remark           string   `json:"remark" binding:"max=64" label:"备注"`
-	AllowedModelKeys []string `json:"allowed_model_keys" binding:"max=128" label:"可用模型"`
+	Value  string `json:"value" binding:"required,max=4096" label:"API Key"`
+	Remark string `json:"remark" binding:"max=64" label:"备注"`
 }
 
 // updateChannelKeyReq 修改一把 Key：不传的字段表示不改。
 type updateChannelKeyReq struct {
 	// 指针 + omitempty：只改启停时不传备注，不能让校验把 nil 当成超长
-	Remark           *string   `json:"remark" binding:"omitempty,max=64" label:"备注"`
-	Enabled          *bool     `json:"enabled"`                                           // 停用后不再被轮转选中；不允许停用最后一把启用的 Key
-	AllowedModelKeys *[]string `json:"allowed_model_keys" binding:"max=128" label:"可用模型"` // nil = 不改；空数组 = 所有模型
+	Remark  *string `json:"remark" binding:"omitempty,max=64" label:"备注"`
+	Enabled *bool   `json:"enabled"` // 停用后不再被轮转选中；不允许停用最后一把启用的 Key
 }
 
 // ListKeys 返回渠道的 Key 槽位（末四位、备注、启停），不含明文。
@@ -56,7 +54,7 @@ func (h *AdminChannelHandler) AddKey(c *gin.Context) {
 		return
 	}
 	view, err := h.svc.AddKey(c.Request.Context(), currentUserID(c), key, service.ChannelKeyInput{
-		Value: req.Value, Remark: req.Remark, AllowedModelKeys: req.AllowedModelKeys,
+		Value: req.Value, Remark: req.Remark,
 	})
 	if err != nil {
 		response.Fail(c, err)
@@ -75,7 +73,7 @@ func (h *AdminChannelHandler) UpdateKey(c *gin.Context) {
 	if !BindJSON(c, &req) {
 		return
 	}
-	view, err := h.svc.UpdateKey(c.Request.Context(), currentUserID(c), uri.Key, uri.Slot, req.Remark, req.Enabled, req.AllowedModelKeys)
+	view, err := h.svc.UpdateKey(c.Request.Context(), currentUserID(c), uri.Key, uri.Slot, req.Remark, req.Enabled)
 	if err != nil {
 		response.Fail(c, err)
 		return

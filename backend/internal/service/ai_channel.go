@@ -10,8 +10,6 @@ import (
 	"regexp"
 	"time"
 
-	"gorm.io/datatypes"
-
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
 	"video-canvas/internal/provider"
@@ -43,8 +41,8 @@ type AIChannelRepo interface {
 	CountEnabledChannelKeys(ctx context.Context, channelKey string) (int, error)
 	// AddChannelKey 事务内锁渠道行、分配下一个槽位后插入；渠道不存在返回 repository.ErrNotFound。
 	AddChannelKey(ctx context.Context, k *model.AIChannelKey) error
-	// UpdateChannelKey 更新槽位的备注 / 启停 / 可用模型（nil 表示不改）；槽位不存在返回 repository.ErrNotFound。
-	UpdateChannelKey(ctx context.Context, channelKey string, slot int, remark *string, enabled *bool, allowedModels datatypes.JSON) error
+	// UpdateChannelKey 更新槽位的备注 / 启停（nil 表示不改）；槽位不存在返回 repository.ErrNotFound。
+	UpdateChannelKey(ctx context.Context, channelKey string, slot int, remark *string, enabled *bool) error
 	// DeleteChannelKey 删除槽位元信息；槽位不存在返回 repository.ErrNotFound。
 	DeleteChannelKey(ctx context.Context, channelKey string, slot int) error
 	// FillChannelKeyHint 补写末四位提示（升级回填的行 hint 为空，读到明文后补）。
@@ -127,7 +125,8 @@ type ChannelView struct {
 	Sort         int                `json:"sort"`
 	Enabled      bool               `json:"enabled"`
 	SecretSet    bool               `json:"secret_set"`
-	KeyCount     int                `json:"key_count"` // 已配的 API Key 把数：多把按槽位轮转，并发额度按它放大
+	KeyCount     int                `json:"key_count"`    // 已配的 API Key 把数：多把按槽位轮转，并发额度按它放大
+	KeyRotation  bool               `json:"key_rotation"` // 是否允许轮转；关掉时只用第一把启用 Key（Key 与外部资源绑定的渠道）
 	SecretKeySet bool               `json:"secret_key_set"`
 	Filing       ChannelFilingView  `json:"filing"`
 	UpdatedBy    uint64             `json:"updated_by"`
@@ -241,7 +240,7 @@ func (s *AIChannelService) Create(ctx context.Context, in ChannelCreateInput) (*
 	}
 	ch := &model.AIChannel{
 		Key: in.Key, Name: name, BaseURL: baseURL, HeadersJSON: model.JSONText(headersJSON), RateLimitJSON: model.JSONText(rateJSON),
-		Sort: sortNo, Enabled: in.Enabled, UpdatedBy: in.ActorID,
+		Sort: sortNo, Enabled: in.Enabled, KeyRotation: true, UpdatedBy: in.ActorID,
 	}
 	err = s.repo.CreateChannel(ctx, ch)
 	// 自动生成的 key 撞上已有渠道：换一个重试；显式传的 key 重复就是 409
@@ -294,7 +293,7 @@ func (s *AIChannelService) view(ctx context.Context, ch *model.AIChannel) (*Chan
 	}
 	v := &ChannelView{
 		Key: ch.Key, Name: ch.Name, BaseURL: ch.BaseURL, Headers: decodeStringMap(ch.HeadersJSON), Sort: ch.Sort,
-		Enabled: ch.Enabled, SecretSet: set, KeyCount: keyCount, SecretKeySet: keySet,
+		Enabled: ch.Enabled, SecretSet: set, KeyCount: keyCount, KeyRotation: ch.KeyRotation, SecretKeySet: keySet,
 		UpdatedBy: ch.UpdatedBy, UpdatedAt: ch.UpdatedAt, CreatedAt: ch.CreatedAt,
 	}
 	if len(ch.RateLimitJSON) > 0 {

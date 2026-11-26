@@ -13,6 +13,9 @@ type AIChannel struct {
 	RateLimitJSON JSONText  `gorm:"type:json;not null" json:"rate_limit_json"`                             // {"rps":5,"max_concurrency":20,"max_running":2}，缺省不限；max_running 是同时在上游生成的任务数上限
 	Sort          int       `gorm:"not null;default:100" json:"sort"`                                      // 渠道顺序，越小越靠前；用户看到的模型顺序 = 渠道顺序 + 渠道内顺序
 	Enabled       bool      `gorm:"not null;default:true" json:"enabled"`                                  // 停用后不再接新任务，进行中的任务按快照继续
+	// KeyRotation 是渠道级 Key 轮转开关：false 时只用槽位最小的一把启用 Key。
+	// Key 与外部资源绑定的渠道必须关掉（如方舟 seedance 的 Key 与虚拟人像库 AK/SK 锚定，换 Key 人像库就对不上）。
+	KeyRotation   bool      `gorm:"not null;default:true" json:"key_rotation"`
 	FilingJSON    JSONText  `gorm:"column:filing_json;type:json;not null;default:'{}'" json:"filing_json"` // 虚拟人像库（方舟备案）配置 ChannelFiling；AK/SK 在 ai_secrets
 	UpdatedBy     uint64    `gorm:"not null;default:0" json:"updated_by"`                                  // 最后修改人
 	CreatedAt     time.Time `json:"created_at"`                                                            // 创建时间
