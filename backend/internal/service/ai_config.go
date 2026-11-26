@@ -140,9 +140,10 @@ type AIConfigService struct {
 }
 
 var (
-	_ provider.Registry           = (*AIConfigService)(nil)
-	_ provider.SecretResolver     = (*AIConfigService)(nil)
-	_ provider.SecretSlotResolver = (*AIConfigService)(nil)
+	_ provider.Registry                = (*AIConfigService)(nil)
+	_ provider.SecretResolver          = (*AIConfigService)(nil)
+	_ provider.SecretSlotResolver      = (*AIConfigService)(nil)
+	_ provider.ModelSecretSlotResolver = (*AIConfigService)(nil)
 )
 
 // NewAIConfigService 创建配置服务。channels / plugins 是渠道与插件的只读仓储（发布前置检查与 Registry 加载用）；

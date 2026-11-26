@@ -5,6 +5,8 @@ import (
 	"sort"
 	"time"
 
+	"gorm.io/datatypes"
+
 	"video-canvas/internal/model"
 	"video-canvas/internal/repository"
 )
@@ -53,8 +55,8 @@ func (m *MemRepo) AddChannelKey(_ context.Context, k *model.AIChannelKey) error 
 	return nil
 }
 
-// UpdateChannelKey 更新备注 / 启停；槽位不存在返回 ErrNotFound。
-func (m *MemRepo) UpdateChannelKey(_ context.Context, channelKey string, slot int, remark *string, enabled *bool) error {
+// UpdateChannelKey 更新备注 / 启停 / 可用模型；槽位不存在返回 ErrNotFound。
+func (m *MemRepo) UpdateChannelKey(_ context.Context, channelKey string, slot int, remark *string, enabled *bool, allowedModels datatypes.JSON) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rows := m.ChannelKeys[channelKey]
@@ -67,6 +69,9 @@ func (m *MemRepo) UpdateChannelKey(_ context.Context, channelKey string, slot in
 		}
 		if enabled != nil {
 			rows[i].Enabled = *enabled
+		}
+		if allowedModels != nil {
+			rows[i].AllowedModelKeys = allowedModels
 		}
 		rows[i].UpdatedAt = time.Now()
 		m.ChannelKeys[channelKey] = rows

@@ -121,11 +121,11 @@ func (o *operation) loadSecret(ctx context.Context) (string, error) {
 	return s, nil
 }
 
-// resolveKeyNames 解析本次请求可用的 Key 凭证名：先取渠道当前启用的 Key，再按模型的 key_slots 白名单过滤。
-// 没有实现 provider.SecretSlotResolver 时退回单 Key（channel:<渠道 key>），行为与加多 Key 之前一致。
+// resolveKeyNames 解析本次请求可用的 Key 凭证名：真源是 Key 侧的「允许哪些模型」。
+// 没实现 ModelSecretSlotResolver 的老宿主退回渠道全部 Key，行为与加多 Key 之前一致。
 //
-// 白名单为空表示不挑（用渠道全部 Key）；填了就只留这些槽位——同一渠道下不同 Key 分组能用的模型不一样，
-// 不能把没权限的 Key 轮给这个模型。白名单里的槽位已被删除时直接报错，不静默回退到无权 Key。
+// 白名单为空（Key 侧没有一把声明过）时退回旧模型侧 key_slots，兼容存量配置；
+// 白名单里的 Key 已被删除时报错，不静默回退到无权 Key。
 // 任务已绑定的 KeySlot 与此无关：绑定那把即使不在白名单里，也要在 pick 时优先用（提交/查询/取消同 Key）。
 func (o *operation) resolveKeyNames(ctx context.Context) ([]string, error) {
 	if o.keyNames != nil {
@@ -142,8 +142,16 @@ func (o *operation) resolveKeyNames(ctx context.Context) ([]string, error) {
 	if len(candidates) == 0 {
 		candidates = []string{model.ChannelSecretName(o.rt.Channel.Key)}
 	}
+	// channelKeyNames 是渠道全部 Key：已绑定槽位的任务即使不在白名单里也要沿用那一把
 	o.channelKeyNames = candidates
-	names, err := o.filterByModelSlots(candidates)
+
+	if o.model == nil {
+		// Check / Import 没有模型上下文（渠道级连通性与素材导入），沿用渠道全部 Key
+		o.keyNames = candidates
+		return candidates, nil
+	}
+	modelKey, legacySlots := o.model.Key, o.model.KeySlots
+	names, err := o.filterByModelKey(ctx, modelKey, legacySlots)
 	if err != nil {
 		return nil, err
 	}
@@ -151,15 +159,31 @@ func (o *operation) resolveKeyNames(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
-// filterByModelSlots 按模型配置的槽位白名单过滤候选 Key 名，保持渠道返回的顺序（槽位升序）。
-// 白名单为空直接返回全部；白名单里的槽位一把都不在候选里时报错，让配置错误显式暴露。
-func (o *operation) filterByModelSlots(candidates []string) ([]string, error) {
-	var slots []int
-	if o.model != nil {
-		slots = o.model.KeySlots
+// filterByModelKey 优先按 Key 侧白名单过滤（宿主实现 ModelSecretSlotResolver 时）；
+// 否则沿用旧模型侧 key_slots——测试宿主与还没升级的调用方都走这条路。
+func (o *operation) filterByModelKey(ctx context.Context, modelKey string, legacySlots []int) ([]string, error) {
+	var names []string
+	if resolver, ok := o.e.opts.Secrets.(provider.ModelSecretSlotResolver); ok {
+		filtered, err := resolver.SecretSlotsForModel(ctx, o.rt.Channel.Key, modelKey, legacySlots)
+		if err != nil {
+			return nil, terminalErr(codeSecretUnavailable, fmt.Sprintf("渠道 %s 的 Key 列表读取失败", o.rt.Channel.Key), redactError(err, o.red.str))
+		}
+		names = filtered
+	} else {
+		names = o.filterByModelSlots(o.channelKeyNames, legacySlots)
 	}
+	if len(names) == 0 && (len(legacySlots) > 0 || modelKey != "") {
+		return nil, terminalErr(codeSecretUnavailable,
+			fmt.Sprintf("模型 %s 在渠道 %s 没有可用的 Key（Key 侧白名单未包含这个模型）", modelKey, o.rt.Channel.Key), nil)
+	}
+	return names, nil
+}
+
+// filterByModelSlots 按旧模型侧槽位白名单过滤候选 Key 名，保持渠道返回的顺序（槽位升序）。
+// 只在宿主不实现 ModelSecretSlotResolver 时使用；白名单为空直接返回全部。
+func (o *operation) filterByModelSlots(candidates []string, slots []int) []string {
 	if len(slots) == 0 {
-		return candidates, nil
+		return candidates
 	}
 	allowed := make(map[string]bool, len(slots))
 	for _, slot := range slots {
@@ -171,11 +195,7 @@ func (o *operation) filterByModelSlots(candidates []string) ([]string, error) {
 			out = append(out, name)
 		}
 	}
-	if len(out) == 0 {
-		return nil, terminalErr(codeSecretUnavailable,
-			fmt.Sprintf("模型 %s 指定的 Key 槽位在渠道 %s 都不存在了", o.model.Key, o.rt.Channel.Key), nil)
-	}
-	return out, nil
+	return out
 }
 
 // containsName 判断凭证名列表里有没有指定名字。

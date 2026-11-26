@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -46,14 +47,17 @@ func (r *AIChannelRepository) AddChannelKey(ctx context.Context, k *model.AIChan
 	})
 }
 
-// UpdateChannelKey 更新槽位的备注与启用状态（nil 表示不改）；槽位不存在返回 ErrNotFound。
-func (r *AIChannelRepository) UpdateChannelKey(ctx context.Context, channelKey string, slot int, remark *string, enabled *bool) error {
+// UpdateChannelKey 更新槽位的备注、启用状态与可用模型（nil 表示不改）；槽位不存在返回 ErrNotFound。
+func (r *AIChannelRepository) UpdateChannelKey(ctx context.Context, channelKey string, slot int, remark *string, enabled *bool, allowedModels datatypes.JSON) error {
 	updates := map[string]any{}
 	if remark != nil {
 		updates["remark"] = *remark
 	}
 	if enabled != nil {
 		updates["enabled"] = *enabled
+	}
+	if allowedModels != nil {
+		updates["allowed_model_keys"] = allowedModels
 	}
 	if len(updates) == 0 {
 		return nil

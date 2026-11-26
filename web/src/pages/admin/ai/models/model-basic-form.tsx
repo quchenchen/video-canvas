@@ -50,7 +50,6 @@ import {
 } from "@/utils/admin/model-protocol";
 
 import { issueFor } from "./model-fields";
-import { ModelKeySlots } from "./model-key-slots";
 import { ProtocolPicker } from "./protocol-picker";
 import type { ModelCatalog } from "./use-model-workspace";
 
@@ -226,7 +225,6 @@ export function ModelBasicForm({
             </FormField>
           )}
         </div>
-        <ModelKeySlots body={body} channel={readModelChannel(body).channel} onChange={onChange} />
       </FormSection>
 
       <FormSection>

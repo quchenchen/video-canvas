@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"time"
 
+	"gorm.io/datatypes"
+
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
 	"video-canvas/internal/provider"
@@ -41,8 +43,8 @@ type AIChannelRepo interface {
 	CountEnabledChannelKeys(ctx context.Context, channelKey string) (int, error)
 	// AddChannelKey 事务内锁渠道行、分配下一个槽位后插入；渠道不存在返回 repository.ErrNotFound。
 	AddChannelKey(ctx context.Context, k *model.AIChannelKey) error
-	// UpdateChannelKey 更新槽位的备注 / 启停（nil 表示不改）；槽位不存在返回 repository.ErrNotFound。
-	UpdateChannelKey(ctx context.Context, channelKey string, slot int, remark *string, enabled *bool) error
+	// UpdateChannelKey 更新槽位的备注 / 启停 / 可用模型（nil 表示不改）；槽位不存在返回 repository.ErrNotFound。
+	UpdateChannelKey(ctx context.Context, channelKey string, slot int, remark *string, enabled *bool, allowedModels datatypes.JSON) error
 	// DeleteChannelKey 删除槽位元信息；槽位不存在返回 repository.ErrNotFound。
 	DeleteChannelKey(ctx context.Context, channelKey string, slot int) error
 	// FillChannelKeyHint 补写末四位提示（升级回填的行 hint 为空，读到明文后补）。

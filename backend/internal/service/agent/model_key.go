@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -16,41 +15,62 @@ type KeyCursor struct {
 	next atomic.Uint64
 }
 
-// PickModelKey 按模型 channels[0].key_slots 从渠道的 Key 里挑一把明文，供 Agent 的 Bearer 请求使用。
+// PickModelKey 按「这把 Key 允许哪些模型」从渠道的 Key 里挑一把明文，供 Agent 的 Bearer 请求使用。
 //
-// 白名单为空：沿用历史主 Key（channel:<渠道 key>），没有 SecretSlotResolver 时也走这条。
-// 白名单非空：取渠道启用 Key 与白名单的交集，按游标轮转；一把都不存在时报错，不能静默用没权限的 Key。
+// 真源在 Key 侧的 allowed_model_keys：空 = 所有模型；非空 = 只有列出的模型能轮到。
+// 只有渠道没有任何一把 Key 声明过白名单时，才回落到旧模型侧 key_slots（存量配置兼容）。
+// 没有实现 ModelSecretSlotResolver 时退回渠道全部 Key（老宿主行为不变）。
 // cursor 为 nil 时退化为取第一把（用于不需轮转的一次性调用）。
 func PickModelKey(ctx context.Context, secrets provider.SecretResolver, snap *provider.Snapshot, cursor *KeyCursor) (string, error) {
 	channel := snap.Channel.Key
-	slots := snap.Model.KeySlots
-	if len(slots) == 0 {
-		return secrets.Get(ctx, model.ChannelSecretName(channel))
-	}
-	lister, ok := secrets.(provider.SecretSlotResolver)
-	if !ok {
-		return "", errors.New("凭证解析器不支持按槽位选 Key")
-	}
-	available, err := lister.SecretSlots(ctx, channel)
+	modelKey, legacySlots := snap.Model.Key, snap.Model.KeySlots
+	names, err := modelKeyNames(ctx, secrets, channel, modelKey, legacySlots)
 	if err != nil {
-		return "", fmt.Errorf("读取渠道 %s 的 Key 列表失败：%w", channel, err)
-	}
-	allowed := make(map[string]bool, len(slots))
-	for _, slot := range slots {
-		allowed[model.ChannelKeySecretName(channel, slot)] = true
-	}
-	names := make([]string, 0, len(slots))
-	for _, name := range available {
-		if allowed[name] {
-			names = append(names, name)
-		}
-	}
-	if len(names) == 0 {
-		return "", fmt.Errorf("模型 %s 指定的 Key 槽位在渠道 %s 都不存在了", snap.Model.Key, channel)
+		return "", err
 	}
 	idx := 0
-	if cursor != nil {
+	if cursor != nil && len(names) > 1 {
 		idx = int((cursor.next.Add(1) - 1) % uint64(len(names)))
 	}
 	return secrets.Get(ctx, names[idx])
+}
+
+// modelKeyNames 解析模型可用的凭证名，与生成链路共用同一套 Key 侧白名单语义。
+func modelKeyNames(ctx context.Context, secrets provider.SecretResolver, channel, modelKey string, legacySlots []int) ([]string, error) {
+	if resolver, ok := secrets.(provider.ModelSecretSlotResolver); ok {
+		names, err := resolver.SecretSlotsForModel(ctx, channel, modelKey, legacySlots)
+		if err != nil {
+			return nil, fmt.Errorf("读取渠道 %s 的 Key 列表失败：%w", channel, err)
+		}
+		if len(names) > 0 {
+			return names, nil
+		}
+		return nil, fmt.Errorf("模型 %s 在渠道 %s 没有可用的 Key（Key 侧白名单未包含这个模型）", modelKey, channel)
+	}
+	// 老宿主：沿用渠道全部 Key 与旧模型侧槽位白名单
+	names := []string{model.ChannelSecretName(channel)}
+	if lister, ok := secrets.(provider.SecretSlotResolver); ok {
+		var err error
+		names, err = lister.SecretSlots(ctx, channel)
+		if err != nil {
+			return nil, fmt.Errorf("读取渠道 %s 的 Key 列表失败：%w", channel, err)
+		}
+	}
+	if len(legacySlots) == 0 {
+		return names, nil
+	}
+	allowed := make(map[string]bool, len(legacySlots))
+	for _, slot := range legacySlots {
+		allowed[model.ChannelKeySecretName(channel, slot)] = true
+	}
+	filtered := make([]string, 0, len(legacySlots))
+	for _, name := range names {
+		if allowed[name] {
+			filtered = append(filtered, name)
+		}
+	}
+	if len(filtered) == 0 {
+		return nil, fmt.Errorf("模型 %s 指定的 Key 槽位在渠道 %s 都不存在了", modelKey, channel)
+	}
+	return filtered, nil
 }

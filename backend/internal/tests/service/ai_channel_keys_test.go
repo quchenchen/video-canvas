@@ -109,7 +109,7 @@ func TestAIChannelService_DisableAndDeleteKeys(t *testing.T) {
 
 	// 停用一把：允许（还有一把启用）
 	disabled := false
-	view, err := e.svc.UpdateKey(ctx, 7, "main", first.Slot, nil, &disabled)
+	view, err := e.svc.UpdateKey(ctx, 7, "main", first.Slot, nil, &disabled, nil)
 	if err != nil {
 		t.Fatalf("还有其他启用时允许停用：%v", err)
 	}
@@ -118,7 +118,7 @@ func TestAIChannelService_DisableAndDeleteKeys(t *testing.T) {
 	}
 
 	// 停用最后一把启用的：拒绝，否则渠道立刻不可用
-	if _, err := e.svc.UpdateKey(ctx, 7, "main", second.Slot, nil, &disabled); err == nil {
+	if _, err := e.svc.UpdateKey(ctx, 7, "main", second.Slot, nil, &disabled, nil); err == nil {
 		t.Fatal("不允许停用最后一把启用的 Key")
 	}
 

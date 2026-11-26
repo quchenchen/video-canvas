@@ -204,6 +204,8 @@ export interface ChannelKeyView {
   remark: string;
   /** 停用后不再被轮转选中，进行中的任务仍用它收尾 */
   enabled: boolean;
+  /** 可用模型 key 列表：空 = 所有模型；非空 = 只有这些模型能轮到这把 Key */
+  allowed_model_keys: string[];
   created_at: string;
   updated_at: string;
 }

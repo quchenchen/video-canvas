@@ -26,7 +26,6 @@ describe("fieldOfPath：校验问题定位到字段", () => {
       id: "model-protocol",
     });
     expect(fieldOfPath("channels[0].channel")).toEqual({ tab: "basic", id: "model-channel" });
-    expect(fieldOfPath("channels[0].key_slots")).toEqual({ tab: "basic", id: "model-key-slots" });
     expect(fieldOfPath("channels[0].upstream_model")).toEqual({
       tab: "basic",
       id: "model-upstream",
