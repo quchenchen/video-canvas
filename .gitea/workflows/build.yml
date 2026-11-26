@@ -1,7 +1,9 @@
 name: build-images
 
 # 在 2.88 的 act_runner 上构建三个镜像并推到自建 registry。
-# 部署不在这里做：8.130 侧用 scripts/deploy-pull.sh 拉取 + 切 tag + 健康检查 + 回退。
+# 部署不在这里做。生产切换由 deploy-prod.yml 手动触发，8.130 侧用 vc-deploy
+# （备份库 → 拉镜像 → 切 tag → 健康检查 → 失败自动恢复库并切回）。
+# 构建 ≠ 上线：push 只产出可部署的 tag，得先在 lj 验证，再 dispatch deploy-prod。
 on:
   push:
     branches:
@@ -11,6 +13,8 @@ on:
       - "docs/**"
       - "**.md"
       - ".workbuddy/**"
+      - ".gitea/workflows/**"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 concurrency:

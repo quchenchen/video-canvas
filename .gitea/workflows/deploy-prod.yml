@@ -1,0 +1,185 @@
+name: deploy-prod
+
+# 生产上线：只吃 2.88（测试验证环境）上跑过的 tag，按固定顺序逐个生产环境切换。
+#
+# 为什么不挂在 build.yml 后面自动跑：build.yml 每次 push 都出新 tag，自动上线等于把
+# 未验证的代码直接推生产。这道 workflow_dispatch 就是那道闸 —— 人在 lj 上验完了，
+# 再拿同一个 tag 上线。tag 不是「正在 lj 上跑的那个」时，预检直接拒绝（除非 allow_unverified）。
+#
+# 三道门禁：
+#   1) registry 预检：三个镜像都必须存在，并记下 manifest digest
+#   2) 测试环境一致性：tag 必须等于 lj 当前运行的 IMAGE_TAG
+#   3) 部署后同基线：线上记录的 digest 必须与 registry 上的 digest 完全一致
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要上线的 tag（必须是 2.88 上已验证的，例 0.7.3-beta.1-202611251606-f161b9d）"
+        required: true
+      envs:
+        description: "只上线这些环境（逗号分隔）；留空 = 按 PROD_TARGETS 顺序全上"
+        required: false
+        default: ""
+      dry_run:
+        description: "true = 只预演，不动线上"
+        required: false
+        default: "false"
+      allow_unverified:
+        description: "true = 允许 tag 与 lj 当前版本不一致（仅用于回退到旧 tag）"
+        required: false
+        default: "false"
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+env:
+  REGISTRY_HOST: registry.igeewa.com
+  PROJECT: video-canvas
+  # 上线顺序：从左到右，任一环境失败即停，后面的环境不动（不把故障扩散到全部生产）。
+  # 新增生产环境 = 这里加一行；目标机需先用 vc-deploy 注册 /etc/vc-deploy/environments/<name>.conf
+  PROD_TARGETS: |
+    ai-zuojias root@8.130.91.8
+
+jobs:
+  deploy:
+    runs-on: linux
+    timeout-minutes: 45
+    steps:
+      - name: 预检 tag 与测试环境一致性
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          TAG: ${{ inputs.tag }}
+          ALLOW_UNVERIFIED: ${{ inputs.allow_unverified }}
+        run: |
+          set -uo pipefail
+          if [ -z "${TAG}" ]; then echo "::error::tag 不能为空"; exit 1; fi
+          case "$TAG" in
+            *[!0-9A-Za-z._-]*) echo "::error::tag 含非法字符：$TAG"; exit 1 ;;
+          esac
+
+          mkdir -p /tmp/vc
+          : > /tmp/vc/digests.tsv
+          bad=0
+          for s in backend web agent; do
+            hdr="$(curl -sS --max-time 25 -u "${REGISTRY_USER}:${REGISTRY_PASSWORD}" \
+              -o /dev/null -D - \
+              -H 'Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+              "https://${REGISTRY_HOST}/v2/${PROJECT}/${s}/manifests/${TAG}" 2>&1 || true)"
+            code="$(printf '%s\n' "$hdr" | head -1 | awk '{print $2}')"
+            dg="$(printf '%s\n' "$hdr" | tr -d '\r' | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2; exit}')"
+            if [ "${code:-}" = "200" ] && [ -n "${dg:-}" ]; then
+              printf '%s\t%s\n' "$s" "$dg" >> /tmp/vc/digests.tsv
+              echo "[预检] ${s}:${TAG} → ${dg}"
+            else
+              echo "::error::${PROJECT}/${s}:${TAG} 在 registry 上取不到（HTTP ${code:-000}）；registry 只保留最近若干个 tag，旧 tag 可能已被回收"
+              bad=1
+            fi
+          done
+          [ "$bad" = 0 ] || exit 1
+
+          # 测试环境一致性：tag 必须是 lj 上正在跑的那个。
+          # 通过挂载的宿主 docker.sock 读测试环境容器的镜像名，job 容器不需要宿主机文件权限。
+          test_tag="$(docker inspect video-canvas-web-1 --format '{{.Config.Image}}' 2>/dev/null | sed 's|.*:||' || true)"
+          echo "[预检] 测试环境当前 tag：${test_tag:-<读不到>}"
+          if [ -z "${test_tag:-}" ]; then
+            echo "::warning::读不到测试环境容器，跳过一致性校验"
+          elif [ "$test_tag" != "$TAG" ] && [ "$ALLOW_UNVERIFIED" != "true" ]; then
+            echo "::error::${TAG} 没有在测试环境运行（当前是 ${test_tag}）。先在 lj 验完再上线；确实是回退旧版本时把 allow_unverified 设为 true"
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_ENV"
+
+      - name: 逐环境部署（顺序执行，失败即停）
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          TAG: ${{ inputs.tag }}
+          FILTER: ${{ inputs.envs }}
+          DRY: ${{ inputs.dry_run }}
+        run: |
+          set -uo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY"   | sed -e 's/\r$//' > "$HOME/.ssh/id_deploy"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | sed -e 's/\r$//' > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/id_deploy"
+          chmod 644 "$HOME/.ssh/known_hosts"
+          SSH_OPTS="-i $HOME/.ssh/id_deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
+
+          mkdir -p /tmp/vc
+          : > /tmp/vc/result.tsv
+          stopped=0
+
+          while read -r env host; do
+            [ -n "${env:-}" ] || continue
+            if [ "$stopped" = "1" ]; then
+              printf '%s\t%s\t%s\n' "$env" "未执行" "前一个环境失败，按顺序停下" >> /tmp/vc/result.tsv
+              echo "[未执行] $env（前一个环境失败）"
+              continue
+            fi
+            if [ -n "${FILTER:-}" ]; then
+              case ",${FILTER}," in
+                *",${env},"*) ;;
+                *) printf '%s\t%s\t%s\n' "$env" "跳过" "不在本次 envs 范围内" >> /tmp/vc/result.tsv
+                   echo "[跳过] $env（不在本次范围）"; continue ;;
+              esac
+            fi
+
+            extra=""
+            [ "${DRY:-false}" = "true" ] && extra="--dry-run"
+            echo "──────── ${env} (${host}) ────────"
+            if ssh $SSH_OPTS "$host" "/usr/local/bin/vc-deploy deploy --env ${env} --tag ${TAG} ${extra}"; then
+              if [ "${DRY:-false}" = "true" ]; then
+                printf '%s\t%s\t%s\n' "$env" "预演通过" "未切换，未备份" >> /tmp/vc/result.tsv
+                continue
+              fi
+              # 同基线校验：线上记录的 digest 必须与 registry 上的 digest 一致
+              rec="$(ssh $SSH_OPTS "$host" "cat /var/lib/vc-deploy/${env}/current 2>/dev/null" || true)"
+              mismatch=""
+              for s in backend web agent; do
+                want="$(awk -F'\t' -v k="$s" '$1==k{print $2}' /tmp/vc/digests.tsv)"
+                got="$(printf '%s\n' "$rec" | awk -F= -v k="digest_$s" '$1==k{print $2}')"
+                [ -n "$got" ] && [ "$want" = "$got" ] || mismatch="$mismatch $s"
+              done
+              if [ -n "$mismatch" ]; then
+                echo "::error::${env} 部署后 digest 与 registry 不一致：${mismatch}"
+                printf '%s\t%s\t%s\n' "$env" "基线不一致" "digest 不符:${mismatch}" >> /tmp/vc/result.tsv
+                stopped=1
+                continue
+              fi
+              printf '%s\t%s\t%s\n' "$env" "成功" "digest 与 registry 一致" >> /tmp/vc/result.tsv
+            else
+              echo "::error::${env} 部署失败（vc-deploy 已按流程回滚）"
+              printf '%s\t%s\t%s\n' "$env" "失败" "已回滚，后续环境未动" >> /tmp/vc/result.tsv
+              stopped=1
+            fi
+          done <<< "$PROD_TARGETS"
+
+          echo "──────── 结果 ────────"
+          cat /tmp/vc/result.tsv
+          if grep -qE '失败|基线不一致' /tmp/vc/result.tsv; then exit 1; fi
+          if [ ! -s /tmp/vc/result.tsv ]; then echo "::error::没有匹配到任何环境（检查 envs 输入）"; exit 1; fi
+
+      - name: 汇总
+        if: always()
+        run: |
+          {
+            echo "### 生产上线 \`${{ inputs.tag }}\`"
+            echo
+            if [ -s /tmp/vc/digests.tsv ]; then
+              echo "| 镜像 | digest |"
+              echo "|---|---|"
+              awk -F'\t' '{printf "| %s | `%s` |\n", $1, $2}' /tmp/vc/digests.tsv
+              echo
+            fi
+            if [ -s /tmp/vc/result.tsv ]; then
+              echo "| 环境 | 结果 | 说明 |"
+              echo "|---|---|---|"
+              awk -F'\t' '{printf "| %s | %s | %s |\n", $1, $2, $3}' /tmp/vc/result.tsv
+            else
+              echo "未执行到部署步骤，见上方日志。"
+            fi
+            echo
+            echo "回滚：\`vc-deploy rollback --env <环境>\`（恢复库 + 切回上一个成功版本）。"
+          } >> "$GITHUB_STEP_SUMMARY"
