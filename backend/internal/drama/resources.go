@@ -29,7 +29,10 @@ type Style struct {
 type StylesView struct {
 	Genres []Genre `json:"genres"`
 	Styles []Style `json:"styles"`
-}// builtinStyles 在包初始化时解析编译期资源；之后只读，返回时复制切片以免调用方修改全局目录。
+}
+
+// builtinStyles 是编译期打包的兜底目录：迁移播种用它的内容，表为空或查询失败时运行期也回落到它。
+// 具体目录以 drama_presets 表为准，见 catalog.go。
 var builtinStyles = loadStyles()
 
 // promptTemplates 只在包初始化读取一次，避免每次任务复制整个嵌入模板。

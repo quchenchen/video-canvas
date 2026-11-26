@@ -216,8 +216,13 @@ func NewApp(cfg *config.Config) (*App, error) {
 	dramaSegments := service.NewDramaSegmentService(service.DramaSegmentDeps{Repo: dramaRepo, Tasks: taskSvc, Assets: assetSvc, Broadcaster: hub, Canvas: dramaCanvasRepo})
 	// 短剧和环节协议层共用同一个 LLM 网关实例，渠道限流（RPS / 并发）才是对两者合计生效。
 	textGateway := llmgateway.New(llmgateway.Options{IPAllowed: outboundIPPolicy(cfg), Observer: llmlog.Observer{}})
+	var dramaPresets service.DramaPromptPresetRepo
+	if cfg.Drama.PromptPresetsEnabled {
+		dramaPresets = repository.NewDramaPromptPresetRepository(db)
+	}
 	dramaSvc := service.NewDramaService(service.DramaDeps{
-		Repo: dramaRepo, Settings: dramaRepo, Skills: skillSvc, Registry: aiCfgSvc, Streamer: textGateway, Secrets: aiCfgSvc, Canvas: dramaCanvasSvc, Broadcaster: hub, Credits: settingsSvc,
+		Presets: dramaPresets,
+		Repo:    dramaRepo, Settings: dramaRepo, Skills: skillSvc, Registry: aiCfgSvc, Streamer: textGateway, Secrets: aiCfgSvc, Canvas: dramaCanvasSvc, Broadcaster: hub, Credits: settingsSvc,
 		Segments: dramaSegments, CanvasAssets: canvasProjectRepo,
 		Compose: videoframe.New(videoframe.Options{Timeout: 10 * time.Minute}), Assets: assetSvc,
 		// 列表封面：资产画布里第一张生成成功的图，和画布列表一样取缩略图
@@ -434,6 +439,7 @@ func NewApp(cfg *config.Config) (*App, error) {
 		Me:              handler.NewMeHandler(meSvc),
 		CanvasProject:   handler.NewCanvasProjectHandler(canvasProjectSvc),
 		Drama:           handler.NewDramaHandler(dramaSvc),
+		CanvasShare:     handler.NewCanvasShareHandler(service.NewCanvasShareService(repository.NewCanvasShareRepository(db), assetSvc, service.AgentCanvasDeliveryGuard(cfg.Agent))),
 		DramaShare:      handler.NewDramaShareHandler(service.NewDramaShareService(repository.NewDramaShareRepository(db), assetSvc)),
 		AdminStep:       handler.NewAdminStepHandler(stepSvc),
 		AdminFormatter:  handler.NewAdminFormatterHandler(),
@@ -794,6 +800,9 @@ func (a *App) cleanupUploads(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if err := repository.NewCanvasShareRepository(a.db).SweepStages(ctx, a.assets.DeleteStagedObject); err != nil {
+				logger.Error("回收过期画布交付对象失败", zap.Error(err))
+			}
 			if n, err := a.assets.CleanupUploads(ctx, 200); err != nil {
 				logger.Error("清理过期直传失败", zap.Error(err))
 			} else if n > 0 {

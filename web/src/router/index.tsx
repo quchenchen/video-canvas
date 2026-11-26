@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { createBrowserRouter, Navigate, Outlet, useLocation } from "react-router";
 
+import SharedCanvasReader from "@/pages/canvas/shared-reader";
 import { DialogHost } from "@/components/dialog-host";
 import { RouteErrorPage } from "@/components/route-error-page";
 import { WsRuntime } from "@/components/ws-runtime";
@@ -74,7 +75,7 @@ function RequireAuth() {
   return (
     <>
       {/* 登录态下常驻：任务 WebSocket 在列表页、画布页之间不断线 */}
-      <WsRuntime />
+      {!/^\/canvas\/[^/]+\/reader\/?$/.test(location.pathname) && <WsRuntime />}
       <Outlet />
     </>
   );
@@ -150,6 +151,7 @@ export const router = createBrowserRouter([
             path: "drama/:id",
             element: <DramaWorkspace />,
           },
+          { path: "canvas/:id/reader", element: <SharedCanvasReader /> },
           { path: "drama/:id/reader", element: <DramaWorkspace viewer /> },
           /** 营销创作台：全屏，与短剧工作台同级，不带首页侧栏 */
           {
@@ -190,6 +192,12 @@ export const router = createBrowserRouter([
               { path: "ai/plugins", element: <PluginsPage /> },
               { path: "agent", element: <Navigate to="skills" replace /> },
               { path: "agent/skills", element: <AgentSkillsPage /> },
+              {
+                path: "drama-prompt-presets",
+                lazy: async () => ({
+                  Component: (await import("@/pages/admin/drama-prompt-presets")).default,
+                }),
+              },
               // 旧的详情页链接：跳到列表页并打开详情弹窗
               { path: "agent/skills/:name", element: <SkillDetailRedirect /> },
               { path: "agent/steps", element: <AgentStepsPage /> },

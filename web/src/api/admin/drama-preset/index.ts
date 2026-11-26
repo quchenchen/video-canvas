@@ -54,7 +54,7 @@ export const reorderDramaPresets = (kind: DramaPresetKind, ids: number[]) =>
   service.put<null>("/admin/drama-presets/order", { kind, ids });
 
 /**
- * 删除预设（仅 super_admin）：有短剧在用会返回 67033，只能停用
+ * 删除预设（仅 super_admin）：有短剧在用会返回 67039，只能停用
  * @param id 预设 ID
  */
 

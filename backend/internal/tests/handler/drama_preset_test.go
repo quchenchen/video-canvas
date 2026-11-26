@@ -160,7 +160,7 @@ func TestDramaPresetHandler_List(t *testing.T) {
 	}
 
 	// 不传 kind 按参数错误返回，而不是把题材和画风混在一起
-	e.do(http.MethodGet, dpBase, nil, dpAdmin).want(t, 400, 67032)
+	e.do(http.MethodGet, dpBase, nil, dpAdmin).want(t, 400, 67038)
 }
 
 func TestDramaPresetHandler_CreateAndUpdate(t *testing.T) {
@@ -177,7 +177,7 @@ func TestDramaPresetHandler_CreateAndUpdate(t *testing.T) {
 
 	// 重复 key：400 并说明已存在
 	dup := e.do(http.MethodPost, dpBase, map[string]any{"kind": "style", "key": "neo_noir", "name": "再来一条"}, dpAdmin)
-	dup.want(t, 400, 67032)
+	dup.want(t, 400, 67038)
 	if dup.Msg == "" {
 		t.Fatal("重复 key 要给一句能看懂的话")
 	}
@@ -201,8 +201,8 @@ func TestDramaPresetHandler_ReorderAndEnabled(t *testing.T) {
 	// 重排题材：只有一条时顺序不变
 	e.do(http.MethodPut, dpBase+"/order", map[string]any{"kind": "genre", "ids": []uint64{1}}, dpAdmin).want(t, 200, 0)
 
-	// 集合不一致：400 / 67034
-	e.do(http.MethodPut, dpBase+"/order", map[string]any{"kind": "style", "ids": []uint64{1}}, dpAdmin).want(t, 400, 67034)
+	// 集合不一致：400 / 67040
+	e.do(http.MethodPut, dpBase+"/order", map[string]any{"kind": "style", "ids": []uint64{1}}, dpAdmin).want(t, 400, 67040)
 
 	// 停用
 	r := e.do(http.MethodPut, dpBase+"/2/enabled", map[string]any{"enabled": false}, dpAdmin).want(t, 200, 0)
@@ -216,7 +216,7 @@ func TestDramaPresetHandler_Delete(t *testing.T) {
 		e := newDpEnv(t, seed()...)
 		e.repo.StyleUsage["ink_wash"] = 4
 		r := e.do(http.MethodDelete, dpBase+"/2", nil, dpSuper)
-		r.want(t, 409, 67033)
+		r.want(t, 409, 67039)
 		if r.Msg == "" {
 			t.Fatal("要说清楚有多少部剧在用")
 		}

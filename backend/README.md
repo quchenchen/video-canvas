@@ -209,8 +209,9 @@ docker compose logs agent plugin-runner | grep '<编号>'
 | GET                 | /api/v1/assets/generated                              | 生成历史：`?kind=image|video|audio`（必填）`&source=all|conversation|canvas&canvas_id=&created_from=RFC3339&order=desc|asc&q=&cursor=&limit=`（默认 40，最大 100）；只含 `source=generated` 且非试跑任务的素材，每项带 `prompt`、`model_label`、`canvas`（`null`=首页对话；画布已删为 `deleted:true`）、`library_item_id`；返回 `{items,next_cursor}` |
 | GET/POST            | /api/v1/asset-folders                                 | 资产库文件夹列表 `{items:[{id,name,item_count,created_at}]}`（不分页）/ 新建 `{name}`，返回 **201**；名称去首尾空白后 1–30 字（64001），同名忽略大小写（64002），每人最多 100 个（64003）；id 是十六进制串 |
 | PATCH/DELETE        | /api/v1/asset-folders/:id                             | 重命名 `{name}` / 删除文件夹并同一事务移出其中的素材，返回 `{removed}`，不动素材与存储文件；不存在或不属于自己 64004 |
-| GET                 | /api/v1/asset-library/items                           | 资产库条目：`?folder_id=root|<id>|all&kind=&q=&cursor=&limit=`，加入时间倒序，返回 `{items:[{id,asset,folder_id,created_at}],next_cursor}`；文件夹不存在 64004 |
-| POST                | /api/v1/asset-library/items                           | 加入资产库 `{asset_id, folder_id?}`：新增 **201**，素材已在库里 **200** 并返回现有归属；素材不属于自己 40007，文件夹不存在 64004 |
+| GET                 | /api/v1/asset-library/items                           | 资产库条目：`?folder_id=root|<id>|all&kind=&q=&cursor=&limit=`，加入时间倒序，返回 `{items:[{id,name,asset,folder_id,created_at}],next_cursor}`；文件夹不存在 64004 |
+| POST                | /api/v1/asset-library/items                           | 加入资产库 `{asset_id, folder_id?, name?}`：新增 **201**，素材已在库里 **200** 并返回现有归属；素材不属于自己 40007，文件夹不存在 64004 |
+| PATCH               | /api/v1/asset-library/items/:id/name                  | 重命名 `{name}`，返回 `{name}`。库内名称去首尾空白后 1–255 字，可用于搜索。条目不存在或不属于自己时返回 64005 |
 | PATCH/DELETE        | /api/v1/asset-library/items/:id                       | 移动 `{folder_id: id|null}`（返回条目）/ 移出资产库（不动素材）；不存在或不属于自己 64005 |
 | GET                 | /api/v1/virtual-humans                                | 真人库列表 `{items:[{id,name,status,images:[{id,asset,status,error}],created_at}],filing_ready}`（不分页）；`?refresh=1` 先向方舟刷新审核中的图片（同一用户 3 秒一次）；status 为 pending / active / failed |
 | POST                | /api/v1/virtual-humans                                | 用一张图片新建真人并提交方舟备案 `{name, asset_id}`，返回 **201**；名称 1–30 字（69003），只能是自己在对象存储里的图片（69003 / 69010），已在真人库里 69004，未配置虚拟人像库 69007，每人最多 200 个（69012） |
@@ -315,6 +316,23 @@ docker compose logs agent plugin-runner | grep '<编号>'
 ```
 
 `code` 为 0 表示成功，错误码定义在 `internal/pkg/errcode`。
+
+### 短剧预设接口（admin / super_admin）
+
+维护开拍设置里的题材与画风目录（`drama_presets`，`kind` 为 `genre` / `style`）。写操作会立刻失效进程内目录缓存，
+开拍设置马上生效；多副本下其它实例最迟 60 秒跟上。删除只有 `super_admin` 能调，界面上没有入口 —— 预设是给创作端用的
+目录，`drama_projects` / `drama_scripts` 存的是 `style_key` 字符串、没有外键，下架走停用。
+
+| 方法 | 路径 | 角色 | 说明 |
+|---|---|---|---|
+| GET | /api/v1/admin/drama-presets?kind= | admin | 列表（含 `project_count` 引用数、`preview_url`、`enabled`、`sort_order`） |
+| POST | /api/v1/admin/drama-presets | admin | 新建 `{kind, key, name, prompt?, preview_url?, enabled?}`；key 只允许小写字母数字下划线、≤32 位、不能是保留值 `custom`（67038）；题材不许带描述与预览图（67038） |
+| PUT | /api/v1/admin/drama-presets/:id | admin | 改 `{name?, prompt?, preview_url?, enabled?}`，key 不可改；手填 `preview_url` 会同时清掉预览图定位列 |
+| PUT | /api/v1/admin/drama-presets/:id/enabled | admin | 启停 `{enabled}` |
+| PUT | /api/v1/admin/drama-presets/order | admin | 整组排序 `{kind, ids[]}`，须覆盖该种类的全部条目（67040） |
+| POST | /api/v1/admin/drama-presets/:id/preview | admin | 上传画风预览图（multipart，WebP / PNG / JPEG，≤2MB；67041 / 67042），返回新的 `preview_url` |
+| DELETE | /api/v1/admin/drama-presets/:id | **super_admin** | 删除（67037）；有短剧在用返回 67039 并带条数，只能停用 |
+| GET | /api/v1/drama-presets/previews/*filepath | 公开 | 预览图直出（本地存储）或 302 到现签名地址（对象存储）；不存在的 key 404 |
 
 ### 后台小镜的运营与系统管理工具
 
