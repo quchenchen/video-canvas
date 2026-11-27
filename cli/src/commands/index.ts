@@ -1,5 +1,16 @@
 // 命令注册入口：cli.ts 用 COMMANDS 做分发；子命令按领域拆在同目录的各文件里。
 import { agentApprove, agentCancel, agentEvents, agentRun } from "./agent.ts";
+import {
+  assetFolderAdd,
+  assetFolderRemove,
+  assetFolderRename,
+  assetFolders,
+  assetList,
+  assetMove,
+  assetRemove,
+  assetRename,
+} from "./asset-library.ts";
+import { assetSync } from "./asset-sync.ts";
 import { assetUpload } from "./asset.ts";
 import { login, logout, whoami } from "./auth.ts";
 import {
@@ -26,6 +37,15 @@ export const COMMANDS = {
   logout,
   whoami,
   assetUpload,
+  assetSync,
+  assetFolders,
+  assetFolderAdd,
+  assetFolderRename,
+  assetFolderRemove,
+  assetList,
+  assetMove,
+  assetRename,
+  assetRemove,
   canvasList,
   canvasGet,
   canvasCreate,
@@ -65,6 +85,15 @@ export {
   agentCancel,
   agentEvents,
   agentRun,
+  assetFolderAdd,
+  assetFolderRemove,
+  assetFolderRename,
+  assetFolders,
+  assetList,
+  assetMove,
+  assetRemove,
+  assetRename,
+  assetSync,
   assetUpload,
   canvasCompose,
   canvasComposeCancel,

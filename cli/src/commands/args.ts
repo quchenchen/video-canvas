@@ -38,6 +38,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   "force",
   "no-open",
   "no-update-check",
+  "apply",
+  "check",
 ]);
 
 /**

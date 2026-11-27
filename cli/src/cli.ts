@@ -14,6 +14,15 @@ import {
   agentCancel,
   agentEvents,
   agentRun,
+  assetFolderAdd,
+  assetFolderRemove,
+  assetFolderRename,
+  assetFolders,
+  assetList,
+  assetMove,
+  assetRemove,
+  assetRename,
+  assetSync,
   assetUpload,
   canvasCompose,
   canvasComposeCancel,
@@ -84,9 +93,24 @@ const USAGE = `video-canvas-cli（beta）— 连镜命令行
   canvas node rm <code> <节点id> [更多节点id...]
                                         只提交差异；服务端按 revision 乐观锁写入
 
-本地素材上传（用现有登录态，无需额外权限）
-  asset upload <文件路径>                         上传本地图片 / 视频 / 音频到素材库，
-                                                  返回素材 id，可直接用于 generate 的 --ref-* 参数
+资产（本地素材上传与个人资产库管理）
+  asset upload <文件路径> [--folder 文件夹] [--name 库内名称]
+                                        上传本地图片 / 视频 / 音频；只给路径时返回素材 id，
+                                        可直接用于 generate 的 --ref-* 参数；
+                                        带 --folder / --name 时同时加入资产库并按名称归位
+  asset sync <目录> [--apply] [--check] [--only 文件夹]
+                                        把整个目录灌进资产库：一级子目录=文件夹，文件名去扩展名=库内名称；
+                                        对账按「文件名+大小」，只建/传/移/改名，库里多出来的只报告不删；
+                                        默认 dry-run，--check 有差异退出码 1，--apply 才写
+  asset list [--folder root|all|文件夹] [--kind image|video|audio] [--q 关键词] [--limit N] [--cursor C]
+                                        列库条目（默认看根目录；all 看全部，含各文件夹）
+  asset move <条目id> <文件夹|root>     把条目挪到另一个文件夹
+  asset rename <条目id> <新名称>        改库内显示名（不改素材文件名）
+  asset rm <条目id>                     把条目移出资产库（素材文件不删，需要终端确认）
+  asset folders                         列文件夹与条目数
+  asset folder add <名称>               新建文件夹
+  asset folder rename <名称|id> <新名称>
+  asset folder rm <名称|id>             删文件夹会把其中条目移出库（素材不删，需要终端确认）
 
 模型与积分
   model list [--kind image|video|audio|text]      看有哪些模型、key 是什么
@@ -236,6 +260,48 @@ async function runAgent(ctx: Ctx, positional: string[], flags: Flags): Promise<v
 }
 
 /** 短剧子命令。 */
+async function runAsset(ctx: Ctx, positional: string[], flags: Flags): Promise<void> {
+  const [sub, ...rest] = positional;
+  const args: Args = { positional: rest, flags };
+  switch (sub) {
+    case "upload":
+      return assetUpload(ctx, args);
+    case "sync":
+      return assetSync(ctx, args);
+    case "list":
+      return assetList(ctx, args);
+    case "move":
+      return assetMove(ctx, args);
+    case "rename":
+      return assetRename(ctx, args);
+    case "rm":
+      return assetRemove(ctx, args);
+    case "folders":
+      return assetFolders(ctx);
+    case "folder":
+      return runAssetFolder(ctx, rest, flags);
+    default:
+      throw new APIError(-1, `未知的 asset 子命令：${sub || "（空）"}\n\n${USAGE}`, 2);
+  }
+}
+
+async function runAssetFolder(ctx: Ctx, positional: string[], flags: Flags): Promise<void> {
+  const [action, ...rest] = positional;
+  const args: Args = { positional: rest, flags };
+  switch (action) {
+    case "list":
+      return assetFolders(ctx);
+    case "add":
+      return assetFolderAdd(ctx, args);
+    case "rename":
+      return assetFolderRename(ctx, args);
+    case "rm":
+      return assetFolderRemove(ctx, args);
+    default:
+      throw new APIError(-1, `未知的 asset folder 子命令：${action || "（空）"}\n\n${USAGE}`, 2);
+  }
+}
+
 async function runDrama(ctx: Ctx, positional: string[], flags: Flags): Promise<void> {
   const [sub, ...rest] = positional;
   const args: Args = { positional: rest, flags };
@@ -338,11 +404,8 @@ async function main(argv: string[]): Promise<void> {
         return await logout(ctx);
       case "whoami":
         return await whoami(ctx);
-      case "asset": {
-        const [sub, ...rest] = positional;
-        if (sub === "upload") return await assetUpload(ctx, { positional: rest, flags });
-        throw new APIError(-1, `asset 子命令只支持 upload\n\n${USAGE}`, 2);
-      }
+      case "asset":
+        return await runAsset(ctx, positional, flags);
       case "canvas":
         return await runCanvas(ctx, positional, flags);
       case "task":

@@ -20,6 +20,8 @@ export interface Recorded {
   query: URLSearchParams;
   headers: http.IncomingHttpHeaders;
   body: Json;
+  /** 原始请求体：multipart 上传没法当 JSON 解析，断言文件名 / 类型时用它。 */
+  raw: string;
 }
 
 export interface Reply {
@@ -43,12 +45,20 @@ export async function startSite(handler: Handler): Promise<Site> {
     req.on("data", (c: Buffer) => (raw += c.toString()));
     req.on("end", () => {
       const url = new URL(req.url ?? "/", "http://x");
+      // multipart 上传的请求体不是 JSON：容忍解析失败，原文放 raw 里给断言用
+      let body: Json = {};
+      try {
+        body = raw ? (JSON.parse(raw) as Json) : {};
+      } catch {
+        body = {};
+      }
       const recorded: Recorded = {
         method: req.method ?? "GET",
         path: url.pathname,
         query: url.searchParams,
         headers: req.headers,
-        body: raw ? (JSON.parse(raw) as Json) : {},
+        body,
+        raw,
       };
       requests.push(recorded);
       const reply = handler(recorded, requests.length) ?? {
