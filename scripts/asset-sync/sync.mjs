@@ -340,7 +340,9 @@ async function applyPlan(creds, plan, remoteFolders) {
 async function main() {
   const flags = parseArgs(process.argv.slice(2));
   if (flags.help || !flags.dir) {
-    console.log("用法：node scripts/asset-sync/sync.mjs --dir <本地资产目录> [--apply|--check] [--only 文件夹] [--base URL]");
+    console.log(
+      "用法：node scripts/asset-sync/sync.mjs --dir <本地资产目录> [--apply|--check] [--only 文件夹] [--base URL] [--allow-production]",
+    );
     return flags.help ? 0 : 2;
   }
   const dir = path.resolve(flags.dir);
