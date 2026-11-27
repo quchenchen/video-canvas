@@ -53,7 +53,7 @@ module.exports = {
     apiVersion: 1,
     key: "openai-image",
     name: "OpenAI · 图片",
-    version: "1.4.0",
+    version: "1.4.0-beta-Q",
     vendor: "openai",
     description: "对接 OpenAI Images API：文生图与图片编辑（同步，支持 URL 与 base64 图片）；可切原生接口",
     auth: { type: "bearer" },
