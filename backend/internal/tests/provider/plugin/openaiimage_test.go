@@ -94,9 +94,12 @@ func openaiimageCaps() modelcfg.Capabilities {
 	caps.Refs = modelcfg.Refs{Image: modelcfg.RefSpec{On: true, Max: 9, MaxMB: 10}}
 	caps.Params = modelcfg.ParamSet{
 		{Name: "size", ParamField: enum("1024x1024", "1792x1024", "1024x1792", "1536x1024", "1024x1536", "512x512", "auto")},
-		{Name: "quality", ParamField: enum("standard", "hd", "low", "medium", "high")},
+		{Name: "quality", ParamField: enum("auto", "standard", "hd", "low", "medium", "high")},
 		{Name: "style", ParamField: enum("vivid", "natural")},
-		{Name: "aspect_ratio", ParamField: enum("1:1", "3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "21:9")},
+		{Name: "aspect_ratio", ParamField: enum("auto", "1:1", "3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "21:9", "9:21", "1:8")},
+		{Name: "resolution", ParamField: enum("1K", "2K", "4K")},
+		{Name: "background", ParamField: enum("transparent")},
+		{Name: "output_format", ParamField: enum("png", "gif", "svg")},
 		{Name: "n", ParamField: modelcfg.ParamField{Type: modelcfg.ParamNumber, Label: "x", Open: true, Min: &lo, Max: &hi}},
 	}
 	return caps
@@ -180,7 +183,7 @@ func (e *openaiimageEnv) submit(t *testing.T, baseURL, model string, input map[s
 
 func TestOpenAIImagePrecheckAndMeta(t *testing.T) {
 	env := newOpenAIImageEnv(t)
-	if env.meta.Key != "openai-image" || env.meta.Name != "OpenAI · 图片" || env.meta.Version != "1.3.0" || env.meta.Auth.Type != pluginmeta.AuthBearer {
+	if env.meta.Key != "openai-image" || env.meta.Name != "OpenAI · 图片" || env.meta.Version != "1.4.0" || env.meta.Auth.Type != pluginmeta.AuthBearer {
 		t.Fatalf("meta 不符合预期：%+v", env.meta)
 	}
 	if len(env.meta.Endpoints) != 1 {
@@ -267,11 +270,11 @@ func TestOpenAIImageDalle2Generate(t *testing.T) {
 	}
 }
 
-// gpt-image 系：不发 response_format 和 style；size 由 aspect_ratio 换算到 1024x1024 / 1536x1024 / 1024x1536。
+// gpt-image 基础型号（2 / 2.5 / 2.6）：不收 response_format 和 style；size 按文档直接给比例字符串。
 func TestOpenAIImageGPTImageGenerate(t *testing.T) {
 	srv, up := openaiimageServer(t, 0, openaiimageOK)
 	env := newOpenAIImageEnv(t)
-	ratios := map[string]string{"1:1": "1024x1024", "3:2": "1536x1024", "2:3": "1024x1536", "16:9": "1536x1024", "9:16": "1024x1536", "4:3": "1536x1024", "3:4": "1024x1536"}
+	ratios := map[string]string{"1:1": "1:1", "3:2": "3:2", "2:3": "2:3", "16:9": "16:9", "9:16": "9:16", "4:3": "4:3", "3:4": "3:4"}
 	for ratio, want := range ratios {
 		if _, err := env.submit(t, srv.URL, "gpt-image-1", map[string]any{"prompt": "p", "aspect_ratio": ratio, "quality": "high", "n": float64(2), "style": "vivid"}); err != nil {
 			t.Fatal(err)
@@ -817,5 +820,139 @@ func TestOpenAIImageDisconnectDoesNotRetry(t *testing.T) {
 	var pe *provider.Error
 	if !errors.As(err, &pe) || pe.Class != provider.ClassSubmitUnknown {
 		t.Fatalf("断线后提交结果未知，不能自动重试：%v", err)
+	}
+}
+
+// submitWith 用带协议设置的渠道快照提交，测 flavor 这类设置项。
+func (e *openaiimageEnv) submitWith(t *testing.T, baseURL, model string, settings map[string]any, input map[string]any) (*provider.SubmitResult, error) {
+	t.Helper()
+	snap := e.snapshot(baseURL, model)
+	snap.Channel.Settings = settings
+	return e.exec.Submit(context.Background(), snap, provider.SubmitInput{
+		Task: provider.TaskRef{ID: 2, UserID: 9}, Input: input,
+	})
+}
+
+// 像素型号（vip / flare / sunburst）不收比例写法：按 resolution 档位查文档里的像素尺寸。
+func TestOpenAIImagePixelModelsRatio(t *testing.T) {
+	srv, up := openaiimageServer(t, 0, openaiimageOK)
+	env := newOpenAIImageEnv(t)
+	cases := []struct {
+		model, ratio, resolution, want string
+	}{
+		{"gpt-image-2.6-vip", "16:9", "", "1280x720"},
+		{"gpt-image-2.6-vip", "16:9", "2K", "2048x1152"},
+		{"gpt-image-2.5-flare", "9:16", "4K", "2160x3840"},
+		{"gpt-image-2.5-sunburst", "21:9", "2K", "2912x1248"},
+		{"gpt-image-2.6-flare", "1:1", "2K", "2048x2048"},
+		{"gpt-image-2.6-sunburst", "auto", "4K", "auto"},
+	}
+	for _, c := range cases {
+		input := map[string]any{"prompt": "p", "aspect_ratio": c.ratio}
+		if c.resolution != "" {
+			input["resolution"] = c.resolution
+		}
+		if _, err := env.submit(t, srv.URL, c.model, input); err != nil {
+			t.Fatal(err)
+		}
+		if got := up.last().JSON["size"]; got != c.want {
+			t.Fatalf("%s %s %s 应是 %s，实际 %v", c.model, c.ratio, c.resolution, c.want, got)
+		}
+	}
+}
+
+// nano-banana 系：比例直接给上游（含 2 系特有的 1:8 / 9:21），不做像素换算。
+func TestOpenAIImageNanoBananaRatio(t *testing.T) {
+	srv, up := openaiimageServer(t, 0, openaiimageOK)
+	env := newOpenAIImageEnv(t)
+	for _, ratio := range []string{"1:1", "16:9", "9:16", "21:9", "1:8", "9:21"} {
+		if _, err := env.submit(t, srv.URL, "nano-banana-2", map[string]any{"prompt": "p", "aspect_ratio": ratio}); err != nil {
+			t.Fatal(err)
+		}
+		if got := up.last().JSON["size"]; got != ratio {
+			t.Fatalf("nano-banana-2 %s 应原样透传，实际 %v", ratio, got)
+		}
+	}
+}
+
+// background / output_format 透传：文生图走 JSON 体，图生图走 multipart 字段。
+func TestOpenAIImageBackgroundAndFormat(t *testing.T) {
+	srv, up := openaiimageServer(t, 0, openaiimageOK)
+	env := newOpenAIImageEnv(t)
+	if _, err := env.submit(t, srv.URL, "gpt-image-2.6", map[string]any{
+		"prompt": "p", "aspect_ratio": "16:9", "background": "transparent", "output_format": "png",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b := up.last().JSON
+	if b["background"] != "transparent" || b["output_format"] != "png" || b["size"] != "16:9" {
+		t.Fatalf("文生图应带上背景与格式：%v", b)
+	}
+	if _, err := env.submit(t, srv.URL, "gpt-image-2.6", map[string]any{
+		"prompt": "p", "op": "i2i", "images": []uint64{1}, "output_format": "gif",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := up.last().Fields
+	if f["output_format"] != "gif" {
+		t.Fatalf("图生图应带上输出格式：%v", f)
+	}
+}
+
+// native 形态：走 /api/generate，比例与分辨率分别是 aspectRatio / imageSize，参考图放 images 数组，响应读 results。
+func TestOpenAIImageNativeFlavor(t *testing.T) {
+	const nativeOK = `{"id":"14-abc","status":"succeeded","results":[{"url":"https://cdn.example.com/n.png"}],"usage":{"credits":600}}`
+	srv, up := openaiimageServer(t, 0, nativeOK)
+	env := newOpenAIImageEnv(t)
+	settings := map[string]any{"flavor": "native"}
+	sub, err := env.submitWith(t, srv.URL, "nano-banana-2", settings, map[string]any{
+		"prompt": "一只猫", "aspect_ratio": "16:9", "resolution": "2K", "quality": "auto", "output_format": "png",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := up.last()
+	if rec.Path != "/v1/api/generate" {
+		t.Fatalf("native 形态应走原生路径：%s", rec.Path)
+	}
+	b := rec.JSON
+	if b["aspectRatio"] != "16:9" || b["imageSize"] != "2K" || b["replyType"] != "json" || b["outputFormat"] != "png" {
+		t.Fatalf("原生请求体不符：%v", b)
+	}
+	if _, ok := b["size"]; ok {
+		t.Fatalf("原生请求体不该有 size：%v", b)
+	}
+	if sub == nil || sub.Immediate == nil || len(sub.Immediate.Outputs) != 1 || sub.Immediate.Outputs[0].URL != "https://cdn.example.com/n.png" {
+		t.Fatalf("原生响应没解析成 url 产物：%+v", sub)
+	}
+}
+
+// native 形态的参考图：默认 dataUrl 内联，refFormat=url 时换成素材地址。
+func TestOpenAIImageNativeRefFormat(t *testing.T) {
+	const nativeOK = `{"status":"succeeded","results":[{"url":"https://cdn.example.com/n.png"}]}`
+	srv, up := openaiimageServer(t, 0, nativeOK)
+	env := newOpenAIImageEnv(t)
+
+	if _, err := env.submitWith(t, srv.URL, "nano-banana-2", map[string]any{"flavor": "native"}, map[string]any{
+		"prompt": "p", "op": "i2i", "images": []uint64{1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refs, ok := up.last().JSON["images"].([]any)
+	if !ok || len(refs) != 1 {
+		t.Fatalf("原生形态参考图应放在 images 数组：%v", up.last().JSON)
+	}
+	if got, _ := refs[0].(string); !strings.HasPrefix(got, "data:image/") {
+		t.Fatalf("默认应内联成 dataUrl：%v", refs[0])
+	}
+
+	if _, err := env.submitWith(t, srv.URL, "nano-banana-2", map[string]any{"flavor": "native", "refFormat": "url"}, map[string]any{
+		"prompt": "p", "op": "i2i", "images": []uint64{1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refs, _ = up.last().JSON["images"].([]any)
+	if got, _ := refs[0].(string); !strings.HasPrefix(got, "http") {
+		t.Fatalf("refFormat=url 应传素材地址：%v", refs[0])
 	}
 }

@@ -12,32 +12,40 @@
  *   - Key  ：OpenAI 的 API Key（sk-...），由宿主按 Bearer 注入；
  *   - base_url：官方填 https://api.openai.com（路径里已带 /v1，base_url 不要再写 /v1）；兼容中转站填它的根地址；
  *   - 设置 pathPrefix：接口路径的版本前缀，默认 /v1；上游不是 /v1（如火山方舟 /api/v3）时改这里，不带版本段填 /。
+ *   - 设置 flavor：openai（默认，走 /v1/images/generations 与 /v1/images/edits）或 native（走原生 /v1/api/generate）；
+ *   - 设置 refFormat：只在 native 下生效，dataUrl（默认，内联传输）或 url（要求上游能访问素材地址）。
  *
  * 写法说明：goja 只保证 ES5.1 + 部分 ES6，所以这里用 var / function，不用可选链与空值合并。
  * 插件没有网络与文件能力，只把任务翻译成请求描述、把响应翻译成统一结果。
  *
- * 模型系列（按 ctx.model.upstreamModel 前缀判断）：
+ * 模型系列（按 ctx.model.upstreamModel 判断）：
  *   dall-e-2                 size 256x256 / 512x512 / 1024x1024，n 1-10，发 response_format:"url"，不发 quality / style；编辑只能 1 张
  *   dall-e-3                 size 1024x1024 / 1792x1024 / 1024x1792，n 只能 1，quality standard / hd，style vivid / natural，发 response_format:"url"；不支持编辑
- *   gpt-image-* / chatgpt-image-*  size 1024x1024 / 1536x1024 / 1024x1536 / auto，quality low / medium / high / auto，n 1-10；
- *                            官方对这些模型发 response_format 会 400，所以不发；编辑可多张（字段 image[]）；不发 style
- *   其它名字                 按通用处理：不发 response_format，size / quality / style 原样透传
+ *   gpt-image-* / chatgpt-image-*（基础型号，如 gpt-image-2 / 2.5 / 2.6）
+ *                            size 收比例字符串（"16:9"）或像素值；quality low / medium / high / auto；不发 response_format / style；
+ *                            编辑可多张（字段 image[]）
+ *   gpt-image-*-vip / -flare / -sunburst（像素型号）
+ *                            size 只收像素值，不收 "1:1" 这种比例写法；按 aspect_ratio + resolution 查 GPT_PIXELS 表给像素
+ *   nano-banana*             比例给 "16:9" 这类字符串即可（nano-banana-2 系另有 1:4 / 4:1 / 1:8 / 8:1）；
+ *                            分辨率档位（1K / 2K / 4K）只有 flavor=native 的原生接口能表达
+ *   其它名字                  按通用处理：不发 response_format，size / quality / style 原样透传
  *
  * 用户输入（宿主按模型能力 capabilities 校验后传入）：
- *   prompt（必填）、op（t2i / i2i）、images（参考图，有则走编辑）、n 或 count、size、quality、style、aspect_ratio、resolution
- *   size 优先用用户给的；没给时有 aspect_ratio 就换算成该系列允许的最接近的 size；都没有就不发，让上游用默认。
- *   resolution 本接口没有对应概念，忽略（尺寸请用 size 或 aspect_ratio）。
+ *   prompt（必填）、op（t2i / i2i）、images（参考图，有则走编辑）、n 或 count、size、quality、style、
+ *   aspect_ratio、resolution（1K / 2K / 4K）、background（transparent）、output_format（png / gif / svg）
+ *   size 优先用用户给的；没给时有 aspect_ratio 就按系列换算；都没有就不发，让上游用默认。
+ *   resolution 只在像素型号（vip / flare / sunburst）与原生接口下有意义：
+ *     - openai 形态：像素型号用它选 1K / 2K / 4K 那一档像素，其它型号忽略；
+ *     - native 形态：一律作为 imageSize 发给上游。
  * 产物：URL 或宿主保存的图片素材，URL 的 MIME 按扩展名猜。
  *
  * 刻意没做：
- *   - 遮罩图 mask、input_fidelity、background、output_format 等型号特有字段的输入；
+ *   - 遮罩图 mask、input_fidelity；
  *   - 流式出图（stream / partial_images）。
  *
  * 未验证：
- *   - 全部按官方 OpenAPI 规范与记忆写成，没有对真实上游跑过；
- *   - dall-e-2 编辑要求 PNG（方形、小于 4MB），本插件不转格式也不校验，交给上游报错；
- *   - 中转站对 size / quality / response_format 的取舍各不相同，不通时请改用面板里的 size / quality 取值；
- *   - 未知模型名的 aspect_ratio 换算借用 gpt-image 的三档 size，个别中转站可能不认；
+ *   - native 形态按上游开放文档写（/v1/api/generate：model、prompt、images、aspectRatio、imageSize、quality、
+ *     background、outputFormat、replyType），本仓库暂无走该形态的渠道，未跑过真实上游；
  *   - 内容审核只按错误码 content_policy_violation / moderation_blocked 与“content policy / safety system”文案识别，其它措辞按 terminal 处理。
  */
 module.exports = {
@@ -45,9 +53,9 @@ module.exports = {
     apiVersion: 1,
     key: "openai-image",
     name: "OpenAI · 图片",
-    version: "1.3.0",
+    version: "1.4.0",
     vendor: "openai",
-    description: "对接 OpenAI Images API：文生图与图片编辑（同步，支持 URL 与 base64 图片）",
+    description: "对接 OpenAI Images API：文生图与图片编辑（同步，支持 URL 与 base64 图片）；可切原生接口",
     auth: { type: "bearer" },
     endpoints: {
       image: { mode: "sync", method: "POST", path: "/v1/images/generations" },
@@ -59,11 +67,30 @@ module.exports = {
         description: "接口路径里版本段的前缀，默认 /v1；上游是 /v4、/api/v3 之类时改成对应值；上游路径不带版本段就填 /",
         default: "/v1",
       },
+      flavor: {
+        type: "enum",
+        label: "接口形态",
+        description: "openai：OpenAI 兼容的 /images/generations 与 /images/edits；native：原生 /api/generate（aspectRatio + imageSize）",
+        options: ["openai", "native"],
+        required: true,
+        default: "openai",
+      },
+      refFormat: {
+        type: "enum",
+        label: "参考图传输格式（native）",
+        description: "原生形态把参考图放在 images 数组里：dataUrl 内联传输最稳，url 要求上游能直接访问到素材地址",
+        options: ["dataUrl", "url"],
+        required: true,
+        default: "dataUrl",
+      },
     },
   },
 
   buildSubmitRequest: function (ctx) {
     var input = ctx.input || {};
+    if (flavorOf(ctx) === "native") {
+      return buildNativeRequest(ctx);
+    }
     if (refList(input.images).length > 0) {
       return buildEditRequest(ctx);
     }
@@ -128,13 +155,34 @@ function apiPath(ctx, rest) {
   return prefix + rest;
 }
 
-// 各系列允许的 size；aspect_ratio 换算时从这里选最接近的。未知模型借用 gpt 的三档。
+// aspect_ratio 换算用的 size：dall-e 系只有固定几档，gpt 基础型号收比例字符串（见 sizeFor）。
 var SIZES = {
   dalle2: ["1024x1024"],
   dalle3: ["1024x1024", "1792x1024", "1024x1792"],
-  gpt: ["1024x1024", "1536x1024", "1024x1536"],
-  other: ["1024x1024", "1536x1024", "1024x1536"],
 };
+
+// gpt-image-*-vip / -flare / -sunburst 的像素型号：文档只收像素值，不收 "1:1" 这种比例写法。
+// 行是比例，列是 1K / 2K / 4K；1:3 与 3:1 文档只给两档，2K 取 4K 那档。
+var GPT_PIXELS = {
+  "1:1": ["1024x1024", "2048x2048", "2880x2880"],
+  "16:9": ["1280x720", "2048x1152", "3840x2160"],
+  "9:16": ["720x1280", "1152x2048", "2160x3840"],
+  "4:3": ["1152x864", "2304x1728", "3264x2448"],
+  "3:4": ["864x1152", "1728x2304", "2448x3264"],
+  "3:2": ["1536x1024", "2048x1360", "3504x2336"],
+  "2:3": ["1024x1536", "1360x2048", "2336x3504"],
+  "5:4": ["1120x896", "2240x1792", "3200x2560"],
+  "4:5": ["896x1120", "1792x2240", "2560x3200"],
+  "21:9": ["1456x624", "2912x1248", "3840x1648"],
+  "9:21": ["624x1456", "1248x2912", "1648x3840"],
+  "1:3": ["688x2048", "1280x3840", "1280x3840"],
+  "3:1": ["2048x688", "3840x1280", "3840x1280"],
+  "2:1": ["1536x768", "3072x1536", "3840x1920"],
+  "1:2": ["768x1536", "1536x3072", "1920x3840"],
+};
+
+// 分辨率档位 → GPT_PIXELS 的列。
+var LEVELS = { "1k": 0, "2k": 1, "4k": 2 };
 
 // 按模型名前缀判断系列：dalle2 / dalle3 / gpt（gpt-image- 与 chatgpt-image-）/ other。
 function seriesOf(model) {
@@ -151,6 +199,21 @@ function seriesOf(model) {
   return "other";
 }
 
+// 像素型号：只收像素尺寸，比例要自己换算。
+function pixelOnlyOf(model) {
+  return /(-vip|-flare|-sunburst)$/i.test(String(model || ""));
+}
+
+function refFormatOf(ctx) {
+  var settings = ctx.channel && ctx.channel.settings ? ctx.channel.settings : {};
+  return String(settings.refFormat || "dataUrl").toLowerCase() === "url" ? "url" : "dataUrl";
+}
+
+function flavorOf(ctx) {
+  var settings = ctx.channel && ctx.channel.settings ? ctx.channel.settings : {};
+  return String(settings.flavor || "openai").toLowerCase() === "native" ? "native" : "openai";
+}
+
 function buildGenerateRequest(ctx) {
   var input = ctx.input || {};
   var model = ctx.model.upstreamModel;
@@ -162,13 +225,21 @@ function buildGenerateRequest(ctx) {
   if (n !== undefined) {
     body.n = n;
   }
-  var size = imageSize(series, input);
+  var size = sizeFor(series, model, input);
   if (size) {
     body.size = size;
   }
   var quality = firstString(input.quality);
   if (quality && series !== "dalle2") {
     body.quality = quality;
+  }
+  var background = firstString(input.background);
+  if (background) {
+    body.background = background;
+  }
+  var format = firstString(input.output_format, input.outputFormat);
+  if (format) {
+    body.output_format = format;
   }
   var style = firstString(input.style);
   if (style && (series === "dalle3" || series === "other")) {
@@ -178,6 +249,46 @@ function buildGenerateRequest(ctx) {
     body.response_format = "url"; // gpt-image 系发这个字段官方会 400，所以只对 dall-e 发
   }
   return { method: "POST", path: apiPath(ctx, "/images/generations"), json: body, responseType: "image_json", timeout: 120 };
+}
+
+// 原生接口（渠道 flavor=native，base_url 填上游根地址）：
+// 文生图与图生图同一条 /api/generate，参考图放 images 数组（公网 URL 或 base64），分辨率用 imageSize 档位。
+function buildNativeRequest(ctx) {
+  var input = ctx.input || {};
+  var model = ctx.model.upstreamModel;
+  var prompt = requirePrompt(input, model);
+  var body = { model: model, prompt: prompt, replyType: "json" };
+
+  var images = refList(input.images);
+  if (images.length > 0) {
+    var format = refFormatOf(ctx);
+    var refs = [];
+    for (var i = 0; i < images.length; i++) {
+      refs.push({ __fileRef: images[i], as: format });
+    }
+    body.images = refs;
+  }
+  var ratio = firstString(input.aspect_ratio, input.ratio);
+  if (ratio) {
+    body.aspectRatio = ratio;
+  }
+  var level = levelOf(firstString(input.resolution, input.image_size));
+  if (level !== undefined) {
+    body.imageSize = ["1K", "2K", "4K"][level];
+  }
+  var quality = firstString(input.quality);
+  if (quality) {
+    body.quality = quality;
+  }
+  var background = firstString(input.background);
+  if (background) {
+    body.background = background;
+  }
+  var format = firstString(input.output_format, input.outputFormat);
+  if (format) {
+    body.outputFormat = format;
+  }
+  return { method: "POST", path: apiPath(ctx, "/api/generate"), json: body, responseType: "image_json", timeout: 600 };
 }
 
 function buildEditRequest(ctx) {
@@ -199,13 +310,17 @@ function buildEditRequest(ctx) {
   if (n !== undefined) {
     fields.n = String(n);
   }
-  var size = imageSize(series, input);
+  var size = sizeFor(series, model, input);
   if (size) {
     fields.size = size;
   }
   var quality = firstString(input.quality);
   if (quality && series !== "dalle2") {
     fields.quality = quality;
+  }
+  var format = firstString(input.output_format, input.outputFormat);
+  if (format) {
+    fields.output_format = format;
   }
   if (series === "dalle2") {
     fields.response_format = "url";
@@ -241,21 +356,83 @@ function imageCount(input, series, model) {
   return n;
 }
 
-// size 优先用用户给的；否则按 aspect_ratio 选该系列最接近的合法 size；都没有返回空串（不发）。
-function imageSize(series, input) {
+// size 怎么给，按系列走不同规则（依据上游接口文档）：
+//   - 用户显式给了 size 就原样用；
+//   - 像素型号（vip / flare / sunburst）只收像素值，用 aspect_ratio + resolution 查 GPT_PIXELS 表；
+//   - gpt 基础型号（2 / 2.5 / 2.6）与 nano-banana 系收比例字符串，直接用 "16:9"；
+//   - dall-e 系只有固定几档，按比例选最接近的；
+//   - 都没有就不发，让上游用默认。
+function sizeFor(series, model, input) {
   var size = firstString(input.size);
   if (size) {
     return size;
   }
-  var ratio = parseRatio(input.aspect_ratio);
+  var raw = firstString(input.aspect_ratio, input.ratio);
+  if (!raw) {
+    return "";
+  }
+  if (raw.toLowerCase() === "auto" || raw.toLowerCase() === "adaptive") {
+    return "auto";
+  }
+  var ratio = parseRatio(raw);
   if (!ratio) {
     return "";
   }
-  var list = SIZES[series] || SIZES.other;
+  if (series === "dalle2") {
+    return "1024x1024";
+  }
+  if (series === "dalle3") {
+    return nearestSize(SIZES.dalle3, ratio);
+  }
+  if (series === "gpt" && pixelOnlyOf(model)) {
+    var level = levelOf(firstString(input.resolution, input.image_size));
+    return pixelSize(raw, level === undefined ? 0 : level);
+  }
+  // gpt 基础型号与 nano-banana 系：文档明确收比例格式（如 "16:9"），原样发
+  return raw;
+}
+
+// 比例在像素表里没有时，退到 1K 那一列并挑最接近的一档。
+function pixelSize(raw, level) {
+  var row = GPT_PIXELS[raw] || GPT_PIXELS[normalizeRatio(raw)];
+  if (row) {
+    return row[level] || row[0];
+  }
+  return nearestSize(["1024x1024", "2048x2048", "2880x2880"], parseRatio(raw) || 1);
+}
+
+// "2K" / "2k" / "2" → 1；不是档位返回 undefined。
+function levelOf(v) {
+  var s = String(v === undefined || v === null ? "" : v).toLowerCase().replace(/\s+/g, "");
+  if (s === "1k" || s === "1") {
+    return LEVELS["1k"];
+  }
+  if (s === "2k" || s === "2") {
+    return LEVELS["2k"];
+  }
+  if (s === "4k" || s === "4") {
+    return LEVELS["4k"];
+  }
+  return undefined;
+}
+
+// 把 "1x1" / "16 x 9" 之类写法收敛成表里的键。
+function normalizeRatio(raw) {
+  var m = /^(\d+(?:\.\d+)?)\s*[:x*]\s*(\d+(?:\.\d+)?)$/.exec(String(raw || "").trim());
+  if (!m) {
+    return "";
+  }
+  return m[1] + ":" + m[2];
+}
+
+function nearestSize(list, ratio) {
   var best = list[0];
   var bestDiff = Infinity;
   for (var i = 0; i < list.length; i++) {
     var m = /^(\d+)x(\d+)$/.exec(list[i]);
+    if (!m) {
+      continue;
+    }
     var diff = Math.abs(Math.log(ratio / (Number(m[1]) / Number(m[2]))));
     if (diff < bestDiff - 1e-9) {
       best = list[i];
@@ -281,8 +458,9 @@ function parseRatio(v) {
 // ---------------------------------------------------------------------------
 
 // 图片 URL 作为 url 产物，宿主保存的 base64 图片按受控索引引用。
+// 兼容两种响应：OpenAI 兼容的 {data:[{url|b64_json}]} 与原生的 {status, results:[{url}]}。
 function parseImageResponse(body) {
-  var list = isArray(body.data) ? body.data : [];
+  var list = isArray(body.data) ? body.data : isArray(body.results) ? body.results : [];
   var outputs = [];
   for (var i = 0; i < list.length; i++) {
     var item = list[i];
