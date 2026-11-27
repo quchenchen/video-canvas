@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -174,7 +175,17 @@ func renderDramaPrompt(step string, vars map[string]any, setting model.DramaProm
 
 // streamDramaText 经LLM网关向Agent模型的渠道发一次对话请求；请求期间任务被取消会中断上游调用。
 func (s *DramaService) streamDramaText(ctx context.Context, j *model.DramaJob, snap *provider.Snapshot, prompt string) (*llmgateway.Result, error) {
-	return s.streamText(ctx, snap, prompt, func(c context.Context) error { return s.ensureDramaActive(c, j) })
+	return s.streamText(dramaSession(ctx, j), snap, prompt, func(c context.Context) error { return s.ensureDramaActive(c, j) })
+}
+
+// dramaSession 给上游一个会话标识（网关会把它写成 X-Trace-Id）：同一个 job 的多次调用
+// （拆解 → 格式化 → 提示词）粘住同一个渠道账号，前缀缓存才有机会命中，成本和延迟都跟着稳。
+// job 为空时原样返回 ctx，请求不带会话头。
+func dramaSession(ctx context.Context, j *model.DramaJob) context.Context {
+	if j == nil || j.ID == 0 {
+		return ctx
+	}
+	return llmgateway.WithSession(ctx, fmt.Sprintf("drama-job-%d", j.ID))
 }
 
 // streamText 是 streamDramaText 的核心：active 每秒调用一次，返回错误就中断上游请求并把该错误交给调用方。

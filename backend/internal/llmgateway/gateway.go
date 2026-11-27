@@ -235,6 +235,11 @@ func (g *Gateway) do(ctx context.Context, tg Target, base *url.URL, body []byte,
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %w", ErrInvalidTarget, err)
 	}
+	// 会话标识先写：上游按 (API Key, Model, Session ID) 把连续请求钉在同一渠道账号，缓存命中靠它。
+	// 渠道自定义头后写，可以覆盖——渠道显式配了这个头就以渠道为准。
+	if sid := SessionFrom(ctx); sid != "" {
+		req.Header.Set("X-Trace-Id", sid)
+	}
 	// 渠道自定义头（过 WAF 的 UA、业务头等）先写，网关自己的协议头与鉴权头后写，覆盖不了
 	for k, v := range tg.Headers {
 		req.Header.Set(k, v)

@@ -114,6 +114,8 @@ func (b *AgentBridge) understandVideo(ctx context.Context, tc *toolCall, ref can
 	if b.reqRec != nil {
 		go b.recordModelRequest(ctx, run.ID, call.ID, body, tg.Format)
 	}
+	// 视频理解也算这次运行的一次模型调用，共用同一个会话标识，别让它另开一个上游账号。
+	ctx = llmgateway.WithSession(ctx, fmt.Sprintf("agent-run-%d", run.ID))
 	began := b.d.Now()
 	meta := CallMeta{Purpose: ModelPurposeVideo, ChannelKey: snap.Channel.Key, UpstreamModel: snap.Model.UpstreamModel}
 	first := true

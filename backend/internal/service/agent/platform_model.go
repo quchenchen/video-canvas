@@ -76,6 +76,8 @@ func (b *AgentBridge) ProxyModelPlatform(ctx context.Context, rc RunContext, bod
 		}
 	}
 
+	// 同一次运行的所有模型调用共用一个会话标识：上游据此把请求钉在同一渠道账号，前缀缓存才有机会命中。
+	ctx = llmgateway.WithSession(ctx, fmt.Sprintf("agent-run-%d", rc.RunID))
 	began := b.d.Now()
 	var firstByte = began
 	first := true
