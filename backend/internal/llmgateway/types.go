@@ -29,6 +29,9 @@ var (
 	ErrStreamTruncated = errors.New("上游响应中断")
 	// ErrIdleTimeout 表示上游太久没有发数据。已收到的部分仍随结果返回。
 	ErrIdleTimeout = errors.New("上游长时间没有响应")
+	// ErrContentStall 表示上游一直在发数据（思考增量、心跳），但正文长时间没有增长。
+	// 与 ErrIdleTimeout 的区别：那种是一个字节都没有，这种是"有动静、没进展"。已收到的部分仍随结果返回。
+	ErrContentStall = errors.New("上游长时间没有产出正文")
 )
 
 // UpstreamError 是上游返回的错误。Message 已脱敏（不含 Key）并截断，可以直接给用户看。
@@ -109,6 +112,7 @@ type Target struct {
 	RPS            float64           // 每秒最多发起几次请求，0 不限
 	MaxConcurrency int               // 同时在途的请求数上限，0 不限
 	IdleTimeout    time.Duration     // 上游多久没发数据就判定超时（含等首字节）；0 用网关默认值。来自模型配置，不同模型的首字耗时差别很大
+	ContentStall   time.Duration     // 已经收到数据之后，正文多久没有增长就判定停滞；0 用网关默认值。防的是"思考增量/心跳不断、正文永不出、流也不结束"
 }
 
 // Usage 是上游报告的 Token 用量。

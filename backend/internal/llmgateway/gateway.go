@@ -20,10 +20,12 @@ import (
 )
 
 const (
-	defaultIdleTimeout = 90 * time.Second // 默认的空闲超时：推理模型首个 Token 可能要等一会儿
-	maxIdleRetries     = 1                // 上游一个字节都没发就空闲超时时，最多自动重试几次
-	maxErrBodyBytes    = 8 << 10          // 读错误响应体最多 8KB
-	maxErrRunes        = 300              // 给用户看的上游报错最多 300 字
+	defaultIdleTimeout  = 90 * time.Second // 默认的空闲超时：推理模型首个 Token 可能要等一会儿
+	defaultStallTimeout = 3 * time.Minute  // 默认的正文停滞超时：思考型模型先思考几十秒很正常，超过 3 分钟还没正文就是跑飞或流已死
+	defaultFinishGrace  = 5 * time.Second  // 收到 finish_reason 后等 [DONE] 的宽限：有的上游不发结束帧也不关连接，内容其实已完整
+	maxIdleRetries      = 1                // 上游一个字节都没发就空闲超时时，最多自动重试几次
+	maxErrBodyBytes     = 8 << 10          // 读错误响应体最多 8KB
+	maxErrRunes         = 300              // 给用户看的上游报错最多 300 字
 )
 
 // Options 是网关的可选项。
@@ -31,6 +33,13 @@ type Options struct {
 	// IdleTimeout 是上游多久没发数据就判定超时，含等第一个字节的时间；0 取 90 秒。
 	// 单个调用可以用 Target.IdleTimeout 覆盖它（Agent 模型在后台按模型配置）。
 	IdleTimeout time.Duration
+	// ContentStall 是收到数据之后正文多久没有增长就判定停滞；0 取 3 分钟。
+	// 单个调用可以用 Target.ContentStall 覆盖它。只按「字节来了没有」判断不够：
+	// 上游一直吐思考增量或心跳时，空闲计时器会被反复重置，正文却可能永远不出（2026-11-27 短剧分镜线上事故）。
+	ContentStall time.Duration
+	// FinishGrace 是收到 finish_reason 之后等 [DONE] / 连接关闭的宽限；0 取 5 秒。
+	// 上游少数情况下内容已经完整、但既不补 [DONE] 也不关连接，等太久会把一次成功当成失败。
+	FinishGrace time.Duration
 	// Dial 用于测试里替换拨号；生产不设。
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// IPAllowed 用于测试里放行回环等内网地址（假上游是本机 httptest 服务）；生产不设，默认拒绝全部内网地址。
@@ -74,6 +83,12 @@ type Gateway struct {
 func New(opts Options) *Gateway {
 	if opts.IdleTimeout <= 0 {
 		opts.IdleTimeout = defaultIdleTimeout
+	}
+	if opts.ContentStall <= 0 {
+		opts.ContentStall = defaultStallTimeout
+	}
+	if opts.FinishGrace <= 0 {
+		opts.FinishGrace = defaultFinishGrace
 	}
 	return &Gateway{opts: opts}
 }
@@ -201,10 +216,8 @@ func endpointOf(tg Target, base *url.URL) string {
 func (g *Gateway) attempt(ctx context.Context, tg Target, base *url.URL, body []byte, timeout time.Duration, emit func(Event), raw func([]byte), first *time.Time) (res *Result, delivered bool, status int, err error) {
 	ctx2, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var idle atomic.Bool
-	timer := time.AfterFunc(timeout, func() { idle.Store(true); cancel() })
-	defer timer.Stop()
-	touch := func() { timer.Reset(timeout) }
+	w := newStreamWatch(g, tg, timeout, cancel)
+	defer w.stop()
 
 	mark := func() {
 		if !delivered {
@@ -212,25 +225,99 @@ func (g *Gateway) attempt(ctx context.Context, tg Target, base *url.URL, body []
 		}
 		delivered = true
 	}
-	emitW := func(e Event) { mark(); emit(e) }
+	emitW := func(e Event) {
+		mark()
+		w.onEvent(e)
+		emit(e)
+	}
 	var rawW func([]byte)
 	if raw != nil {
 		rawW = func(b []byte) { mark(); raw(b) }
 	}
-	res, status, err = g.do(ctx2, tg, base, body, emitW, touch, rawW)
+	res, status, err = g.do(ctx2, tg, base, body, emitW, w.touch, rawW, w.onFinish)
+	return res, delivered, status, w.verdict(ctx, res, err)
+}
+
+// streamWatch 是一次尝试的三条超时，合在一处免得 attempt 里堆满计时器：
+//   - idle：上游多久没发数据（含等首字节），触发后若一个字节都没交付过就自动重试一次；
+//   - stall：收到数据后正文多久没增长。思考增量与心跳不算进展，防的是「一直有动静、正文永不出、流也不结束」；
+//   - grace：收到 finish_reason 后等 [DONE] 的宽限，上游不补结束帧也不关连接时按成功收尾，避免把成功判成超时。
+type streamWatch struct {
+	cancel     context.CancelFunc
+	idleFor    time.Duration
+	stallFor   time.Duration
+	graceFor   time.Duration
+	idle       atomic.Bool
+	stalled    atomic.Bool
+	graceHit   atomic.Bool
+	idleTimer  *time.Timer
+	stallTimer *time.Timer
+	graceTimer *time.Timer
+}
+
+func newStreamWatch(g *Gateway, tg Target, timeout time.Duration, cancel context.CancelFunc) *streamWatch {
+	stall := tg.ContentStall
+	if stall <= 0 {
+		stall = g.opts.ContentStall
+	}
+	w := &streamWatch{cancel: cancel, idleFor: timeout, stallFor: stall, graceFor: g.opts.FinishGrace}
+	w.idleTimer = time.AfterFunc(timeout, func() { w.idle.Store(true); cancel() })
+	return w
+}
+
+// touch 每读到一行重置空闲计时。
+func (w *streamWatch) touch() { w.idleTimer.Reset(w.idleFor) }
+
+// onEvent 收到流式增量：第一次收到数据才给正文停滞起表，之后只有正文或工具调用有进展才重置。
+func (w *streamWatch) onEvent(e Event) {
+	progress := e.Type == EventText || e.Type == EventToolDelta
+	if w.stallTimer == nil {
+		w.stallTimer = time.AfterFunc(w.stallFor, func() { w.stalled.Store(true); w.cancel() })
+		return
+	}
+	if progress {
+		w.stallTimer.Reset(w.stallFor)
+	}
+}
+
+// onFinish 收到 finish_reason：正文已完整，开始等结束帧的宽限。
+func (w *streamWatch) onFinish() {
+	if w.graceTimer != nil {
+		return
+	}
+	w.graceTimer = time.AfterFunc(w.graceFor, func() { w.graceHit.Store(true); w.cancel() })
+}
+
+// stop 收掉所有计时器。
+func (w *streamWatch) stop() {
+	w.idleTimer.Stop()
+	if w.stallTimer != nil {
+		w.stallTimer.Stop()
+	}
+	if w.graceTimer != nil {
+		w.graceTimer.Stop()
+	}
+}
+
+// verdict 把一次尝试的结局归类成对外错误；宽限到点且正文完整时算成功。
+func (w *streamWatch) verdict(ctx context.Context, res *Result, err error) error {
 	switch {
 	case err == nil:
-		return res, delivered, status, nil
-	case idle.Load():
-		return res, delivered, status, ErrIdleTimeout
+		return nil
+	case w.graceHit.Load() && res != nil && res.FinishReason != "":
+		return nil
+	case w.stalled.Load():
+		return ErrContentStall
+	case w.idle.Load():
+		return ErrIdleTimeout
 	case ctx.Err() != nil:
-		return res, delivered, status, ctx.Err()
+		return ctx.Err()
 	}
-	return res, delivered, status, err
+	return err
 }
 
 // do 发请求并读响应。
-func (g *Gateway) do(ctx context.Context, tg Target, base *url.URL, body []byte, emit func(Event), touch func(), raw func([]byte)) (*Result, int, error) {
+func (g *Gateway) do(ctx context.Context, tg Target, base *url.URL, body []byte, emit func(Event), touch func(), raw func([]byte), onFinish func()) (*Result, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointOf(tg, base), bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %w", ErrInvalidTarget, err)
@@ -269,11 +356,11 @@ func (g *Gateway) do(ctx context.Context, tg Target, base *url.URL, body []byte,
 	var res *Result
 	switch {
 	case tg.Format == FormatGemini:
-		res, err = readGeminiResponse(resp, emit, touch, raw)
+		res, err = readGeminiResponse(resp, emit, touch, raw, onFinish)
 	case strings.Contains(resp.Header.Get("Content-Type"), "application/json"):
 		res, err = readWhole(resp.Body, emit, raw)
 	default:
-		res, err = readSSE(resp.Body, emit, touch, raw)
+		res, err = readSSE(resp.Body, emit, touch, raw, onFinish)
 	}
 	return res, status, err
 }

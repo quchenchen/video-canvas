@@ -240,3 +240,16 @@ export function checkIdleTimeout(value: string): string | null {
   if (ms === null) return "时长格式不对，示例：90s、2m";
   return ms < IDLE_TIMEOUT_MIN_MS || ms > IDLE_TIMEOUT_MAX_MS ? "必须在 10s – 10m 之间" : null;
 }
+
+/** Agent 模型「正文停滞超时」的合法范围（毫秒），和后端 minContentStall / maxContentStall 一致 */
+const CONTENT_STALL_MIN_MS = 30_000;
+const CONTENT_STALL_MAX_MS = 900_000;
+
+/** 正文停滞超时：留空用平台默认 3m；填了要在 30s – 15m 之间。通过返回 null */
+export function checkContentStall(value: string): string | null {
+  const text = value.trim();
+  if (!text) return null;
+  const ms = durationMs(text);
+  if (ms === null) return "时长格式不对，示例：3m、180s";
+  return ms < CONTENT_STALL_MIN_MS || ms > CONTENT_STALL_MAX_MS ? "必须在 30s – 15m 之间" : null;
+}

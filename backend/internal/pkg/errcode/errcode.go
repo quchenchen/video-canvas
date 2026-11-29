@@ -313,6 +313,9 @@ var (
 	ErrDramaTimelineConflict = New(67046, "时间线在别处被修改，已载入最新版本", http.StatusConflict)
 	ErrDramaTimelineInvalid  = New(67047, "时间线不合法", http.StatusBadRequest)             // Msg 写明第几段和原因
 	ErrDramaTimelineBroken   = New(67048, "时间线里有素材已失效，请换版本或删掉", http.StatusBadRequest) // Msg 写明第几段
+
+	// 正文停滞：上游一直发思考增量、正文不增长、流也不结束（见 llmgateway.ErrContentStall）
+	ErrDramaOutputStalled = New(67049, "模型长时间没有产出正文，上游连接可能已断，请重试", http.StatusBadGateway)
 )
 
 // 环节协议层（stepkit）与营销工作室 68xxx。68001–68011、68015、68016、68018 由营销业务使用（见 docs/design/营销工作室/接口契约.md §6），

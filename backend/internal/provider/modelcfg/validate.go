@@ -29,6 +29,10 @@ const (
 	// 太短会把正常的推理等待当成故障，太长则用户要对着空白等很久才知道失败。
 	minIdleTimeout = 10 * time.Second
 	maxIdleTimeout = 10 * time.Minute
+	// minContentStall / maxContentStall 是 Agent 模型「正文停滞超时」的合法范围：
+	// 思考型模型先思考几十秒是常态，下限给到 30s；上限比空闲超时宽，避免把长思考当故障。
+	minContentStall = 30 * time.Second
+	maxContentStall = 15 * time.Minute
 	// maxUpstreamModelLen 是上游模型名的最大字符数。
 	maxUpstreamModelLen = 128
 	// maxPathPrefixLen 是接口路径前缀的最大字符数。
@@ -133,6 +137,7 @@ func validateModel(m *ModelConfig, issues *[]Issue) {
 		add("deadline", "必须大于 0 且不超过 24h（不填默认 30m）")
 	}
 	validateIdleTimeout(m, add)
+	validateContentStall(m, add)
 	validateChannels(m.Kind, m.Channels, add)
 	validateCapabilities(m.Kind, &m.Capabilities, issues)
 	if m.Kind == KindAgent && m.Capabilities.Video && (len(m.Channels) != 1 || m.Channels[0].Format() != APIFormatGemini) {
@@ -152,6 +157,21 @@ func validateIdleTimeout(m *ModelConfig, add func(path, msg string)) {
 	}
 	if d := m.IdleTimeout.D(); d < minIdleTimeout || d > maxIdleTimeout {
 		add("idle_timeout", "必须在 10s – 10m 之间（不填用平台默认 90s）")
+	}
+}
+
+// validateContentStall 校验 Agent 模型的正文停滞超时：上游一直在发思考增量或心跳、正文却不出时，靠它收场。
+// 和 idle_timeout 一样只有 Agent 模型生效，0 表示用平台默认 3m。
+func validateContentStall(m *ModelConfig, add func(path, msg string)) {
+	if m.ContentStall == 0 {
+		return
+	}
+	if m.Kind != KindAgent {
+		add("content_stall_timeout", "只有 Agent 模型可以配置正文停滞超时")
+		return
+	}
+	if d := m.ContentStall.D(); d < minContentStall || d > maxContentStall {
+		add("content_stall_timeout", "必须在 30s – 15m 之间（不填用平台默认 3m）")
 	}
 }
 

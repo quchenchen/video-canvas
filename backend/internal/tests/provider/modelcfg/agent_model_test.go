@@ -176,6 +176,52 @@ func TestParseModel_Agent上游响应超时(t *testing.T) {
 	})
 }
 
+// content_stall_timeout 是 Agent 模型的「正文停滞超时」：已经收到数据后，正文多久没增长就判定失败。
+// 防的是上游一直吐思考增量、正文永不出、流也不结束（2026-11-27 短剧分镜线上事故）；不写用网关默认 3 分钟。
+func TestParseModel_Agent正文停滞超时(t *testing.T) {
+	t.Run("合法值被保留", func(t *testing.T) {
+		m := mcLoadFixture(t, "model_video.json")
+		mcAsAgent(m)
+		m["content_stall_timeout"] = "5m"
+		got, issues := modelcfg.ParseModel(mcMarshal(t, m))
+		if got == nil || len(issues) != 0 {
+			t.Fatalf("合法的 content_stall_timeout 应通过: %v", mcIssueList(issues))
+		}
+		if got.ContentStall.D() != 5*time.Minute {
+			t.Errorf("ContentStall=%v", got.ContentStall.D())
+		}
+	})
+
+	t.Run("不写就是 0，由网关取默认值", func(t *testing.T) {
+		m := mcLoadFixture(t, "model_video.json")
+		mcAsAgent(m)
+		got, issues := modelcfg.ParseModel(mcMarshal(t, m))
+		if got == nil || got.ContentStall != 0 {
+			t.Fatalf("got=%+v issues=%v", got, mcIssueList(issues))
+		}
+	})
+
+	t.Run("边界值 30s 和 15m 都合法", func(t *testing.T) {
+		for _, v := range []string{"30s", "15m"} {
+			m := mcLoadFixture(t, "model_video.json")
+			mcAsAgent(m)
+			m["content_stall_timeout"] = v
+			if got, issues := modelcfg.ParseModel(mcMarshal(t, m)); got == nil {
+				t.Errorf("%s 应合法: %v", v, mcIssueList(issues))
+			}
+		}
+	})
+
+	mcRunCases(t, []mcCase{
+		{"太短", func(m map[string]any) { mcAsAgent(m); m["content_stall_timeout"] = "10s" }, "content_stall_timeout", "30s"},
+		{"太长", func(m map[string]any) { mcAsAgent(m); m["content_stall_timeout"] = "16m" }, "content_stall_timeout", "15m"},
+		{"负数", func(m map[string]any) { mcAsAgent(m); m["content_stall_timeout"] = "-3m" }, "content_stall_timeout", "30s"},
+		{"格式不对", func(m map[string]any) { mcAsAgent(m); m["content_stall_timeout"] = "三分钟" }, "content_stall_timeout", "时长格式"},
+		{"视频模型不能配：它走插件，没有这条链路", func(m map[string]any) { m["content_stall_timeout"] = "3m" }, "content_stall_timeout", "Agent"},
+		{"文本模型也不能配", func(m map[string]any) { mcAsText(m); m["content_stall_timeout"] = "3m" }, "content_stall_timeout", "Agent"},
+	})
+}
+
 func TestAgentModel_APIFormat(t *testing.T) {
 	cases := []struct {
 		name, kind, format string

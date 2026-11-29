@@ -11,6 +11,7 @@ import { OptionSelect } from "@/components/admin-ui/option-select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  checkContentStall,
   checkDeadline,
   checkIdleTimeout,
   readModelApiFormat,
@@ -54,6 +55,15 @@ const IDLE_TIMEOUTS: Array<[string, string]> = [
   ["5m", "5 分钟"],
 ];
 
+/** 正文停滞超时的预设；值为空串表示不写，用平台默认的 3 分钟 */
+const CONTENT_STALLS: Array<[string, string]> = [
+  ["", "默认（3 分钟）"],
+  ["90s", "90 秒"],
+  ["2m", "2 分钟"],
+  ["5m", "5 分钟"],
+  ["10m", "10 分钟"],
+];
+
 const REF_OFF: RefSpec = { on: false, max: 0, max_mb: 0 };
 
 /** 读正文里的 capabilities；缺失的部分补成空值，表单可以直接渲染 */
@@ -92,6 +102,10 @@ export function ModelParamsForm({
   const idleTimeout = readModelString(body, "idle_timeout");
   const idleCustom = !!idleTimeout && !IDLE_TIMEOUTS.some(([value]) => value === idleTimeout);
   const idleTimeoutError = checkIdleTimeout(idleTimeout);
+  const contentStall = readModelString(body, "content_stall_timeout");
+  const contentStallCustom =
+    !!contentStall && !CONTENT_STALLS.some(([value]) => value === contentStall);
+  const contentStallError = checkContentStall(contentStall);
   const kind = readModelKind(body);
   const caps = readCaps(body);
   const params = caps.params ?? {};
@@ -177,6 +191,32 @@ export function ModelParamsForm({
                 className="h-8 w-36 font-mono text-xs"
                 value={idleCustom ? idleTimeout : ""}
                 onChange={(event) => setField("idle_timeout", event.target.value)}
+              />
+            </div>
+          </FormField>
+          <FormField
+            size="default"
+            label="正文停滞超时"
+            htmlFor="model-content-stall"
+            error={contentStallError ?? issueFor(issues, "content_stall_timeout")}
+            hint="30 秒 – 15 分钟；上游一直发思考但没有正文时，超时就判定失败"
+          >
+            <div className="flex flex-wrap items-center gap-2" id="model-content-stall">
+              {CONTENT_STALLS.map(([value, label]) => (
+                <ToggleChip
+                  key={value || "default"}
+                  pressed={contentStall === value}
+                  onClick={() => setField("content_stall_timeout", value)}
+                >
+                  {label}
+                </ToggleChip>
+              ))}
+              <Input
+                aria-label="自定义正文停滞超时"
+                placeholder="自定义，如 180s"
+                className="h-8 w-36 font-mono text-xs"
+                value={contentStallCustom ? contentStall : ""}
+                onChange={(event) => setField("content_stall_timeout", event.target.value)}
               />
             </div>
           </FormField>

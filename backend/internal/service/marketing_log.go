@@ -47,6 +47,8 @@ func stepErrorType(err error) string {
 		return "invalid_output"
 	case errors.Is(err, stepkit.ErrModelCapability):
 		return "no_model"
+	case errors.Is(err, llmgateway.ErrContentStall):
+		return "stalled"
 	case errors.Is(err, llmgateway.ErrIdleTimeout), errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	case errors.Is(err, stepkit.ErrCallFailed):

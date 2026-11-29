@@ -19,6 +19,7 @@ const (
 	resultOK       = "ok"
 	resultFailed   = "failed"
 	resultTimeout  = "timeout"
+	resultStalled  = "stalled"
 	resultCanceled = "canceled"
 )
 
@@ -56,6 +57,10 @@ func (Observer) OnCall(ctx context.Context, rec llmgateway.CallRecord) {
 		in, out = res.Usage.InputTokens, res.Usage.OutputTokens
 		fields = append(fields,
 			zap.Int("response_chars", utf8.RuneCountInString(res.Text)),
+			// thinking_chars 是判断「模型跑飞」还是「流被掐」的关键：正文几百字、思考几万字，
+			// 说明上游在思考里转圈；两者都很少，说明流早就断了。
+			zap.Int("thinking_chars", utf8.RuneCountInString(res.Thinking)),
+			zap.Bool("stall_hit", errors.Is(rec.Err, llmgateway.ErrContentStall)),
 			zap.Int("input_tokens", in),
 			zap.Int("output_tokens", out),
 			zap.Int("cached_tokens", res.Usage.CachedTokens),
@@ -115,6 +120,8 @@ func classify(err error) (result, errType string) {
 		return resultOK, ""
 	case errors.Is(err, context.Canceled):
 		return resultCanceled, "canceled"
+	case errors.Is(err, llmgateway.ErrContentStall):
+		return resultStalled, "stalled"
 	case errors.Is(err, llmgateway.ErrIdleTimeout), errors.Is(err, context.DeadlineExceeded):
 		return resultTimeout, "timeout"
 	case errors.As(err, &ue):

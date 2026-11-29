@@ -164,6 +164,8 @@ func callError(err error) string {
 		return "上游长时间没有响应"
 	case errors.Is(err, llmgateway.ErrStreamTruncated):
 		return "上游响应中断"
+	case errors.Is(err, llmgateway.ErrContentStall):
+		return "模型长时间没有产出正文"
 	case errors.As(err, &ue):
 		return truncateRunes(ue.Message, maxCallErrorRunes)
 	}

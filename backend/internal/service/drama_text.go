@@ -144,6 +144,9 @@ func (s *DramaService) streamDramaOnce(ctx context.Context, j *model.DramaJob, s
 		defer cancel()
 	}
 	result, err := s.streamDramaText(callCtx, j, snap, prompt)
+	if err != nil && errors.Is(err, llmgateway.ErrContentStall) {
+		return nil, withCause(errcode.ErrDramaOutputStalled, err, "stalled")
+	}
 	if err != nil && ctx.Err() == nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		return nil, withCause(errcode.ErrDramaModelCall.WithMsg("文本模型响应超时，请稍后重试"), err, "timeout")
 	}
@@ -200,7 +203,7 @@ func (s *DramaService) streamText(ctx context.Context, snap *provider.Snapshot, 
 		return nil, errcode.ErrDramaNoTextModel.WithMsg("模型渠道暂不可用")
 	}
 	tg := llmgateway.Target{ChannelKey: snap.Channel.Key, BaseURL: snap.Channel.BaseURL, APIKey: key, Headers: snap.Channel.Headers, UpstreamModel: snap.Model.UpstreamModel,
-		Format: snap.Model.APIFormat, PathPrefix: snap.Model.PathPrefix, RPS: snap.Channel.RateLimit.RPS, MaxConcurrency: snap.Channel.RateLimit.MaxConcurrency, IdleTimeout: snap.Model.IdleTimeout.D()}
+		Format: snap.Model.APIFormat, PathPrefix: snap.Model.PathPrefix, RPS: snap.Channel.RateLimit.RPS, MaxConcurrency: snap.Channel.RateLimit.MaxConcurrency, IdleTimeout: snap.Model.IdleTimeout.D(), ContentStall: snap.Model.ContentStall.D()}
 	req := llmgateway.Request{Messages: []llmgateway.Message{{Role: "user", Text: prompt}}}
 	if c := snap.Model.Capabilities.Context; c != nil {
 		req.MaxTokens = c.Output

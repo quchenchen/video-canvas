@@ -39,7 +39,7 @@ func (g *GatewayCaller) Complete(ctx context.Context, snap *provider.Snapshot, m
 		ChannelKey: snap.Channel.Key, BaseURL: snap.Channel.BaseURL, APIKey: key, Headers: snap.Channel.Headers,
 		UpstreamModel: snap.Model.UpstreamModel, Format: snap.Model.APIFormat, PathPrefix: snap.Model.PathPrefix,
 		RPS: snap.Channel.RateLimit.RPS, MaxConcurrency: snap.Channel.RateLimit.MaxConcurrency,
-		IdleTimeout: snap.Model.IdleTimeout.D(),
+		IdleTimeout: snap.Model.IdleTimeout.D(), ContentStall: snap.Model.ContentStall.D(),
 	}
 	req := llmgateway.Request{Messages: msgs}
 	if c := snap.Model.Capabilities.Context; c != nil {

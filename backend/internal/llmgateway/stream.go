@@ -141,17 +141,15 @@ func (a *accumulator) result() *Result {
 // 收到 [DONE] 或者「已有 finish_reason 后连接正常关闭」算成功（部分上游不发 [DONE]）；
 // 其余提前关闭返回 ErrStreamTruncated，已收到的部分仍随结果返回。touch 在每读到一行时调用，用来重置空闲计时；
 // raw 不为 nil 时，每读到一行就原样回调一次（透传）。
-func readSSE(r io.Reader, emit func(Event), touch func(), raw func([]byte)) (*Result, error) {
+func readSSE(r io.Reader, emit func(Event), touch func(), raw func([]byte), onFinish func()) (*Result, error) {
 	acc := newAccumulator(emit)
 	br := bufio.NewReaderSize(io.LimitReader(r, maxStreamBytes), 64<<10)
+	finish := &finishNotifier{fn: onFinish}
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
-			touch()
-			if raw != nil {
-				raw(line) // 原样转给调用方，包括空行分隔符和 [DONE]
-			}
-			done, perr := acc.handleLine(bytes.TrimSpace(line))
+			done, perr := acc.consume(line, touch, raw)
+			finish.afterFinish(acc.finish)
 			if perr != nil {
 				return acc.result(), perr
 			}
@@ -170,6 +168,29 @@ func readSSE(r io.Reader, emit func(Event), touch func(), raw func([]byte)) (*Re
 		}
 		return acc.result(), err
 	}
+}
+
+// consume 处理读到的一行：重置空闲计时、原样透传、交给累加器解析。
+func (a *accumulator) consume(line []byte, touch func(), raw func([]byte)) (done bool, err error) {
+	touch()
+	if raw != nil {
+		raw(line) // 原样转给调用方，包括空行分隔符和 [DONE]
+	}
+	return a.handleLine(bytes.TrimSpace(line))
+}
+
+// finishNotifier 保证「正文已完整」只通知一次：收到 finish_reason 就通知，用于起收尾宽限。
+type finishNotifier struct {
+	fn   func()
+	sent bool
+}
+
+func (n *finishNotifier) afterFinish(reason string) {
+	if n.sent || n.fn == nil || reason == "" {
+		return
+	}
+	n.sent = true
+	n.fn()
 }
 
 // handleLine 处理一行；done 表示收到了 [DONE]。解析不了的 data 行忽略（部分上游会夹杂非 JSON 的心跳）。

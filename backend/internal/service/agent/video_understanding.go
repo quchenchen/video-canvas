@@ -98,7 +98,7 @@ func (b *AgentBridge) understandVideo(ctx context.Context, tc *toolCall, ref can
 	}
 	tg := llmgateway.Target{ChannelKey: snap.Channel.Key, BaseURL: snap.Channel.BaseURL, APIKey: key,
 		Headers: snap.Channel.Headers, UpstreamModel: snap.Model.UpstreamModel, Format: snap.Model.APIFormat,
-		RPS: snap.Channel.RateLimit.RPS, MaxConcurrency: snap.Channel.RateLimit.MaxConcurrency, IdleTimeout: snap.Model.IdleTimeout.D()}
+		RPS: snap.Channel.RateLimit.RPS, MaxConcurrency: snap.Channel.RateLimit.MaxConcurrency, IdleTimeout: snap.Model.IdleTimeout.D(), ContentStall: snap.Model.ContentStall.D()}
 	req := llmgateway.Request{Messages: []llmgateway.Message{{Role: llmgateway.RoleUser,
 		Parts: []llmgateway.Part{{Text: videoAnalysisPromptV1}, {Video: video}}}}, MaxTokens: caps.Context.Output}
 	body, err := llmgateway.BuildBody(tg, req)

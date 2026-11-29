@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  checkContentStall,
   checkDeadline,
   checkIdleTimeout,
   describeDefaultPrice,
@@ -136,6 +137,22 @@ describe("checkIdleTimeout", () => {
   test("错误格式给出提示，范围 10s – 10m 之外也提示", () => {
     for (const bad of ["30", "m", "两分钟", "-5s"]) expect(checkIdleTimeout(bad)).toContain("格式");
     for (const out of ["5s", "9s", "11m", "1h"]) expect(checkIdleTimeout(out)).toContain("10s");
+  });
+});
+
+describe("checkContentStall", () => {
+  test("留空表示用平台默认的 3 分钟，不报错", () => {
+    expect(checkContentStall("")).toBeNull();
+    expect(checkContentStall("  ")).toBeNull();
+  });
+
+  test("Go 时长写法通过", () => {
+    for (const ok of ["30s", "3m", "180s", "15m"]) expect(checkContentStall(ok)).toBeNull();
+  });
+
+  test("错误格式给出提示，范围 30s – 15m 之外也提示", () => {
+    for (const bad of ["3", "m", "三分钟", "-3m"]) expect(checkContentStall(bad)).toContain("格式");
+    for (const out of ["10s", "29s", "16m", "1h"]) expect(checkContentStall(out)).toContain("30s");
   });
 });
 

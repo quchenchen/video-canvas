@@ -83,6 +83,8 @@ func dramaErrorType(err error) string {
 	switch {
 	case errors.As(err, &ue):
 		return "upstream"
+	case errors.Is(err, llmgateway.ErrContentStall):
+		return "stalled"
 	case errors.Is(err, llmgateway.ErrIdleTimeout), errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	}

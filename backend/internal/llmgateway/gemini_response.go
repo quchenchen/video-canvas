@@ -289,7 +289,7 @@ func (r geminiTouchReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func readGeminiResponse(resp *http.Response, emit func(Event), touch func(), raw func([]byte)) (*Result, error) {
+func readGeminiResponse(resp *http.Response, emit func(Event), touch func(), raw func([]byte), onFinish func()) (*Result, error) {
 	source := geminiTouchReader{Reader: resp.Body, touch: touch}
 	if strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
 		body, err := io.ReadAll(io.LimitReader(source, maxStreamBytes+1))
@@ -305,7 +305,7 @@ func readGeminiResponse(resp *http.Response, emit func(Event), touch func(), raw
 		}
 		return readWhole(bytes.NewReader(translated), emit, raw)
 	}
-	return readSSE(newGeminiSSEReader(source), emit, touch, raw)
+	return readSSE(newGeminiSSEReader(source), emit, touch, raw, onFinish)
 }
 
 // geminiHTTPError 在通用分类、截断前移除媒体地址；OpenAI 的错误处理路径保持原样。
