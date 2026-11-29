@@ -7,8 +7,8 @@ name: build-images
 on:
   push:
     branches:
-      - local/0.7.2
-      - local/0.7.3
+      # 分支名跟 VERSION 对齐：0.7.5 起用 local/0.7.5（旧名 local/0.7.3 跑的是 v0.7.5 代码，已停用，避免误推触发构建）
+      - local/0.7.5
     paths-ignore:
       - "docs/**"
       - "**.md"
