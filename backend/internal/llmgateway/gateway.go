@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"video-canvas/internal/provider/netguard"
 )
@@ -26,6 +27,22 @@ const (
 	maxIdleRetries      = 1                // 上游一个字节都没发就空闲超时时，最多自动重试几次
 	maxErrBodyBytes     = 8 << 10          // 读错误响应体最多 8KB
 	maxErrRunes         = 300              // 给用户看的上游报错最多 300 字
+
+	// 长上下文放大：上下文越长，模型想得越久、正文首字越晚，固定阈值会在长上下文上误杀正常请求。
+	// 阈值取自 Hermes 等网关的实践（>5 万上下文至少 240 秒、>10 万至少 300 秒），只加不减。
+	stallScaleAt4Min = 50_000
+	stallScaleAt5Min = 100_000
+	// maxStallBudget 是停滞预算的上限，与模型配置 content_stall_timeout 的合法上限一致。
+	maxStallBudget = 15 * time.Minute
+)
+
+// 触发超时的看门狗。写进调用日志：知道是哪一档收的，才知道该调哪个参数（idle 调 idle_timeout，
+// stall 调 content_stall_timeout，grace 是正常收尾不报错）。
+const (
+	WatchdogIdle       = "idle"        // 上游一个字节都没发
+	WatchdogFirstEvent = "first_event" // 连着、有心跳/空行，但一个事件都没有
+	WatchdogStall      = "stall"       // 一直有事件（思考增量），正文不增长
+	WatchdogGrace      = "grace"       // 收到 finish_reason 后等结束帧的宽限到点（按成功收尾）
 )
 
 // Options 是网关的可选项。
@@ -34,8 +51,9 @@ type Options struct {
 	// 单个调用可以用 Target.IdleTimeout 覆盖它（Agent 模型在后台按模型配置）。
 	IdleTimeout time.Duration
 	// ContentStall 是收到数据之后正文多久没有增长就判定停滞；0 取 3 分钟。
-	// 单个调用可以用 Target.ContentStall 覆盖它。只按「字节来了没有」判断不够：
-	// 上游一直吐思考增量或心跳时，空闲计时器会被反复重置，正文却可能永远不出（2026-11-27 短剧分镜线上事故）。
+	// 单个调用可以用 Target.ContentStall 覆盖它；实际生效值还会按输入上下文长度往上抬（见 StallBudget）。
+	// 只按「字节来了没有」判断不够：上游一直吐思考增量或心跳时，空闲计时器会被反复重置，
+	// 正文却可能永远不出（2026-11-27 短剧分镜线上事故）。
 	ContentStall time.Duration
 	// FinishGrace 是收到 finish_reason 之后等 [DONE] / 连接关闭的宽限；0 取 5 秒。
 	// 上游少数情况下内容已经完整、但既不补 [DONE] 也不关连接，等太久会把一次成功当成失败。
@@ -69,6 +87,13 @@ type CallRecord struct {
 	ErrorBody     string // 上游错误体原文（非 2xx 或流里的 error），最多 maxErrBodyBytes
 	Latency       time.Duration
 	TTFT          time.Duration // 首字耗时：第一次把内容交给调用方的时间；没交过为 0
+	// 本次请求实际生效的三档预算（模型配置覆盖 + 按上下文放大后的值），用来对照日志调参。
+	IdleFor     time.Duration
+	StallFor    time.Duration
+	FinishGrace time.Duration
+	// Watchdog 是触发的看门狗（WatchdogIdle / WatchdogFirstEvent / WatchdogStall / WatchdogGrace）；没触发为空。
+	// grace 与成功同时出现表示「上游没发结束帧，靠宽限正常收尾」。
+	Watchdog string
 }
 
 // Gateway 向渠道的 OpenAI 兼容接口发流式对话请求。可以并发使用。
@@ -142,8 +167,69 @@ func (g *Gateway) StreamRaw(ctx context.Context, tg Target, body []byte, lim Raw
 	return g.run(ctx, tg, base, clean, emit, raw)
 }
 
-// run 是 Stream 和 StreamRaw 共用的主体：渠道限流 → 发请求读响应（带空闲看门狗）。
-// 上游一个字节都没交出来就空闲超时时，自动再发一次（只重试一次，占着同一个限流名额）。
+// budgets 是一次请求实际生效的三档预算：模型配置 > 平台默认，正文停滞还要按输入上下文放大。
+type budgets struct {
+	idle  time.Duration
+	stall time.Duration
+	grace time.Duration
+}
+
+// firstEvent 是「连接建立了、有字节，但一个事件都没有」的预算：取空闲与停滞里大的那个。
+// 不能比「完全没字节」那一档更早判死——心跳说明连接是活的，客户端的耐心只会更多，不会更少。
+func (b budgets) firstEvent() time.Duration { return max(b.idle, b.stall) }
+
+// budgetsFor 解析本次请求的三档预算：模型上的 idle_timeout / content_stall_timeout 覆盖平台默认值，
+// 停滞再按请求体大小（≈输入上下文）往上抬，见 StallBudget。
+func (g *Gateway) budgetsFor(tg Target, body []byte) budgets {
+	idle := g.opts.IdleTimeout
+	if tg.IdleTimeout > 0 {
+		idle = tg.IdleTimeout
+	}
+	stall := g.opts.ContentStall
+	if tg.ContentStall > 0 {
+		stall = tg.ContentStall
+	}
+	return budgets{idle: idle, stall: StallBudget(stall, EstimatePromptTokens(body)), grace: g.opts.FinishGrace}
+}
+
+// fill 把预算写进调用记录，便于事后按模型核对「配了多少、实际用了多少」。
+func (b budgets) fill(rec *CallRecord) {
+	rec.IdleFor, rec.StallFor, rec.FinishGrace = b.idle, b.stall, b.grace
+}
+
+// StallBudget 返回一次请求生效的正文停滞预算：以模型配置（或平台默认 3 分钟）为基线，按输入上下文长度往上抬。
+// 只加不减——管理员为长思考模型显式配了更大的值就按配置走；超过 maxStallBudget 按上限收。
+func StallBudget(base time.Duration, promptTokens int) time.Duration {
+	if base <= 0 {
+		base = defaultStallTimeout
+	}
+	switch {
+	case promptTokens >= stallScaleAt5Min:
+		base = max(base, 5*time.Minute)
+	case promptTokens >= stallScaleAt4Min:
+		base = max(base, 4*time.Minute)
+	}
+	return min(base, maxStallBudget)
+}
+
+// EstimatePromptTokens 粗估请求的输入 Token 数，只用来挑停滞预算的量级，不参与计费：
+// ASCII 按 4 字节 1 token，多字节字符（中文等）按 1 字符 1 token（UTF-8 里约 3 字节）。
+// 中文占多数时会略微高估，方向上是「多给耐心」，不会把正常请求判死。
+func EstimatePromptTokens(body []byte) int {
+	ascii, wide := 0, 0
+	for _, b := range body {
+		switch {
+		case b < utf8.RuneSelf:
+			ascii++
+		case b&0xC0 != 0x80: // 多字节字符的首字节；续字节不重复计
+			wide++
+		}
+	}
+	return ascii/4 + wide
+}
+
+// run 是 Stream 和 StreamRaw 共用的主体：渠道限流 → 发请求读响应（带三档看门狗）。
+// 上游一个字节都没交出来就超时时，自动再发一次（只重试一次，占着同一个限流名额）。
 func (g *Gateway) run(ctx context.Context, tg Target, base *url.URL, body []byte, emit func(Event), raw func([]byte)) (*Result, error) {
 	// 渠道限流：同时在途数和速率；排队时可被取消
 	release, err := g.limiters.get(tg.ChannelKey, tg.RPS, tg.MaxConcurrency).acquire(ctx)
@@ -152,35 +238,33 @@ func (g *Gateway) run(ctx context.Context, tg Target, base *url.URL, body []byte
 	}
 	defer release()
 
-	timeout := g.opts.IdleTimeout
-	if tg.IdleTimeout > 0 {
-		timeout = tg.IdleTimeout
-	}
+	b := g.budgetsFor(tg, body)
 	for attempt := 0; ; attempt++ {
 		start := time.Now()
 		var first time.Time
-		res, delivered, status, err := g.attempt(ctx, tg, base, body, timeout, emit, raw, &first)
-		g.observe(ctx, tg, base, body, attempt+1, start, first, res, status, err)
-		if errors.Is(err, ErrIdleTimeout) && !delivered && attempt < maxIdleRetries && ctx.Err() == nil {
+		out := g.attempt(ctx, tg, base, body, b, emit, raw, &first)
+		g.observe(ctx, tg, base, body, attempt+1, start, first, b, out)
+		if errors.Is(out.err, ErrIdleTimeout) && !out.delivered && attempt < maxIdleRetries && ctx.Err() == nil {
 			continue
 		}
-		return res, err
+		return out.res, out.err
 	}
 }
 
 // observe 把一次尝试交给观察者；Key 在这里统一遮掉（明文、URL 转义、JSON 转义三种形式）。
-func (g *Gateway) observe(ctx context.Context, tg Target, base *url.URL, body []byte, attempt int, start, first time.Time, res *Result, status int, err error) {
+func (g *Gateway) observe(ctx context.Context, tg Target, base *url.URL, body []byte, attempt int, start, first time.Time, b budgets, out attemptOut) {
 	if g.opts.Observer == nil {
 		return
 	}
 	rec := CallRecord{ChannelKey: tg.ChannelKey, UpstreamModel: tg.UpstreamModel, Format: tg.Format, Attempt: attempt,
 		Endpoint: redactKey(endpointOf(tg, base), tg.APIKey), Body: []byte(redactKey(string(body), tg.APIKey)),
-		Result: res, Err: err, Status: status, Latency: time.Since(start)}
+		Result: out.res, Err: out.err, Status: out.status, Latency: time.Since(start), Watchdog: out.watchdog}
+	b.fill(&rec)
 	if !first.IsZero() {
 		rec.TTFT = first.Sub(start)
 	}
 	var ue *UpstreamError
-	if errors.As(err, &ue) {
+	if errors.As(out.err, &ue) {
 		ue.Body = redactKey(ue.Body, tg.APIKey)
 		rec.ErrorBody = ue.Body
 		if rec.Status == 0 {
@@ -210,20 +294,28 @@ func endpointOf(tg Target, base *url.URL) string {
 	return strings.TrimRight(base.String(), "/") + normalizePathPrefix(tg.PathPrefix) + chatEndpoint
 }
 
-// attempt 发一次请求：空闲看门狗每收到数据重置计时，超时就取消请求，并区分「空闲超时」与「调用方取消」。
-// delivered 表示是否已经把内容交给了调用方（emit 或 raw 被调用过）；没交过就还没有对外可见的副作用，可以放心重试。
-// status 是上游的 HTTP 状态码（没收到响应为 0）；first 记下第一次把内容交给调用方的时间（首字耗时）。
-func (g *Gateway) attempt(ctx context.Context, tg Target, base *url.URL, body []byte, timeout time.Duration, emit func(Event), raw func([]byte), first *time.Time) (res *Result, delivered bool, status int, err error) {
+// attemptOut 是一次尝试的结果：run 据此决定是否重试、观察者据此记日志。
+type attemptOut struct {
+	res       *Result
+	delivered bool // 是否已经把内容交给调用方（emit 或 raw 被调用过）；没交过就还没有对外可见的副作用，可以放心重试
+	status    int  // 上游 HTTP 状态码；没收到响应为 0
+	err       error
+	watchdog  string // 触发的看门狗，见 Watchdog* 常量
+}
+
+// attempt 发一次请求：四档看门狗各司其职，超时就取消请求，并把结局归类成对外错误。
+// first 记下第一次把内容交给调用方的时间（首字耗时）。
+func (g *Gateway) attempt(ctx context.Context, tg Target, base *url.URL, body []byte, b budgets, emit func(Event), raw func([]byte), first *time.Time) (out attemptOut) {
 	ctx2, cancel := context.WithCancel(ctx)
 	defer cancel()
-	w := newStreamWatch(g, tg, timeout, cancel)
+	w := newStreamWatch(b, cancel)
 	defer w.stop()
 
 	mark := func() {
-		if !delivered {
+		if !out.delivered {
 			*first = time.Now()
 		}
-		delivered = true
+		out.delivered = true
 	}
 	emitW := func(e Event) {
 		mark()
@@ -232,44 +324,58 @@ func (g *Gateway) attempt(ctx context.Context, tg Target, base *url.URL, body []
 	}
 	var rawW func([]byte)
 	if raw != nil {
-		rawW = func(b []byte) { mark(); raw(b) }
+		rawW = func(x []byte) { mark(); raw(x) }
 	}
-	res, status, err = g.do(ctx2, tg, base, body, emitW, w.touch, rawW, w.onFinish)
-	return res, delivered, status, w.verdict(ctx, res, err)
+	out.res, out.status, out.err = g.do(ctx2, tg, base, body, emitW, rawW, w)
+	out.err = w.verdict(ctx, out.res, out.err)
+	out.watchdog = w.watchdog()
+	return out
 }
 
-// streamWatch 是一次尝试的三条超时，合在一处免得 attempt 里堆满计时器：
+// streamWatch 是一次尝试的四档超时，合在一处免得 attempt 里堆满计时器。
+// 分档依据是「沉默意味着什么」——没事件、没正文、没帧、跑太久，四种沉默四种预算：
+//   - first_event：连着、有心跳/空行，但一个事件都没有。只靠空闲计时抓不住：心跳会把空闲计时反复重置；
 //   - idle：上游多久没发数据（含等首字节），触发后若一个字节都没交付过就自动重试一次；
 //   - stall：收到数据后正文多久没增长。思考增量与心跳不算进展，防的是「一直有动静、正文永不出、流也不结束」；
 //   - grace：收到 finish_reason 后等 [DONE] 的宽限，上游不补结束帧也不关连接时按成功收尾，避免把成功判成超时。
 type streamWatch struct {
-	cancel     context.CancelFunc
+	cancel     context.CancelFunc // 任一档到点都取消这次请求，由 verdict 判明是哪一档
 	idleFor    time.Duration
 	stallFor   time.Duration
+	firstFor   time.Duration
 	graceFor   time.Duration
 	idle       atomic.Bool
+	noEvent    atomic.Bool
 	stalled    atomic.Bool
 	graceHit   atomic.Bool
 	idleTimer  *time.Timer
+	firstTimer *time.Timer
 	stallTimer *time.Timer
 	graceTimer *time.Timer
 }
 
-func newStreamWatch(g *Gateway, tg Target, timeout time.Duration, cancel context.CancelFunc) *streamWatch {
-	stall := tg.ContentStall
-	if stall <= 0 {
-		stall = g.opts.ContentStall
-	}
-	w := &streamWatch{cancel: cancel, idleFor: timeout, stallFor: stall, graceFor: g.opts.FinishGrace}
-	w.idleTimer = time.AfterFunc(timeout, func() { w.idle.Store(true); cancel() })
+func newStreamWatch(b budgets, cancel context.CancelFunc) *streamWatch {
+	w := &streamWatch{cancel: cancel, idleFor: b.idle, stallFor: b.stall, firstFor: b.firstEvent(), graceFor: b.grace}
+	w.idleTimer = time.AfterFunc(b.idle, func() { w.idle.Store(true); cancel() })
 	return w
 }
 
-// touch 每读到一行重置空闲计时。
+// touch 每读到一行（含注释行、心跳）重置空闲计时。
 func (w *streamWatch) touch() { w.idleTimer.Reset(w.idleFor) }
 
-// onEvent 收到流式增量：第一次收到数据才给正文停滞起表，之后只有正文或工具调用有进展才重置。
+// startFirstEvent 在响应头到、开始读流时起表：连接建立了却一直没有事件也要收。
+// 预算取空闲与停滞的较大者（见 budgets.firstEvent）——心跳让连接看起来活着，但「活着」不等于「在生成」。
+// 非流式整段响应不起这一档：那种响应本来就只有读完才有一个事件。
+func (w *streamWatch) startFirstEvent() {
+	w.firstTimer = time.AfterFunc(w.firstFor, func() { w.noEvent.Store(true); w.cancel() })
+}
+
+// onEvent 收到流式增量：第一个事件到就撤掉首事件看门狗；第一次收到数据才给正文停滞起表，
+// 之后只有正文或工具调用有进展才重置。
 func (w *streamWatch) onEvent(e Event) {
+	if w.firstTimer != nil {
+		w.firstTimer.Stop()
+	}
 	progress := e.Type == EventText || e.Type == EventToolDelta
 	if w.stallTimer == nil {
 		w.stallTimer = time.AfterFunc(w.stallFor, func() { w.stalled.Store(true); w.cancel() })
@@ -280,23 +386,43 @@ func (w *streamWatch) onEvent(e Event) {
 	}
 }
 
-// onFinish 收到 finish_reason：正文已完整，开始等结束帧的宽限。
+// onFinish 收到 finish_reason：正文已完整，停掉正文停滞与首事件看门狗，只等结束帧的宽限。
+// 不停的话，最后一段正文到得早、结束帧迟到时，停滞会抢先取消一次已经成功的调用（宽限形同虚设）。
 func (w *streamWatch) onFinish() {
 	if w.graceTimer != nil {
 		return
+	}
+	if w.stallTimer != nil {
+		w.stallTimer.Stop()
+	}
+	if w.firstTimer != nil {
+		w.firstTimer.Stop()
 	}
 	w.graceTimer = time.AfterFunc(w.graceFor, func() { w.graceHit.Store(true); w.cancel() })
 }
 
 // stop 收掉所有计时器。
 func (w *streamWatch) stop() {
-	w.idleTimer.Stop()
-	if w.stallTimer != nil {
-		w.stallTimer.Stop()
+	for _, t := range []*time.Timer{w.idleTimer, w.firstTimer, w.stallTimer, w.graceTimer} {
+		if t != nil {
+			t.Stop()
+		}
 	}
-	if w.graceTimer != nil {
-		w.graceTimer.Stop()
+}
+
+// watchdog 返回本次触发的看门狗；宽限到点优先——它意味着「内容已完整，是上游没发结束帧」。
+func (w *streamWatch) watchdog() string {
+	switch {
+	case w.graceHit.Load():
+		return WatchdogGrace
+	case w.stalled.Load():
+		return WatchdogStall
+	case w.noEvent.Load():
+		return WatchdogFirstEvent
+	case w.idle.Load():
+		return WatchdogIdle
 	}
+	return ""
 }
 
 // verdict 把一次尝试的结局归类成对外错误；宽限到点且正文完整时算成功。
@@ -308,6 +434,8 @@ func (w *streamWatch) verdict(ctx context.Context, res *Result, err error) error
 		return nil
 	case w.stalled.Load():
 		return ErrContentStall
+	case w.noEvent.Load():
+		return ErrFirstEvent
 	case w.idle.Load():
 		return ErrIdleTimeout
 	case ctx.Err() != nil:
@@ -316,8 +444,8 @@ func (w *streamWatch) verdict(ctx context.Context, res *Result, err error) error
 	return err
 }
 
-// do 发请求并读响应。
-func (g *Gateway) do(ctx context.Context, tg Target, base *url.URL, body []byte, emit func(Event), touch func(), raw func([]byte), onFinish func()) (*Result, int, error) {
+// do 发请求并读响应；读流期间由 w 管四档超时。
+func (g *Gateway) do(ctx context.Context, tg Target, base *url.URL, body []byte, emit func(Event), raw func([]byte), w *streamWatch) (*Result, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointOf(tg, base), bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %w", ErrInvalidTarget, err)
@@ -345,7 +473,7 @@ func (g *Gateway) do(ctx context.Context, tg Target, base *url.URL, body []byte,
 		return nil, 0, redactErr(err, tg.APIKey)
 	}
 	defer resp.Body.Close()
-	touch()
+	w.touch()
 	status := resp.StatusCode
 	if status < 200 || status >= 300 {
 		if tg.Format == FormatGemini {
@@ -354,13 +482,18 @@ func (g *Gateway) do(ctx context.Context, tg Target, base *url.URL, body []byte,
 		return nil, status, classifyHTTPError(resp, tg.APIKey)
 	}
 	var res *Result
+	// 只有流式响应才起首事件看门狗：整段 JSON（含 Gemini 的非流式）本来就只有读完才有一个事件。
+	streaming := !strings.Contains(resp.Header.Get("Content-Type"), "application/json")
+	if streaming {
+		w.startFirstEvent()
+	}
 	switch {
 	case tg.Format == FormatGemini:
-		res, err = readGeminiResponse(resp, emit, touch, raw, onFinish)
-	case strings.Contains(resp.Header.Get("Content-Type"), "application/json"):
+		res, err = readGeminiResponse(resp, emit, w.touch, raw, w.onFinish)
+	case !streaming:
 		res, err = readWhole(resp.Body, emit, raw)
 	default:
-		res, err = readSSE(resp.Body, emit, touch, raw, onFinish)
+		res, err = readSSE(resp.Body, emit, w.touch, raw, w.onFinish)
 	}
 	return res, status, err
 }

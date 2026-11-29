@@ -29,6 +29,10 @@ var (
 	ErrStreamTruncated = errors.New("上游响应中断")
 	// ErrIdleTimeout 表示上游太久没有发数据。已收到的部分仍随结果返回。
 	ErrIdleTimeout = errors.New("上游长时间没有响应")
+	// ErrFirstEvent 表示连接建立了、字节也一直在来（心跳、空行），但上游一个事件都没发出来。
+	// 它同时满足 errors.Is(err, ErrIdleTimeout)：都是「没拿到任何可用输出」，重试策略一致；
+	// 分开是为了日志与提示能说清是哪一种——「一直没开始输出」和「响应慢」不是一回事。
+	ErrFirstEvent = fmt.Errorf("%w：连接建立了却一直没有输出", ErrIdleTimeout)
 	// ErrContentStall 表示上游一直在发数据（思考增量、心跳），但正文长时间没有增长。
 	// 与 ErrIdleTimeout 的区别：那种是一个字节都没有，这种是"有动静、没进展"。已收到的部分仍随结果返回。
 	ErrContentStall = errors.New("上游长时间没有产出正文")

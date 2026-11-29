@@ -144,8 +144,16 @@ func (s *DramaService) streamDramaOnce(ctx context.Context, j *model.DramaJob, s
 		defer cancel()
 	}
 	result, err := s.streamDramaText(callCtx, j, snap, prompt)
-	if err != nil && errors.Is(err, llmgateway.ErrContentStall) {
+	switch {
+	case errors.Is(err, llmgateway.ErrContentStall):
+		// 正文停滞：上游一直在发思考（或心跳），正文不增长，由 content_stall_timeout 收的。
 		return nil, withCause(errcode.ErrDramaOutputStalled, err, "stalled")
+	case errors.Is(err, llmgateway.ErrFirstEvent):
+		// 连接建立了、心跳也一直在来，但上游一个事件都没发：同样是「没有产出」，提示同一句。
+		return nil, withCause(errcode.ErrDramaOutputStalled, err, "no_first_event")
+	case errors.Is(err, llmgateway.ErrIdleTimeout):
+		// 上游一个字节都没有：说清是「没响应」，别落成 10000 服务内部错误。
+		return nil, withCause(errcode.ErrDramaModelCall.WithMsg("文本模型长时间没有响应，请稍后重试"), err, "idle_timeout")
 	}
 	if err != nil && ctx.Err() == nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		return nil, withCause(errcode.ErrDramaModelCall.WithMsg("文本模型响应超时，请稍后重试"), err, "timeout")

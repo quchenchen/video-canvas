@@ -199,7 +199,7 @@ export function ModelParamsForm({
             label="正文停滞超时"
             htmlFor="model-content-stall"
             error={contentStallError ?? issueFor(issues, "content_stall_timeout")}
-            hint="30 秒 – 15 分钟；上游一直发思考但没有正文时，超时就判定失败"
+            hint="30 秒 – 15 分钟；上游一直发思考但没有正文时判定失败。留空用平台默认 3 分钟，长上下文（>5 万 token）会自动放宽"
           >
             <div className="flex flex-wrap items-center gap-2" id="model-content-stall">
               {CONTENT_STALLS.map(([value, label]) => (
