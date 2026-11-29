@@ -74,7 +74,8 @@ export function StoryboardEmpty({
   split,
   title = "还没有镜头",
 }: {
-  onAdd: () => void;
+  /** 已有素材的画布可以只给导入入口，不传 onAdd */
+  onAdd?: () => void;
   /** 画布上已经有视频 / 分镜图时，直接从已有素材起一张表 */
   onImport?: () => void;
   split?: { onSplit: () => void; reason: string };
@@ -94,10 +95,12 @@ export function StoryboardEmpty({
             </Button>
           </span>
         )}
-        <Button variant="outline" size="sm" className="nodrag" onClick={onAdd}>
-          <Plus />
-          添加镜头
-        </Button>
+        {onAdd && (
+          <Button variant="outline" size="sm" className="nodrag" onClick={onAdd}>
+            <Plus />
+            添加镜头
+          </Button>
+        )}
         {onImport && (
           <Button variant="outline" size="sm" className="nodrag" onClick={onImport}>
             <FolderInput />

@@ -21,6 +21,7 @@ import (
 	"video-canvas/internal/pkg/errcode"
 	"video-canvas/internal/pkg/idcodec"
 	"video-canvas/internal/pkg/logger"
+	"video-canvas/internal/pkg/videoframe"
 	"video-canvas/internal/pkg/ws"
 	"video-canvas/internal/provider"
 	"video-canvas/internal/repository"
@@ -204,7 +205,13 @@ func (s *CanvasComposeService) prepare(ctx context.Context, job *model.CanvasCom
 		paths = append(paths, path)
 	}
 	dst := filepath.Join(dir, "final.mp4")
-	if err := s.frames.Compose(ctx, paths, dst); err != nil {
+	// 画布成片只按顺序拼主轨，不涉及叠加 / 混音 / 字幕；ComposeTimeline 在没有附属轨时
+	// 与旧的 Compose(sources, dst) 等价（ratio 传空 = 沿用第一段视频比例）。
+	plan := videoframe.ComposePlan{Main: make([]videoframe.ComposeClip, 0, len(paths))}
+	for _, p := range paths {
+		plan.Main = append(plan.Main, videoframe.ComposeClip{Path: p})
+	}
+	if err := s.frames.ComposeTimeline(ctx, plan, "", dst); err != nil {
 		return nil, 0, fmt.Errorf("合成失败：%w", err)
 	}
 	asset, err := s.assets.PrepareDramaVideo(ctx, job.UserID, dst)

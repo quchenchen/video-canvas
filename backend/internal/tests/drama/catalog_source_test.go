@@ -102,7 +102,7 @@ func TestCatalogFallback(t *testing.T) {
 	}
 }
 
-// seedRow 是迁移 0054 里的一行种子。
+// seedRow 是迁移里的一行种子。
 type seedRow struct {
 	kind, key, name, prompt, previewURL string
 	sort                                int
@@ -173,10 +173,10 @@ func TestSeedMatchesBuiltin(t *testing.T) {
 	}
 }
 
-// seedSources 按文件名顺序拼接所有往 drama_presets 种数据的迁移。
+// seedSources 按文件名顺序把所有「往 drama_presets 里 INSERT」的迁移拼起来。
 //
-// 不写死 0054 一个文件：加条目只能新增迁移，把范围钉死会让「种子 = 内置清单」这条约束变成
-// 「每加一条画风就要改一次测试的读文件列表」，一漏就静默失效。只认 INSERT，ALTER 与建表不参与。
+// 不能写死文件名：加画风 / 题材只能新增迁移，写死一个文件会让后续迁移里的种子在测试里消失，
+// 表现为「种子 N 行，内置目录 M 条，数量不一致」——而库里的真实数据其实是对的。
 func seedSources() (string, error) {
 	entries, err := fs.ReadDir(migrations.FS, ".")
 	if err != nil {
