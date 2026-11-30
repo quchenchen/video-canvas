@@ -230,12 +230,23 @@ export interface BackendDramaView {
 }
 
 export interface BackendDramaStyles {
-  genres: { key: string; name: string }[] | null;
+  genres: { key: string; name: string; name_en?: string | null }[] | null;
   /**
    * 画风清单。preview_url 由后台维护：内置画风是前端静态相对路径（/drama-styles/<key>.webp），
    * 后台上传的是公开预览路由地址（/api/v1/drama-presets/previews/<uuid>.webp）。
    */
-  styles: { key: string; name: string; prompt: string; preview_url?: string | null }[] | null;
+  styles:
+    | {
+        key: string;
+        name: string;
+        name_en?: string | null;
+        prompt: string;
+        prompt_en?: string | null;
+        /** live / 3d / 2d / art */
+        category?: string | null;
+        preview_url?: string | null;
+      }[]
+    | null;
 }
 
 /** 列表项 */
@@ -383,9 +394,18 @@ export interface DramaEta {
 }
 
 export interface DramaStyles {
-  genres: { key: string; name: string }[];
+  genres: { key: string; name: string; nameEn: string }[];
   /** previewUrl 为空表示这条画风还没有预览图，选择器用渐变占位 */
-  styles: { key: string; name: string; prompt: string; previewUrl: string }[];
+  styles: {
+    key: string;
+    name: string;
+    nameEn: string;
+    prompt: string;
+    promptEn: string;
+    /** live / 3d / 2d / art，选择器据此分组 */
+    category: string;
+    previewUrl: string;
+  }[];
 }
 
 /** 分页列表（沿用 OKPage） */
@@ -439,6 +459,8 @@ export interface UpdateDramaInput {
   revision: number;
   title?: string;
   genre?: string;
+  /** 成片语言；只有还没写过剧本时才能改 */
+  language?: "zh" | "en";
   styleKey?: string;
   styleCustom?: string;
   ratio?: DramaRatio;

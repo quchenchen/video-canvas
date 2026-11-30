@@ -17,6 +17,7 @@ import {
   type PromptLibrary,
 } from "@/components/drama/prompts/use-prompt-library";
 import { AgentModelPicker } from "@/components/drama/agent-model-picker";
+import { ChipPopover, LanguageList, languageName } from "@/components/drama/pickers";
 import { ModelMenu } from "@/components/drama/video-model-menu";
 import { DialogSession } from "@/components/dialog-session";
 import { Button } from "@/components/ui/button";
@@ -88,11 +89,13 @@ function Section({ label, children }: { label: string; children: React.ReactNode
 function ProjectStyleSummary() {
   const { drama } = useWorkspace();
   const { genres, styles } = useDramaStyles();
-  const genre = genres.find((item) => item.key === drama.genre)?.name || drama.genre || "不指定";
+  const pick = <T extends { name: string; nameEn?: string }>(item: T | undefined) =>
+    item ? (drama.language === "en" && item.nameEn ? item.nameEn : item.name) : "";
+  const genre = pick(genres.find((item) => item.key === drama.genre)) || drama.genre || "不指定";
   const style =
     drama.styleKey === CUSTOM_STYLE_KEY
       ? ["自定义画风", drama.styleCustom].filter(Boolean).join(" · ")
-      : styles.find((item) => item.key === drama.styleKey)?.name || drama.styleKey || "未设置";
+      : pick(styles.find((item) => item.key === drama.styleKey)) || drama.styleKey || "未设置";
   const duration =
     (drama.unitsTotal > 0 && secondsLock(drama.sourceKind || null, drama).label) ||
     (drama.episodeSeconds > 0
@@ -107,7 +110,6 @@ function ProjectStyleSummary() {
       >
         {[
           ["题材", genre],
-          ["成片语言", drama.language === "en" ? "English" : "中文"],
           ["画风", style],
           ["单集时长", duration],
         ].map(([label, value]) => (
@@ -141,6 +143,7 @@ export function ProjectSettingsBody({
   const [value, setValue] = useState<StartPrompts>(() => settingsToPrompts(drama.promptSettings));
   const [imageModels, setImageModels] = useState<DramaImageModels>(() => drama.imageModels);
   const [textModel, setTextModel] = useState(drama.textModel);
+  const [language, setLanguage] = useState(drama.language);
   const [editor, setEditor] = useState<{ step: PromptStep; item: MyPrompt | null } | null>(null);
   const [saving, setSaving] = useState(false);
   const changed = changedSteps(drama.promptSettings, value);
@@ -158,18 +161,28 @@ export function ProjectSettingsBody({
         ? "内置提示词目录加载失败，请重试或保留已保存的提示词"
         : `${stale.name}的内置提示词已变更，请重新选择`);
   const changedModels = changedImageModels(drama.imageModels, imageModels);
+  // 已经写过剧本就不能再改语言：提示词、剧本方言、资源命名都已经按旧语言落过，改完只会中英夹生
+  const languageLocked = drama.episodes.some((ep) => ep.scriptStatus !== "empty");
+  const languageChanged = language !== drama.language;
   const boardChanged = imageModels.board !== drama.imageModels.board;
   const textChanged = textModel !== drama.textModel;
 
   const done = async () => {
     if (saving || stale) return;
-    if (changed.length === 0 && changedModels.length === 0 && !boardChanged && !textChanged) {
+    if (
+      changed.length === 0 &&
+      changedModels.length === 0 &&
+      !boardChanged &&
+      !textChanged &&
+      !languageChanged
+    ) {
       onClose();
       return;
     }
     setSaving(true);
     try {
       await patch({
+        ...(languageChanged ? { language } : {}),
         ...(changed.length > 0
           ? { prompts: Object.fromEntries(changed.map((step) => [step, value[step]])) }
           : {}),
@@ -219,6 +232,34 @@ export function ProjectSettingsBody({
       </DialogHeader>
       <div className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto px-2 py-4">
         <ProjectStyleSummary />
+        <Section label="成片语言">
+          <div className="grid gap-2 px-3">
+            {languageLocked ? (
+              <div
+                className="text-muted-foreground text-[13px]"
+                title="已经有剧本，改语言会让已有文案和资源名中英夹生；要换语言请新建项目"
+              >
+                {languageName(language)}（已开写，不能再改）
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  <ChipPopover variant="field" label={languageName(language)} set width="w-[210px]">
+                    {(close) => (
+                      <LanguageList
+                        value={language}
+                        onPick={(key) => {
+                          setLanguage(key);
+                          close();
+                        }}
+                      />
+                    )}
+                  </ChipPopover>
+                </div>
+              </>
+            )}
+          </div>
+        </Section>
         <div className="bg-chrome-hover/60 mx-3 rounded-xl px-3 py-2 text-[13px]">
           修改只影响之后发起的任务，还没生成的资产会换成新的图片模型
         </div>

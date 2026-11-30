@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	. "video-canvas/internal/drama"
 	"video-canvas/migrations"
@@ -198,4 +199,86 @@ func seedSources() (string, error) {
 		b.WriteByte('\n')
 	}
 	return b.String(), nil
+}
+
+// TestBuiltinCatalogHasEnglish 保证内置目录每条都有英文名与英文描述，且英文里不夹中文。
+//
+// 英文描述会直接注入英文项目的 style 变量；缺一条就会让那一部的美术指导回落到中文，
+// 而界面上看不出差别——只能在测试里挡。
+func TestBuiltinCatalogHasEnglish(t *testing.T) {
+	view := Styles()
+	if len(view.Genres) == 0 || len(view.Styles) == 0 {
+		t.Fatal("内置目录为空")
+	}
+	cjk := func(s string) bool {
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, g := range view.Genres {
+		if g.NameEN == "" {
+			t.Fatalf("题材缺英文名：%s", g.Key)
+		}
+		if cjk(g.NameEN) {
+			t.Fatalf("题材英文名里夹了中文：%s %q", g.Key, g.NameEN)
+		}
+	}
+	for _, s := range view.Styles {
+		if s.NameEN == "" || s.PromptEN == "" {
+			t.Fatalf("画风缺英文名或英文描述：%s", s.Key)
+		}
+		if cjk(s.NameEN) || cjk(s.PromptEN) {
+			t.Fatalf("画风英文内容里夹了中文：%s", s.Key)
+		}
+		if s.Category != "live" && s.Category != "3d" && s.Category != "2d" && s.Category != "art" {
+			t.Fatalf("画风分类无效：%s %q", s.Key, s.Category)
+		}
+	}
+}
+
+// TestPresetEnglishSeeded 保证迁移里确实写入了英文列：空库部署与正常部署看到同一套英文。
+//
+// 英文列是 UPDATE 语句（INSERT 保持 8 列，种子一致性测试按那个格式解析），
+// 这里直接按 key 找 name_en，找不到就说明新加的条目只进了 styles.json、没进迁移。
+func TestPresetEnglishSeeded(t *testing.T) {
+	raw, err := seedSources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// seedSources 只拼 INSERT 的迁移；英文 UPDATE 与 INSERT 在同一个文件里，换成分文件读。
+	entries, err := fs.ReadDir(migrations.FS, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all strings.Builder
+	all.WriteString(raw)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		data, err := fs.ReadFile(migrations.FS, e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte("prompt_en")) {
+			all.Write(data)
+			all.WriteByte('\n')
+		}
+	}
+	text := all.String()
+	escape := func(s string) string { return strings.ReplaceAll(s, "'", "''") }
+	view := Styles()
+	for _, g := range view.Genres {
+		if !strings.Contains(text, "'genre', '"+g.Key+"', '"+escape(g.NameEN)+"'") {
+			t.Fatalf("迁移里没有题材 %s 的英文名", g.Key)
+		}
+	}
+	for _, s := range view.Styles {
+		if !strings.Contains(text, "'style', '"+s.Key+"', '"+escape(s.NameEN)+"'") {
+			t.Fatalf("迁移里没有画风 %s 的英文名", s.Key)
+		}
+	}
 }

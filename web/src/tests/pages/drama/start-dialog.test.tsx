@@ -13,6 +13,7 @@ import { useState } from "react";
 import type { CreateDramaInput, PromptTemplate, SourcePreflight } from "@/api/drama/type";
 import type { PromptLibrary } from "@/components/drama/prompts/use-prompt-library";
 import { holdExitAnimations, installDom, type DomEnv } from "@/tests/helpers/dom";
+import { resetDramaStylesCache } from "@/hooks/use-drama-styles";
 import service from "@/utils/requests/service";
 import type { StartBody as StartBodyType } from "@/pages/drama/start-dialog";
 import type { useModelsStore as useModelsStoreType } from "@/store/models";
@@ -774,5 +775,158 @@ describe("开拍设置：弹窗开关", () => {
     } finally {
       release();
     }
+  });
+});
+
+describe("开拍设置：成片语言联动题材与画风", () => {
+  beforeEach(() => {
+    // 清单在会话级缓存里：不清掉会读到前面用例 mock 的那一份
+    resetDramaStylesCache();
+    get.mockResolvedValue({
+      items: [],
+      genres: [{ key: "xianxia", name: "古风仙侠", name_en: "Xianxia Fantasy" }],
+      styles: [
+        {
+          key: "real_city_film",
+          name: "真都市电影",
+          name_en: "Live-Action Urban Film",
+          prompt: "中文画风描述",
+          prompt_en: "English style description",
+        },
+      ],
+    } as never);
+  });
+
+  const englishButtons = (root: ParentNode) =>
+    [...root.querySelectorAll("button")].filter((b) => (b.textContent ?? "").trim() === "English");
+
+  test("原文是英文：成片语言默认英文", async () => {
+    const m = await mountBody(pre({ language: "en" }));
+    expect(englishButtons(m.container).length).toBeGreaterThan(0);
+    expect(m.container.textContent).toContain("原文 English");
+    await dom.flush();
+    await m.unmount();
+  });
+
+  test("画风卡片跟着语言换名", async () => {
+    const { StyleGrid } = await import("@/components/drama/pickers");
+    const styles = [
+      {
+        key: "real_city_film",
+        name: "真都市电影",
+        nameEn: "Live-Action Urban Film",
+        prompt: "中文",
+        promptEn: "English",
+        previewUrl: "",
+      },
+    ];
+    const props = { styles, value: "", custom: "", onPick: () => {}, onCustom: () => {} };
+    const en = await dom.mount(<StyleGrid {...props} language="en" />);
+    expect(en.container.textContent).toContain("Live-Action Urban Film");
+    await en.unmount();
+    const zh = await dom.mount(<StyleGrid {...props} language="zh" />);
+    expect(zh.container.textContent).toContain("真都市电影");
+    await zh.unmount();
+  });
+});
+
+describe("开拍设置：自定义题材与画风", () => {
+  beforeEach(() => {
+    // 上一个 describe 会把清单缓存住；这里换一份可辨识的数据
+    resetDramaStylesCache();
+    get.mockResolvedValue({
+      items: [],
+      genres: [{ key: "xianxia", name: "古风仙侠", name_en: "Xianxia Fantasy" }],
+      styles: [
+        {
+          key: "real_city_film",
+          name: "真都市电影",
+          name_en: "Live-Action Urban Film",
+          prompt: "中文画风描述",
+          prompt_en: "English style description",
+        },
+      ],
+    } as never);
+  });
+
+  const dialog = () =>
+    dom.win.document.body.querySelector<HTMLElement>('[data-slot="dialog-content"]');
+  const typeInto = async (value: string) => {
+    const field = dialog()?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      "input, textarea",
+    );
+    if (!field) throw new Error("弹窗里没有输入框");
+    await dom.type(field, value);
+  };
+
+  test("题材：列表底部是自定义，留空等于不指定，填写后胶囊显示原文", async () => {
+    const m = await mountBody(pre());
+    await dom.click(byText(m.container, "题材")!);
+    await dom.flush();
+    await dom.click(
+      [...dom.win.document.body.querySelectorAll("button")].find(
+        (b) => (b.textContent ?? "").trim() === "自定义…",
+      )!,
+    );
+    await dom.flush();
+    expect(dialog()?.textContent).toContain("自定义题材");
+    await typeInto("都市玄学");
+    await dom.click(byText(dialog()!, "确定")!);
+    await dom.flush();
+    expect(m.container.textContent).toContain("都市玄学");
+    await m.unmount();
+  });
+
+  test("画风：点自定义先弹窗填写，确认后胶囊显示自定义画风", async () => {
+    let submitted: CreateDramaInput | null = null;
+    const m = await mountBody(pre(), async (input) => {
+      submitted = input;
+    });
+    await dom.flush();
+    // 清单加载完时胶囊显示默认画风名，没加载完就是「画风」；两种都能打开浮层
+    const styleTrigger = byText(m.container, "真都市电影") ?? byText(m.container, "画风");
+    await dom.click(styleTrigger!);
+    await dom.flush();
+    const customButton = [...dom.win.document.body.querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "自定义…",
+    );
+    expect(customButton).toBeTruthy();
+    await dom.click(customButton!);
+    await dom.flush();
+    expect(dialog()?.textContent).toContain("自定义画风");
+    await typeInto("黏土定格，暖色棚灯");
+    await dom.click(byText(dialog()!, "确定")!);
+    await dom.flush();
+    expect(m.container.textContent).toContain("自定义画风");
+    await dom.click(startButton(m.container));
+    expect(submitted?.styleKey).toBe("custom");
+    expect(submitted?.styleCustom).toBe("黏土定格，暖色棚灯");
+    await m.unmount();
+  });
+});
+
+describe("开拍设置：画风分类", () => {
+  test("点分类只看那一类，已选中的 key 不受影响", async () => {
+    const { StyleGrid } = await import("@/components/drama/pickers");
+    const base = { nameEn: "", prompt: "p", promptEn: "", previewUrl: "" };
+    const styles = [
+      { ...base, key: "a", name: "都市霸总真人", category: "live" },
+      { ...base, key: "b", name: "三维国漫", category: "3d" },
+    ];
+    const m = await dom.mount(
+      <StyleGrid
+        styles={styles}
+        value="b"
+        custom=""
+        onPick={() => {}}
+        onCustom={() => {}}
+      />,
+    );
+    expect(m.container.textContent).toContain("都市霸总真人");
+    expect(m.container.textContent).toContain("三维国漫");
+    await dom.click(byText(m.container, "真人")!);
+    expect(m.container.textContent).toContain("都市霸总真人");
+    expect(m.container.textContent).not.toContain("三维国漫");
+    await m.unmount();
   });
 });

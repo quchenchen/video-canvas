@@ -146,14 +146,20 @@ func (s *DramaService) markScriptFailed(ctx context.Context, j *model.DramaJob, 
 // dramaVariables 模板只接收原文摘要，完整原文仅在研读分块时单独传入。
 func (s *DramaService) dramaVariables(p *model.DramaProject) map[string]any {
 	style := p.StyleCustom
+	lang := projectLanguage(p)
 	for _, v := range drama.Styles().Styles {
-		if v.Key == p.StyleKey {
-			style = v.Prompt
+		if v.Key != p.StyleKey {
+			continue
+		}
+		style = v.Prompt
+		// 英文项目用英文描述；后台自建的画风可能只有中文，这时才退回中文
+		if lang == drama.LanguageEN && v.PromptEN != "" {
+			style = v.PromptEN
 		}
 	}
 	return map[string]any{"source": p.SourceSummary, "source_kind": p.SourceKind, "summary": p.SourceSummary, "characters_md": p.CharactersMD, "outline_md": p.OutlineMD, "genre": p.Genre, "style": style, "ratio": p.Ratio, "episode_seconds": p.EpisodeSeconds,
 		// 成片语言与台词语速：所有步骤共用同一份，英文项目按词折算、中文按字折算
-		"language": projectLanguage(p), "speech_rate": speechRate(projectLanguage(p))}
+		"language": lang, "speech_rate": speechRate(lang)}
 }
 
 // dramaScriptInputs 用公开snake_case结构提供拆解剧本，隐藏数据库字段。

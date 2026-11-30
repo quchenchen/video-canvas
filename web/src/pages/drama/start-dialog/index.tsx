@@ -11,10 +11,12 @@ import type {
   StartRatio,
 } from "@/api/drama/type";
 import { AgentModelPicker } from "@/components/drama/agent-model-picker";
+import { CustomTextDialog } from "@/components/drama/custom-text-dialog";
 import {
   ChipPopover,
   GenreList,
   LanguageList,
+  languageName,
   OptionRow,
   SecondsList,
   StyleGrid,
@@ -293,6 +295,8 @@ export function StartBody({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openedPresets, setOpenedPresets] = useState<PromptLibrary["presets"] | null>(null);
+  // 自定义题材 / 画风的填写弹窗：null 表示关闭
+  const [customizing, setCustomizing] = useState<"genre" | "style" | null>(null);
   if (!openedPresets && library.ready && library.presetStatus === "ready") {
     setOpenedPresets(library.presets);
   }
@@ -319,11 +323,14 @@ export function StartBody({
       : "") ||
     (styles.find((item) => item.key === DEFAULT_STYLE_KEY) ?? styles[0])?.key ||
     "";
+  // 题材 / 画风名跟着成片语言走：英文项目显示英文名，自有文本（自定义）原样显示
+  const localized = <T extends { name: string; nameEn?: string }>(item: T | undefined) =>
+    item ? (form.language === "en" && item.nameEn ? item.nameEn : item.name) : "";
   const styleName =
     styleKey === CUSTOM_STYLE_KEY
       ? "自定义画风"
-      : (styles.find((item) => item.key === styleKey)?.name ?? "画风");
-  const genreName = genres.find((item) => item.key === form.genre)?.name ?? form.genre;
+      : localized(styles.find((item) => item.key === styleKey)) || "画风";
+  const genreName = localized(genres.find((item) => item.key === form.genre)) || form.genre;
 
   const videoRemote = useRemoteModels("video");
   const imageRemote = useRemoteModels("image");
@@ -550,28 +557,12 @@ export function StartBody({
             </div>
           </Field>
 
-          <Field label="风格">
-            <div className="flex flex-wrap gap-2">
-              <ChipPopover
-                variant="field"
-                label={genreName || "题材"}
-                set={!!form.genre}
-                width="w-80"
-              >
-                {(close) => (
-                  <GenreList
-                    genres={genres}
-                    value={form.genre}
-                    onPick={(key) => {
-                      patch({ genre: key });
-                      close();
-                    }}
-                  />
-                )}
-              </ChipPopover>
+          <Field label="成片语言">
+            <div className="flex flex-wrap items-center gap-2">
               <ChipPopover
                 variant="field"
                 label={form.language === "en" ? "English" : "中文"}
+                set
                 width="w-[210px]"
               >
                 {(close) => (
@@ -584,18 +575,52 @@ export function StartBody({
                   />
                 )}
               </ChipPopover>
+              <span className="text-muted-foreground text-[12.5px]">
+                原文 {languageName(pre.language)}
+              </span>
+            </div>
+          </Field>
+
+          <Field label="风格">
+            <div className="flex flex-wrap gap-2">
+              <ChipPopover
+                variant="field"
+                label={genreName || "题材"}
+                set={!!form.genre}
+                width="w-80"
+              >
+                {(close) => (
+                  <GenreList
+                    genres={genres}
+                    value={form.genre}
+                    language={form.language}
+                    onPick={(key) => {
+                      patch({ genre: key });
+                      close();
+                    }}
+                    onCustom={() => {
+                      close();
+                      setCustomizing("genre");
+                    }}
+                  />
+                )}
+              </ChipPopover>
               <ChipPopover
                 variant="field"
                 label={styleName}
                 width="w-[46rem] max-w-[92vw] max-h-[min(70vh,560px)] overflow-y-auto"
               >
-                {() => (
+                {(close) => (
                   <StyleGrid
                     styles={styles}
                     value={styleKey}
+                    language={form.language}
                     custom={form.styleCustom}
                     onPick={(key) => patch({ styleKey: key })}
-                    onCustomChange={(text) => patch({ styleCustom: text })}
+                    onCustom={() => {
+                      close();
+                      setCustomizing("style");
+                    }}
                   />
                 )}
               </ChipPopover>
@@ -753,6 +778,38 @@ export function StartBody({
           )}
         </div>
       </div>
+
+      {customizing === "genre" && (
+        <CustomTextDialog
+          title="自定义题材"
+          hint="留空就是不指定。题材只给各环节提示词一个类型参考，不改变已有内容。"
+          placeholder="如：都市玄学、直播带货逆袭"
+          initial={genres.some((item) => item.key === form.genre) ? "" : form.genre}
+          maxLength={32}
+          allowEmpty
+          onConfirm={(text) => {
+            patch({ genre: text });
+            setCustomizing(null);
+          }}
+          onClose={() => setCustomizing(null)}
+        />
+      )}
+      {customizing === "style" && (
+        <CustomTextDialog
+          title="自定义画风"
+          hint="写进各环节提示词的美术基线：媒介、场景质感、光影、服化道，以及不要出现的东西。"
+          placeholder="如：黏土定格，暖色棚灯，微缩景观感，人物圆润"
+          initial={form.styleCustom}
+          maxLength={500}
+          multiline
+          onConfirm={(text) => {
+            if (!text) return;
+            patch({ styleKey: CUSTOM_STYLE_KEY, styleCustom: text });
+            setCustomizing(null);
+          }}
+          onClose={() => setCustomizing(null)}
+        />
+      )}
     </div>
   );
 }
