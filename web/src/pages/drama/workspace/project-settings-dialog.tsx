@@ -107,6 +107,7 @@ function ProjectStyleSummary() {
       >
         {[
           ["题材", genre],
+          ["成片语言", drama.language === "en" ? "English" : "中文"],
           ["画风", style],
           ["单集时长", duration],
         ].map(([label, value]) => (

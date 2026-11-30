@@ -130,6 +130,9 @@ export function settleAssetParams(
   return out;
 }
 
+/** 成片语言：中文剧 / 英文剧。逐句的外语台词另由剧本里的语言标记处理 */
+export type StartLanguage = "zh" | "en";
+
 /** 用户在弹窗里确认的原文类型；识别不出且没选时为 null */
 export type StartKind = "script" | "novel";
 
@@ -146,6 +149,8 @@ export interface StartForm {
   ratio: StartRatio;
   /** 题材 key，空串 = 不指定 */
   genre: string;
+  /** 成片语言，默认取预检识别到的原文语言 */
+  language: StartLanguage;
   /** 画风 key */
   styleKey: string;
   /** 自定义画风描述 */
@@ -297,6 +302,7 @@ export function buildCreateInput(
     rangeEnd: script ? 0 : form.rangeEnd,
     ratio: form.ratio,
     genre: form.genre || undefined,
+    language: form.language,
     styleKey: form.styleKey,
     styleCustom: form.styleKey === CUSTOM_STYLE_KEY ? form.styleCustom.trim() : undefined,
     episodeSeconds: form.seconds,
@@ -339,6 +345,7 @@ export function loadStartPrefs(): StartPrefs | null {
         ? (data.ratio as StartRatio)
         : DEFAULT_START_RATIO,
       genre: typeof data.genre === "string" ? data.genre : "",
+      language: data.language === "en" ? "en" : "zh",
       styleKey: typeof data.styleKey === "string" ? data.styleKey : "",
       styleCustom: typeof data.styleCustom === "string" ? data.styleCustom : "",
       seconds:
@@ -373,6 +380,7 @@ export function saveStartPrefs(form: StartForm): void {
     const prefs: StartPrefs = {
       ratio: form.ratio,
       genre: form.genre,
+      language: form.language,
       styleKey: form.styleKey,
       styleCustom: form.styleCustom,
       seconds: form.seconds,

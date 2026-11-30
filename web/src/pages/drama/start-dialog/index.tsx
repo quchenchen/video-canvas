@@ -14,6 +14,7 @@ import { AgentModelPicker } from "@/components/drama/agent-model-picker";
 import {
   ChipPopover,
   GenreList,
+  LanguageList,
   OptionRow,
   SecondsList,
   StyleGrid,
@@ -84,6 +85,8 @@ function initialForm(pre: SourcePreflight): StartForm {
     rangeEnd: 0,
     ratio: prefs?.ratio ?? DEFAULT_START_RATIO,
     genre: prefs?.genre ?? "",
+    // 默认跟原文语言一致：英文原文直接出英文剧，用户仍可以改
+    language: prefs?.language ?? (pre.language === "en" ? "en" : "zh"),
     styleKey: prefs?.styleKey ?? "",
     styleCustom: prefs?.styleCustom ?? "",
     seconds: prefs?.seconds ?? DEFAULT_EPISODE_SECONDS,
@@ -561,6 +564,21 @@ export function StartBody({
                     value={form.genre}
                     onPick={(key) => {
                       patch({ genre: key });
+                      close();
+                    }}
+                  />
+                )}
+              </ChipPopover>
+              <ChipPopover
+                variant="field"
+                label={form.language === "en" ? "English" : "中文"}
+                width="w-[210px]"
+              >
+                {(close) => (
+                  <LanguageList
+                    value={form.language}
+                    onPick={(key) => {
+                      patch({ language: key });
                       close();
                     }}
                   />

@@ -186,6 +186,8 @@ export interface BackendDramaView {
   status: DramaStatus;
   source_kind: DramaSourceKind;
   genre: string;
+  /** 成片语言：zh / en；存量项目为 zh */
+  language: "zh" | "en";
   style_key: string;
   style_custom: string;
   ratio: DramaRatio;
@@ -330,6 +332,8 @@ export interface Drama {
   status: DramaStatus;
   sourceKind: DramaSourceKind;
   genre: string;
+  /** 成片语言：zh / en；存量项目为 zh */
+  language: "zh" | "en";
   styleKey: string;
   styleCustom: string;
   ratio: DramaRatio;
@@ -406,6 +410,8 @@ export interface CreateDramaInput {
   ratio: StartRatio;
   /** 题材 */
   genre?: string;
+  /** 成片语言；省略 = zh */
+  language?: "zh" | "en";
   /** 画风 key */
   styleKey: string;
   /** 自定义画风描述 */
@@ -685,6 +691,8 @@ export interface SourcePreflight {
   kindGuess: "script" | "novel" | "unknown";
   /** 一句话依据，界面直接显示 */
   kindSignals: string;
+  /** 原文语言，认不出时为 unknown；新建时用作成片语言默认值 */
+  language: "zh" | "en" | "unknown";
   /** 单元种类 */
   unitKind: UnitKind;
   /** 单元目录 */
@@ -806,6 +814,8 @@ export interface BackendSourcePreflight {
   kind_guess: "script" | "novel" | "unknown";
   /** 一句话依据 */
   kind_signals: string;
+  /** 原文语言，认不出时为 unknown */
+  language: "zh" | "en" | "unknown";
   /** 单元种类 */
   unit_kind: UnitKind;
   /** 单元目录，可能为 null */

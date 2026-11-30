@@ -4,10 +4,11 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
-//go:embed styles.json prompts/*.md
+//go:embed styles.json prompts/*.md prompts/body/*.md
 var resources embed.FS
 
 // Genre 是内置叙事题材。
@@ -77,11 +78,45 @@ func NormalizePromptFormat(format string) string {
 	return PromptFormatGeneric
 }
 
+// creativeSteps 是需要英文正文的创作环节：英文项目里这七个步骤缺一份英文正文就不允许生成。
+// 格式段（*_format）与片场转写（adapt_*）不在其中：它们只把创作稿装进 JSON，语言跟随输入稿。
+var creativeSteps = []string{"analyze", "outline", "plan", "scripts", "breakdown", "asset_prompts", "storyboard"}
+
+// promptBodyEN 是各创作环节的英文正文。协议段（输入变量、输出约定、校验规则、格式段）只有一份，
+// 与语言无关；英文只替换「提示词正文」这一段，因此不会出现两份协议各自漂移。
+var promptBodyEN = map[string]string{
+	"analyze":       loadBodyEN("analyze"),
+	"outline":       loadBodyEN("plan"),
+	"plan":          loadBodyEN("plan"),
+	"scripts":       loadBodyEN("scripts"),
+	"breakdown":     loadBodyEN("breakdown"),
+	"asset_prompts": loadBodyEN("asset_prompts"),
+	"storyboard":    loadBodyEN("storyboard"),
+}
+
+// init 校验英文正文齐全：缺一份就在启动时失败，不留到跑到一半才发现。
+func init() {
+	for _, step := range creativeSteps {
+		if strings.TrimSpace(promptBodyEN[step]) == "" {
+			panic(fmt.Errorf("缺少英文版提示词正文：%s", step))
+		}
+	}
+}
+
 // loadPrompt 读取编译期常量模板；丢失内置资源属于不可恢复的启动错误。
 func loadPrompt(step string) string {
 	data, err := resources.ReadFile("prompts/" + step + ".md")
 	if err != nil {
 		panic(fmt.Errorf("读取内置短剧提示词失败：%w", err))
+	}
+	return string(data)
+}
+
+// loadBodyEN 读取英文正文；缺文件同样属于启动错误。
+func loadBodyEN(name string) string {
+	data, err := resources.ReadFile("prompts/body/" + name + ".en.md")
+	if err != nil {
+		panic(fmt.Errorf("读取英文版短剧提示词正文失败：%w", err))
 	}
 	return string(data)
 }
@@ -162,6 +197,33 @@ func PromptBody(step string) string {
 		return ""
 	}
 	return strings.TrimSpace(template[start+len("## 提示词正文\n") : end])
+}
+
+// PromptBodyLang 按语言返回可编辑的内置正文：英文创作环节返回英文正文，其余仍是中文正文。
+func PromptBodyLang(step, lang string) string {
+	if lang == LanguageEN {
+		if body, ok := promptBodyEN[step]; ok {
+			return strings.TrimSpace(body)
+		}
+	}
+	return PromptBody(step)
+}
+
+// PromptWithBodyLang 按语言拼装提示词：英文项目用英文正文，协议段与格式段保持唯一一份。
+// body 为空表示走内置正文；英文创作环节没有英文正文时直接报错，不做静默回落。
+// 格式段与片场转写没有英文正文，继续用中文正文（它们只重排、不改写内容）。
+func PromptWithBodyLang(step string, variables any, body, lang string) (string, error) {
+	if body == "" && lang == LanguageEN {
+		en, ok := promptBodyEN[step]
+		if !ok {
+			if !slices.Contains(creativeSteps, step) {
+				return PromptWithBody(step, variables, body)
+			}
+			return "", fmt.Errorf("该环节还没有英文版提示词：%s", step)
+		}
+		body = en
+	}
+	return PromptWithBody(step, variables, body)
 }
 
 // SkillBlock 只注入写作方法，技能脚本不执行，正文最多一万六千字。
