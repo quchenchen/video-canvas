@@ -800,10 +800,13 @@ describe("开拍设置：成片语言联动题材与画风", () => {
   const englishButtons = (root: ParentNode) =>
     [...root.querySelectorAll("button")].filter((b) => (b.textContent ?? "").trim() === "English");
 
-  test("原文是英文：成片语言默认英文", async () => {
+  test("成片语言默认中文，不按原文语言猜", async () => {
     const m = await mountBody(pre({ language: "en" }));
-    expect(englishButtons(m.container).length).toBeGreaterThan(0);
-    expect(m.container.textContent).toContain("原文 English");
+    // 英文原著也默认出中文剧：想要英文自己切
+    expect(englishButtons(m.container)).toHaveLength(0);
+    expect(byText(m.container, "中文")).toBeTruthy();
+    // 也不显示「原文 English」这类看不懂的标注
+    expect(m.container.textContent).not.toContain("原文");
     await dom.flush();
     await m.unmount();
   });
@@ -914,13 +917,7 @@ describe("开拍设置：画风分类", () => {
       { ...base, key: "b", name: "三维国漫", category: "3d" },
     ];
     const m = await dom.mount(
-      <StyleGrid
-        styles={styles}
-        value="b"
-        custom=""
-        onPick={() => {}}
-        onCustom={() => {}}
-      />,
+      <StyleGrid styles={styles} value="b" custom="" onPick={() => {}} onCustom={() => {}} />,
     );
     expect(m.container.textContent).toContain("都市霸总真人");
     expect(m.container.textContent).toContain("三维国漫");

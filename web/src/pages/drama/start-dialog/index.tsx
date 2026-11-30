@@ -16,7 +16,6 @@ import {
   ChipPopover,
   GenreList,
   LanguageList,
-  languageName,
   OptionRow,
   SecondsList,
   StyleGrid,
@@ -88,7 +87,8 @@ function initialForm(pre: SourcePreflight): StartForm {
     ratio: prefs?.ratio ?? DEFAULT_START_RATIO,
     genre: prefs?.genre ?? "",
     // 默认跟原文语言一致：英文原文直接出英文剧，用户仍可以改
-    language: prefs?.language ?? (pre.language === "en" ? "en" : "zh"),
+    // 成片语言默认中文：英文原著想直接出英文剧时自己切，不按原文语言猜
+    language: "zh",
     styleKey: prefs?.styleKey ?? "",
     styleCustom: prefs?.styleCustom ?? "",
     seconds: prefs?.seconds ?? DEFAULT_EPISODE_SECONDS,
@@ -575,9 +575,6 @@ export function StartBody({
                   />
                 )}
               </ChipPopover>
-              <span className="text-muted-foreground text-[12.5px]">
-                原文 {languageName(pre.language)}
-              </span>
             </div>
           </Field>
 

@@ -170,7 +170,7 @@ export interface StartForm {
 }
 
 /** 记住的上次选择：规划范围每本书不同，不记 */
-export type StartPrefs = Omit<StartForm, "kind" | "rangeEnd">;
+export type StartPrefs = Omit<StartForm, "kind" | "rangeEnd" | "language">;
 
 /** 各环节全是内置 */
 export const builtinPrompts = (): StartPrompts => ({
@@ -345,7 +345,6 @@ export function loadStartPrefs(): StartPrefs | null {
         ? (data.ratio as StartRatio)
         : DEFAULT_START_RATIO,
       genre: typeof data.genre === "string" ? data.genre : "",
-      language: data.language === "en" ? "en" : "zh",
       styleKey: typeof data.styleKey === "string" ? data.styleKey : "",
       styleCustom: typeof data.styleCustom === "string" ? data.styleCustom : "",
       seconds:
@@ -380,7 +379,6 @@ export function saveStartPrefs(form: StartForm): void {
     const prefs: StartPrefs = {
       ratio: form.ratio,
       genre: form.genre,
-      language: form.language,
       styleKey: form.styleKey,
       styleCustom: form.styleCustom,
       seconds: form.seconds,
