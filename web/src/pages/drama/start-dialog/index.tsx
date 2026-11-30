@@ -86,7 +86,6 @@ function initialForm(pre: SourcePreflight): StartForm {
     rangeEnd: 0,
     ratio: prefs?.ratio ?? DEFAULT_START_RATIO,
     genre: prefs?.genre ?? "",
-    // 默认跟原文语言一致：英文原文直接出英文剧，用户仍可以改
     // 成片语言默认中文：英文原著想直接出英文剧时自己切，不按原文语言猜
     language: "zh",
     styleKey: prefs?.styleKey ?? "",
@@ -362,6 +361,7 @@ export function StartBody({
           rangeEnd: script ? 0 : form.rangeEnd,
           episodeSeconds: form.seconds,
           textModel: form.textModel,
+          language: form.language,
           ...(!script && prompts.plan.source !== "builtin" ? { planPrompt: prompts.plan } : {}),
         }
       : null,
@@ -371,6 +371,7 @@ export function StartBody({
         rangeEnd: 0,
         episodeSeconds: DEFAULT_EPISODE_SECONDS,
         textModel: "",
+        language: "zh",
       },
       estimate: pre.estimate,
     },
@@ -570,6 +571,8 @@ export function StartBody({
                     value={form.language}
                     onPick={(key) => {
                       patch({ language: key });
+                      // 提示词目录、内置正文和我的提示词都按语言分开，切语言要一起换
+                      library.setLanguage(key);
                       close();
                     }}
                   />

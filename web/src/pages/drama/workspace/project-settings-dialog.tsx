@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { DRAMA_ERR, isDramaError } from "@/api/drama/errors";
@@ -140,6 +140,10 @@ export function ProjectSettingsBody({
 }) {
   const { drama, patch } = useWorkspace();
   const imageRemote = useRemoteModels("image");
+  // 提示词目录与内置正文按成片语言分开：项目是英文就只能列英文的
+  useEffect(() => {
+    library.setLanguage(drama.language);
+  }, [library, drama.language]);
   const [value, setValue] = useState<StartPrompts>(() => settingsToPrompts(drama.promptSettings));
   const [imageModels, setImageModels] = useState<DramaImageModels>(() => drama.imageModels);
   const [textModel, setTextModel] = useState(drama.textModel);

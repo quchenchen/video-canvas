@@ -38,6 +38,9 @@ export type UnitKind = "episode" | "scene" | "chapter" | "chunk";
 /** 提示词的五个环节：分集规划 / 分集剧本 / 资产拆解 / 资产图提示词 / 视频提示词 */
 export type PromptStep = "plan" | "scripts" | "assets" | "asset_prompts" | "video" | "board";
 
+/** 提示词语言：与成片语言同一套取值，一个项目只能用自己那一种 */
+export type PromptLanguage = "zh" | "en";
+
 /** 任务状态 */
 export type DramaJobStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
 
@@ -75,10 +78,12 @@ export interface PromptPreset {
   name: string;
   description: string;
   revision: number;
+  language: PromptLanguage;
 }
 
 export interface PromptPresetGroup {
   step: PromptStep;
+  language: PromptLanguage;
   default_id: string;
   items: PromptPreset[];
 }
@@ -751,6 +756,8 @@ export interface SourceEstimateInput {
   episodeSeconds: number;
   /** 文本模型 key，空串 = 默认模型 */
   textModel: string;
+  /** 成片语言：规划提示词按同一语言取正文，估算才和建剧时一致 */
+  language: PromptLanguage;
   planPrompt?: PromptChoice;
 }
 
@@ -778,6 +785,8 @@ export interface MyPrompt {
   id: string;
   /** 环节 */
   step: PromptStep;
+  /** 语言：与成片语言一致的才能选中 */
+  language: PromptLanguage;
   /** 名称，同环节内不重复 */
   name: string;
   /** 各页正文，键是该环节 pages[].key 的子集，缺的页用内置 */
@@ -792,6 +801,8 @@ export interface MyPrompt {
 export interface MyPromptInput {
   /** 环节 */
   step: PromptStep;
+  /** 语言；新建时必填，修改时以原行为准 */
+  language: PromptLanguage;
   /** 名称，≤ 40 字 */
   name: string;
   /** 各页正文 */

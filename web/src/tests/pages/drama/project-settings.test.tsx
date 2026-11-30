@@ -90,6 +90,8 @@ const settings = (patch: Partial<PromptSettings> = {}): PromptSettings => ({
 
 const library: PromptLibrary = {
   ready: true,
+  language: "zh",
+  setLanguage: () => {},
   presets: {},
   presetStatus: "ready",
   templateStatus: "ready",
@@ -103,6 +105,7 @@ const library: PromptLibrary = {
       {
         id: "1f",
         step: "asset_prompts",
+        language: "zh",
         name: "古风资产",
         bodies: {},
         revision: 1,
@@ -114,6 +117,7 @@ const library: PromptLibrary = {
       {
         id: "2b",
         step: "board",
+        language: "zh",
         name: "水彩分镜",
         bodies: { board: "水彩风\n{{画面}}" },
         revision: 1,

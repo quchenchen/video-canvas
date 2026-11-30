@@ -151,7 +151,7 @@ func (s *DramaService) estimatePlanPrompt(ctx context.Context, userID uint64, re
 	if req.PlanPrompt != nil {
 		choices["plan"] = *req.PlanPrompt
 	}
-	settings, err := s.snapshotPrompts(ctx, userID, req.SourceKind, choices, false)
+	settings, err := s.snapshotPrompts(ctx, userID, req.SourceKind, choices, false, req.Language)
 	return settings["plan"], err
 }
 

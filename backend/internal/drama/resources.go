@@ -100,6 +100,8 @@ var promptBodyEN = map[string]string{
 	"breakdown":     loadBodyEN("breakdown"),
 	"asset_prompts": loadBodyEN("asset_prompts"),
 	"storyboard":    loadBodyEN("storyboard"),
+	// 故事板是直接交给图片模型的模板，不走文本模型但同样是英文项目要用的提示词
+	"board": loadBodyEN("board"),
 }
 
 // init 校验英文正文齐全：缺一份就在启动时失败，不留到跑到一半才发现。
@@ -132,7 +134,8 @@ func loadBodyEN(name string) string {
 // loadStyles 只解析随二进制发布的 JSON；资源损坏属于不可恢复的启动错误。
 //
 // 这份 JSON 现在是「迁移种子 + 空表兜底」，运行时目录以 drama_presets 表为准（见 catalog.go）。
-// 内置条目的预览图统一按 /drama-styles/<key>.webp 补全，与迁移 0054 的 seed 保持一致。
+// 预览图地址逐条写在 JSON 里，**不再按 key 猜**：只有真做了图的那几条才有地址，
+// 其余是空串，前端据此显示渐变占位，不会为不存在的文件发 404。
 func loadStyles() StylesView {
 	data, err := resources.ReadFile("styles.json")
 	if err != nil {
@@ -141,11 +144,6 @@ func loadStyles() StylesView {
 	var view StylesView
 	if err = json.Unmarshal(data, &view); err != nil {
 		panic(fmt.Errorf("解析内置短剧风格失败：%w", err))
-	}
-	for i := range view.Styles {
-		if view.Styles[i].PreviewURL == "" {
-			view.Styles[i].PreviewURL = BuiltinPreviewURL(view.Styles[i].Key)
-		}
 	}
 	return view
 }

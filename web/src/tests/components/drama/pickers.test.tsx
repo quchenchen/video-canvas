@@ -20,13 +20,7 @@ const seed: BackendDramaStyles = JSON.parse(
 
 const renderGrid = (styles: DramaStyles["styles"], value = "with_pic") =>
   renderToStaticMarkup(
-    <StyleGrid
-      styles={styles}
-      value={value}
-      custom=""
-      onPick={() => {}}
-      onCustomChange={() => {}}
-    />,
+    <StyleGrid styles={styles} value={value} custom="" onPick={() => {}} onCustom={() => {}} />,
   );
 
 describe("画风选择器预览图", () => {
@@ -73,7 +67,14 @@ describe("画风选择器预览图", () => {
   });
 
   test("内置静态预览都是实际存在的 WebP 图片，适合缩略图加载", async () => {
+    // 只有真做了图的条目才写地址；其余留空，前端显示渐变占位而不是发 404
+    const withPreview = (seed.styles ?? []).filter((style) => style.preview_url);
+    expect(withPreview.length).toBeGreaterThanOrEqual(19);
     for (const style of seed.styles ?? []) {
+      if (!style.preview_url) {
+        expect(style.preview_url).toBe("");
+        continue;
+      }
       const file = Bun.file(
         new URL(`../../../../public/drama-styles/${style.key}.webp`, import.meta.url),
       );
@@ -85,7 +86,7 @@ describe("画风选择器预览图", () => {
     }
   });
 
-  test("后台新建但还没配图的画风不请求图片，自定义仍显示描述框", () => {
+  test("后台新建但还没配图的画风不请求图片，自定义提示补填描述", () => {
     const html = renderGrid(
       [{ key: "future_style", name: "未来画风", prompt: "新的画风描述", previewUrl: "" }],
       CUSTOM_STYLE_KEY,
@@ -94,6 +95,8 @@ describe("画风选择器预览图", () => {
     expect(html).toContain('data-slot="drama-poster"');
     expect(html).toContain("未来画风");
     expect(html).toContain("自定义");
-    expect(html).toContain("<textarea");
+    // 自定义改成弹窗填写后，浮层里只留一行摘要，空的话提示去哪里补
+    expect(html).toContain("还没有填写画风描述");
+    expect(html).not.toContain("<textarea");
   });
 });

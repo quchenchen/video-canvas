@@ -31,6 +31,7 @@ import type {
   JobEstimate,
   MyPrompt,
   MyPromptInput,
+  PromptLanguage,
   PromptPresetGroup,
   PreflightInput,
   PromptSettings,
@@ -436,6 +437,7 @@ export const estimateSource = async (
         range_end: input.rangeEnd,
         episode_seconds: input.episodeSeconds,
         text_model: input.textModel,
+        language: input.language,
         ...(input.planPrompt ? { plan_prompt: input.planPrompt } : {}),
       },
       { silent: true },
@@ -634,15 +636,21 @@ type BackendMyPrompt = Omit<MyPrompt, "updatedAt"> & { updated_at: string };
 const mapMyPrompt = (raw: BackendMyPrompt): MyPrompt => ({
   id: raw.id,
   step: raw.step,
+  language: raw.language === "en" ? "en" : "zh",
   name: raw.name,
   bodies: raw.bodies ?? {},
   revision: raw.revision,
   updatedAt: raw.updated_at,
 });
 
-/** 内置提示词正文（只含可替换的正文，不含输入变量和输出结构） */
-export const listPromptTemplates = async (): Promise<PromptTemplate[]> => {
-  const res = await service.get<{ items: PromptTemplate[] | null }>("/drama-prompt-templates");
+/**
+ * 内置提示词正文（只含可替换的正文，不含输入变量和输出结构）
+ * @param language 成片语言；省略按中文，英文项目拿到的是英文内置正文
+ */
+export const listPromptTemplates = async (language?: PromptLanguage): Promise<PromptTemplate[]> => {
+  const res = await service.get<{ items: PromptTemplate[] | null }>("/drama-prompt-templates", {
+    language,
+  });
   return res.items ?? [];
 };
 
@@ -661,10 +669,15 @@ export const listPromptPresets = async (): Promise<PromptPresetGroup[]> => {
 /**
  * 我的提示词列表，updated_at 倒序
  * @param step 环节；省略返回全部
+ * @param language 语言；省略返回全部，界面按项目语言传，避免选中另一种语言的正文
  */
-export const listMyPrompts = async (step?: PromptStep): Promise<MyPrompt[]> => {
+export const listMyPrompts = async (
+  step?: PromptStep,
+  language?: PromptLanguage,
+): Promise<MyPrompt[]> => {
   const res = await service.get<{ items: BackendMyPrompt[] | null }>("/drama-prompts", {
     step,
+    language,
   });
   return (res.items ?? []).map(mapMyPrompt);
 };
@@ -677,7 +690,7 @@ export const createMyPrompt = async (input: MyPromptInput): Promise<MyPrompt> =>
   mapMyPrompt(
     await service.post<BackendMyPrompt>(
       "/drama-prompts",
-      { step: input.step, name: input.name, bodies: input.bodies },
+      { step: input.step, language: input.language, name: input.name, bodies: input.bodies },
       { silent: true },
     ),
   );
@@ -691,7 +704,13 @@ export const updateMyPrompt = async (id: string, input: MyPromptInput): Promise<
   mapMyPrompt(
     await service.put<BackendMyPrompt>(
       `/drama-prompts/${id}`,
-      { step: input.step, name: input.name, bodies: input.bodies, revision: input.revision },
+      {
+        step: input.step,
+        language: input.language,
+        name: input.name,
+        bodies: input.bodies,
+        revision: input.revision,
+      },
       { silent: true },
     ),
   );

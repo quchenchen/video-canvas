@@ -9,6 +9,18 @@ const (
 	LanguageUnknown = "unknown"
 )
 
+// PromptLanguages 是提示词与成片语言的全部取值，顺序即界面顺序。
+// 新增语种时改这里，目录、预设分组和前端 tab 都跟着走。
+var PromptLanguages = []string{LanguageZH, LanguageEN}
+
+// NormalizeLanguage 把任意语言值规整成提示词体系认的两种：只认 en，其余一律中文。
+func NormalizeLanguage(lang string) string {
+	if lang == LanguageEN {
+		return LanguageEN
+	}
+	return LanguageZH
+}
+
 // DetectLanguage 按字符占比判断原文语言。
 //
 // 规则：假名占非空白字母 2% 以上直接判 unknown（日文常被汉字掩盖，不能当中文处理）；

@@ -59,6 +59,8 @@ const pre = (patch: Partial<SourcePreflight> = {}): SourcePreflight => ({
 
 const library: PromptLibrary = {
   ready: true,
+  language: "zh",
+  setLanguage: () => {},
   presets: {},
   presetStatus: "ready",
   templateStatus: "ready",
@@ -706,8 +708,9 @@ describe("开拍设置：弹窗开关", () => {
           items: [
             {
               step: "video",
+              language: "zh",
               default_id: latest,
-              items: [{ id: latest, name: latest, revision: 1 }],
+              items: [{ id: latest, name: latest, language: "zh", revision: 1 }],
             },
           ],
         };

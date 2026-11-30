@@ -166,7 +166,7 @@ func (s *DramaService) Create(ctx context.Context, userID uint64, req *model.Cre
 	if err = s.checkDramaImageParams(ctx, req.ImageModels, req.ImageParams); err != nil {
 		return nil, err
 	}
-	settings, err := s.snapshotPrompts(ctx, userID, req.SourceKind, req.Prompts, true)
+	settings, err := s.snapshotPrompts(ctx, userID, req.SourceKind, req.Prompts, true, requestedLanguage(req.Language))
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +408,7 @@ func (s *DramaService) resolveDramaSettingsPatch(ctx context.Context, userID, id
 	if project.Revision != req.Revision {
 		return nil, errcode.ErrCanvasConflict
 	}
-	changed, err := s.snapshotPrompts(ctx, userID, project.SourceKind, req.Prompts, false)
+	changed, err := s.snapshotPrompts(ctx, userID, project.SourceKind, req.Prompts, false, projectLanguage(project))
 	if err != nil {
 		return nil, err
 	}

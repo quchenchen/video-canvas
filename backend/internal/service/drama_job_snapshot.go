@@ -58,11 +58,12 @@ func (s *DramaService) snapshotDramaJob(ctx context.Context, tx repository.Drama
 	lang := projectLanguage(p)
 	setting, ok := promptSettings(p)[dramaStepGroup(j.Step)]
 	if !ok {
-		setting = model.DramaPromptSetting{Source: "builtin", Label: "内置", Bodies: map[string]string{j.Step: drama.PromptBodyLang(j.Step, lang)}}
+		setting = model.DramaPromptSetting{Source: "builtin", Label: "内置", Language: lang, Bodies: map[string]string{j.Step: drama.PromptBodyLang(j.Step, lang)}}
 	}
-	// 英文项目只用内置正文：现有运营预设和个人正文都是中文写的，混用会写出中英夹生的集
-	if lang == drama.LanguageEN && setting.Source != "" && setting.Source != "builtin" {
-		return errcode.ErrDramaCustomPrompt.WithMsg("英文成片项目暂只支持内置英文提示词，请在项目设置里改回内置")
+	// 预设与个人正文都带语言：只能选与成片语言一致的那一份。
+	// 旧快照没有语言字段，按中文处理——改动前它们只可能是中文正文。
+	if setting.Source != "" && setting.Source != "builtin" && drama.NormalizeLanguage(setting.Language) != lang {
+		return errcode.ErrDramaCustomPrompt.WithMsg("所选提示词与成片语言不一致，请在项目设置里改成同一语言的提示词")
 	}
 	cfg := dramaJobConfig{Snapshot: *snap, Prompt: setting, KnownCast: []drama.CastEntry{}, Language: lang}
 	for _, group := range dramaExtraGroups(j.Step) {
