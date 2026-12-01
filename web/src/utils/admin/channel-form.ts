@@ -59,7 +59,7 @@ export type ChannelFormState = {
   maxRunning: string;
   /** 是否启用虚拟人像库（方舟真人素材备案），只在编辑渠道时可改 */
   filingEnabled: boolean;
-  /** 虚拟人像库的方舟素材组 ID */
+  /** 虚拟人像库的方舟素材组 ID（只读）：由 CreateAssetGroup 自动生成，表单仅透传已有值 */
   filingGroupId: string;
   /** 虚拟人像库的方舟项目名，空表示 default */
   filingProjectName: string;
@@ -208,14 +208,12 @@ export function buildChannelRequest(
   if ("error" in concurrency) errors.maxConcurrency = concurrency.error;
   const running = parseLimit(form.maxRunning, "最大同时生成数", true);
   if ("error" in running) errors.maxRunning = running.error;
+  // GroupId 由方舟 CreateAssetGroup 自动产生并写回渠道配置；表单只透传已有值，不再要求填写。
   const filing = {
     enabled: form.filingEnabled,
-    group_id: form.filingGroupId.trim(),
+    group_id: (original?.filing?.group_id ?? form.filingGroupId).trim(),
     project_name: form.filingProjectName.trim(),
   };
-  if (original && filing.enabled && !filing.group_id) {
-    errors.filingGroupId = "启用虚拟人像库时必须填写素材组 ID";
-  }
   if (filing.enabled && !errors.baseUrl && !isOfficialFilingHost(form.baseUrl)) {
     errors.baseUrl =
       "虚拟人像库只支持方舟 / BytePlus 官方地址（ark.cn-beijing.volces.com、ark.ap-southeast.bytepluses.com）";

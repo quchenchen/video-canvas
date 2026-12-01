@@ -86,7 +86,7 @@ func aicNewEnv(t *testing.T) *aicEnv {
 	}
 	lookup := func(_ context.Context, id uint64) (string, error) { return env.roles[id], nil }
 	pluginSvc := service.NewAIPluginService(repo, cfg, repo, env.checker, cfg)
-	channelSvc := service.NewAIChannelService(repo, cfg, cfg, env.lister, repo, cfg)
+	channelSvc := service.NewAIChannelService(repo, cfg, cfg, env.lister, repo, cfg, nil)
 	env.engine = router.New(gin.TestMode, aicJWTSecret, router.Handlers{
 		AIModel:      NewAIModelHandler(cfg),
 		AdminAI:      NewAdminAIHandler(cfg),
@@ -947,7 +947,7 @@ func TestAdminChannelHandler_Secret(t *testing.T) {
 		aicWant(t, env2.super(http.MethodPost, aicBase+"/channels", aicChannelJSON("c")), http.StatusOK, 0)
 		noKey := service.NewAIConfigService(env2.repo, env2.repo, env2.repo, "")
 		eng := router.New(gin.TestMode, aicJWTSecret, router.Handlers{
-			AdminChannel: NewAdminChannelHandler(service.NewAIChannelService(env2.repo, noKey, noKey, env2.lister, env2.repo, noKey), noKey),
+			AdminChannel: NewAdminChannelHandler(service.NewAIChannelService(env2.repo, noKey, noKey, env2.lister, env2.repo, noKey, nil), noKey),
 			AdminRole:    func(context.Context, uint64) (string, error) { return model.RoleSuperAdmin, nil },
 			UserState:    aicActiveState,
 		})
@@ -1019,18 +1019,19 @@ func TestAdminChannelHandler_Filing(t *testing.T) {
 			"filing": map[string]any{"enabled": true, "group_id": "group-1"},
 		}), http.StatusBadRequest, errcode.ErrChannelInvalid.Code)
 	})
-	t.Run("保存虚拟人像库配置：详情带配置与站点", func(t *testing.T) {
+	t.Run("保存虚拟人像库配置：GroupId 不接受手填，详情带站点", func(t *testing.T) {
 		r := env.super(http.MethodPut, aicBase+"/channels/ark-main", map[string]any{
 			"filing": map[string]any{"enabled": true, "group_id": "group-1", "project_name": "default"},
 		})
 		aicWant(t, r, http.StatusOK, 0)
-		if !strings.Contains(r.Raw, `"group_id":"group-1"`) || !strings.Contains(r.Raw, `"site":"cn-beijing"`) || !strings.Contains(r.Raw, `"access_key_set":false`) {
+		// 手传的 group_id 不生效：GroupId 只能由方舟 CreateAssetGroup 产生
+		if !strings.Contains(r.Raw, `"group_id":""`) || !strings.Contains(r.Raw, `"site":"cn-beijing"`) || !strings.Contains(r.Raw, `"access_key_set":false`) {
 			t.Fatalf("详情不符合预期：%s", r.Raw)
 		}
-		// 启用时缺素材组 ID：业务校验 50013
+		// 启用时缺素材组 ID 不再报错：由接口链路自动生成
 		aicWant(t, env.super(http.MethodPut, aicBase+"/channels/ark-main", map[string]any{
 			"filing": map[string]any{"enabled": true, "group_id": ""},
-		}), http.StatusBadRequest, errcode.ErrChannelInvalid.Code)
+		}), http.StatusOK, 0)
 	})
 	t.Run("设置 AK/SK：只写不回显，详情显示已设置", func(t *testing.T) {
 		path := aicBase + "/channels/ark-main/filing-secret"

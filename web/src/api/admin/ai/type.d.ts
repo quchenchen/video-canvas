@@ -194,9 +194,9 @@ export interface ChannelView {
 export interface ChannelFiling {
   /** 是否启用 */
   enabled: boolean;
-  /** 方舟素材组 ID，启用时必填 */
+  /** 方舟自动生成的素材组 ID：由 CreateAssetGroup 产生并写回，只读，不手填 */
   group_id: string;
-  /** 方舟项目名，空串按 default */
+  /** 方舟项目名，空串按 default；须与视频生成 Key 所属项目一致 */
   project_name: string;
 }
 

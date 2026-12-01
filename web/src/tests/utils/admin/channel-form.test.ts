@@ -301,24 +301,25 @@ describe("虚拟人像库配置", () => {
     expect(channelFormFromView(view()).filingEnabled).toBe(false);
   });
 
-  test("没改虚拟人像库时不带 filing；改了就整体带上（去首尾空白）", () => {
+  test("没改虚拟人像库时不带 filing；改了就整体带上（GroupId 透传已有值）", () => {
     const original = view({ filing, base_url: official });
     expect(buildChannelRequest(channelFormFromView(original), original)).toMatchObject({
       ok: true,
       changed: false,
     });
     const result = buildChannelRequest(
-      { ...channelFormFromView(original), filingGroupId: " group-2 ", filingProjectName: " p " },
+      { ...channelFormFromView(original), filingProjectName: " p " },
       original,
     );
     expect(result.ok && result.update.filing).toEqual({
       enabled: true,
-      group_id: "group-2",
+      // 自动生成的 GroupId 原样透传，不由前端编辑
+      group_id: "group-1",
       project_name: "p",
     });
   });
 
-  test("启用时素材组 ID 必填；关闭时不校验", () => {
+  test("启用时不再要求素材组 ID：由接口自动生成", () => {
     const original = view({
       base_url: official,
       filing: { ...filing, enabled: false, group_id: "" },
@@ -327,8 +328,7 @@ describe("虚拟人像库配置", () => {
       { ...channelFormFromView(original), filingEnabled: true },
       original,
     );
-    expect(on.ok).toBe(false);
-    expect(!on.ok && on.errors.filingGroupId).toBe("启用虚拟人像库时必须填写素材组 ID");
+    expect(on.ok).toBe(true);
     const off = buildChannelRequest(channelFormFromView(original), original);
     expect(off.ok).toBe(true);
   });

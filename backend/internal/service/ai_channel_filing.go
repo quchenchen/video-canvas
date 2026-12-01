@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
 	"video-canvas/internal/provider"
+	"video-canvas/internal/repository"
 )
 
 // 虚拟人像库配置的长度限制。
@@ -17,6 +19,12 @@ const (
 	filingGroupIDMaxLen     = 128
 	filingProjectNameMaxLen = 64
 )
+
+// FilingGroupCreator 调方舟 CreateAssetGroup 创建一个素材组，返回方舟生成的 GroupId（真实实现是 provider/arkasset.Client）。
+// GroupId 只能由接口产生，不能手填常量；渠道启用后第一次需要素材组时由这里自动创建并写回渠道配置。
+type FilingGroupCreator interface {
+	CreateAssetGroup(ctx context.Context, t provider.FilingTarget) (string, error)
+}
 
 // ChannelFilingView 是渠道的虚拟人像库配置视图。AK/SK 只写不读：只告诉调用方有没有设置。
 type ChannelFilingView struct {
@@ -55,19 +63,22 @@ func (s *AIChannelService) filingView(ctx context.Context, ch *model.AIChannel) 
 }
 
 // applyFiling 校验并套用虚拟人像库配置，返回校验问题；查库失败才返回 error。
-// 启用时素材组 ID 必填、渠道必须是方舟 / BytePlus 官方地址；整个平台只允许一个渠道启用——真人图片只备案到一个渠道，两个都启用就说不清该备案到哪。
+// 启用时渠道必须是方舟 / BytePlus 官方地址；整个平台只允许一个渠道启用——真人图片只备案到一个渠道，两个都启用就说不清该备案到哪。
+// GroupId 不从这里接收：它由方舟 CreateAssetGroup 产生（见 ensureFilingGroup），保存配置时只沿用已生成的值；
+// 项目名变了旧素材组就属于旧项目，清空 GroupId 让下次按新项目重建，保证素材组 / 素材 / 视频生成 Key 三处项目一致。
 func (s *AIChannelService) applyFiling(ctx context.Context, next *model.AIChannel, in model.ChannelFiling) ([]string, error) {
+	existing := decodeFiling(next.FilingJSON)
 	f := model.ChannelFiling{
-		Enabled: in.Enabled, GroupID: strings.TrimSpace(in.GroupID), ProjectName: strings.TrimSpace(in.ProjectName),
+		Enabled: in.Enabled, GroupID: existing.GroupID, ProjectName: strings.TrimSpace(in.ProjectName),
+	}
+	if filingProjectOrDefault(f.ProjectName) != filingProjectOrDefault(existing.ProjectName) {
+		f.GroupID = ""
 	}
 	var problems []string
-	if utf8.RuneCountInString(f.GroupID) > filingGroupIDMaxLen || utf8.RuneCountInString(f.ProjectName) > filingProjectNameMaxLen {
-		problems = append(problems, "虚拟人像库的素材组 ID 不超过 128 字、项目名不超过 64 字")
+	if utf8.RuneCountInString(f.ProjectName) > filingProjectNameMaxLen {
+		problems = append(problems, "虚拟人像库的项目名不超过 64 字")
 	}
 	if f.Enabled {
-		if f.GroupID == "" {
-			problems = append(problems, "启用虚拟人像库时必须填写素材组 ID")
-		}
 		if !provider.IsOfficialFilingHost(next.BaseURL) {
 			problems = append(problems, "虚拟人像库只支持方舟 / BytePlus 官方渠道（Base URL 为 ark.cn-beijing.volces.com 或 ark.ap-southeast.bytepluses.com）")
 		}
@@ -124,8 +135,10 @@ func (s *AIChannelService) SetFilingSecret(ctx context.Context, actorID uint64, 
 	return nil
 }
 
-// FilingTarget 返回当前的备案目标：启用了虚拟人像库、素材组 ID 与 AK/SK 都已配齐的那个渠道。
+// FilingTarget 返回当前的备案目标：启用了虚拟人像库、AK/SK 都已配齐的那个渠道。
 // 没有这样的渠道返回 nil, nil（真人库据此提示“管理员尚未配置”）。凭证明文只用于签名，调用方不得写进日志或响应。
+// 素材组还没建时在这里补建：GroupId 只能由方舟 CreateAssetGroup 产生，不能用常量顶替；
+// 建好即写回渠道配置，后续直接复用，不会重复建组。
 func (s *AIChannelService) FilingTarget(ctx context.Context) (*provider.FilingTarget, error) {
 	chans, err := s.repo.ListChannels(ctx)
 	if err != nil {
@@ -133,7 +146,7 @@ func (s *AIChannelService) FilingTarget(ctx context.Context) (*provider.FilingTa
 	}
 	for i := range chans {
 		f := decodeFiling(chans[i].FilingJSON)
-		if !f.Enabled || f.GroupID == "" {
+		if !f.Enabled {
 			continue
 		}
 		ak, err := s.secretOrEmpty(ctx, model.ChannelFilingAccessKeyName(chans[i].Key))
@@ -147,12 +160,69 @@ func (s *AIChannelService) FilingTarget(ctx context.Context) (*provider.FilingTa
 		if ak == "" || sk == "" {
 			return nil, nil
 		}
-		return &provider.FilingTarget{
+		target := &provider.FilingTarget{
 			ChannelKey: chans[i].Key, BaseURL: chans[i].BaseURL, GroupID: f.GroupID, ProjectName: f.ProjectName,
 			AccessKey: ak, SecretKey: sk,
-		}, nil
+		}
+		if err := s.ensureFilingGroup(ctx, target); err != nil {
+			return nil, err
+		}
+		return target, nil
 	}
 	return nil, nil
+}
+
+// ensureFilingGroup 保证 target.GroupID 有值：已有就直接用，没有就调方舟 CreateAssetGroup 建一个并写回渠道配置。
+// 加锁后二次读库，避免并发请求各自建组；写回失败按错误返回，避免下次又建一个组。
+func (s *AIChannelService) ensureFilingGroup(ctx context.Context, target *provider.FilingTarget) error {
+	if target.GroupID != "" {
+		return nil
+	}
+	if s.filingGroups == nil {
+		return errcode.ErrFilingNotConfigured.WithMsg("素材组创建器未配置")
+	}
+	s.filingMu.Lock()
+	defer s.filingMu.Unlock()
+	// 拿锁后重新读渠道：等锁期间可能已有请求建好并写回
+	ch, err := s.repo.GetChannel(ctx, target.ChannelKey)
+	if errors.Is(err, repository.ErrNotFound) {
+		return errcode.ErrFilingNotConfigured.WithMsg("渠道已被删除")
+	} else if err != nil {
+		return err
+	}
+	f := decodeFiling(ch.FilingJSON)
+	if f.GroupID != "" {
+		target.GroupID = f.GroupID
+		return nil
+	}
+	id, err := s.filingGroups.CreateAssetGroup(ctx, *target)
+	if err != nil {
+		return err
+	}
+	if id == "" || utf8.RuneCountInString(id) > filingGroupIDMaxLen {
+		return fmt.Errorf("方舟返回的素材组 ID 不合法")
+	}
+	f.GroupID = id
+	raw, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	ch.FilingJSON = model.JSONText(raw)
+	if err := s.repo.UpdateChannel(ctx, ch); errors.Is(err, repository.ErrNotFound) {
+		return errcode.ErrFilingNotConfigured.WithMsg("渠道已被删除")
+	} else if err != nil {
+		return err
+	}
+	target.GroupID = id
+	return nil
+}
+
+// filingProjectOrDefault 归一化项目名：空串与 default 等价，都是方舟的默认项目。
+func filingProjectOrDefault(name string) string {
+	if strings.TrimSpace(name) == "" {
+		return "default"
+	}
+	return strings.TrimSpace(name)
 }
 
 // secretOrEmpty 读凭证明文，没设置返回空串。服务端没配主密钥时同样按没设置处理：

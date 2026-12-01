@@ -92,7 +92,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 	})
 	e.cfg.SetDryRunner(exec)
 	e.plugins = NewAIPluginService(e.repo, e.cfg, e.repo, plugin.NewPrechecker(runner), e.cfg)
-	e.channels = NewAIChannelService(e.repo, e.cfg, e.cfg, exec, e.repo, e.cfg)
+	e.channels = NewAIChannelService(e.repo, e.cfg, e.cfg, exec, e.repo, e.cfg, nil)
 	return e
 }
 

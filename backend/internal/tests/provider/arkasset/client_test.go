@@ -87,6 +87,44 @@ func target() provider.FilingTarget {
 
 func fixedNow() time.Time { return time.Date(2026, 11, 18, 8, 30, 0, 0, time.UTC) }
 
+func TestCreateAssetGroup_ParsesGeneratedID(t *testing.T) {
+	srv, rec := newServer(t, http.StatusOK, `{"ResponseMetadata":{"RequestId":"r"},"Result":{"Id":"group-20260318033332-abc"}}`)
+	c := arkasset.New(arkasset.Options{Endpoint: srv.URL, Now: fixedNow})
+
+	id, err := c.CreateAssetGroup(context.Background(), target())
+	if err != nil {
+		t.Fatalf("CreateAssetGroup 失败：%v", err)
+	}
+	// GroupId 由方舟生成，客户端只能读回来；这里确认读的是 Result.Id
+	if id != "group-20260318033332-abc" {
+		t.Fatalf("id = %q", id)
+	}
+	if rec.action != "CreateAssetGroup" {
+		t.Errorf("Action = %q", rec.action)
+	}
+	// 请求体：组名带渠道 key 便于识别，类型固定 AIGC，项目名没填按 default
+	want := map[string]any{
+		"Name": "video-canvas-ark", "Description": "video-canvas 虚拟人像库备案素材组",
+		"GroupType": "AIGC", "ProjectName": "default",
+	}
+	for k, v := range want {
+		if rec.body[k] != v {
+			t.Errorf("请求体 %s = %v，期望 %v", k, rec.body[k], v)
+		}
+	}
+	if _, ok := rec.body["GroupId"]; ok {
+		t.Error("CreateAssetGroup 请求不应自带 GroupId，它由接口生成")
+	}
+}
+
+func TestCreateAssetGroup_MissingIDIsError(t *testing.T) {
+	srv, _ := newServer(t, http.StatusOK, `{"Result":{}}`)
+	c := arkasset.New(arkasset.Options{Endpoint: srv.URL, Now: fixedNow})
+	if _, err := c.CreateAssetGroup(context.Background(), target()); err == nil {
+		t.Fatal("响应缺少 Id 时应返回错误")
+	}
+}
+
 func TestCreateAsset_SignsAndParsesID(t *testing.T) {
 	srv, rec := newServer(t, http.StatusOK, `{"ResponseMetadata":{"RequestId":"r"},"Result":{"Id":"asset-123"}}`)
 	c := arkasset.New(arkasset.Options{Endpoint: srv.URL, Now: fixedNow})

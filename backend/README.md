@@ -275,7 +275,7 @@ docker compose logs agent plugin-runner | grep '<编号>'
 | PUT      | /api/v1/admin/ai/channels/:key                  | super_admin | 更新渠道（字段可选；`headers` 传了就整体替换） |
 | PUT      | /api/v1/admin/ai/channels/:key/secret           | super_admin | 设置渠道 API Key（只写） |
 | PUT      | /api/v1/admin/ai/channels/:key/secret-key       | super_admin | 设置 / 清除渠道 Secret Key（可选的第二凭证，空串清除，只写） |
-| PUT      | /api/v1/admin/ai/channels/:key/filing-secret    | super_admin | 设置渠道虚拟人像库的 `{access_key, secret_key}`（火山引擎 / BytePlus IAM 凭证，两项必填，只写）；配置本身随 `PUT /channels/:key` 的 `filing:{enabled,group_id,project_name}` 保存，全平台只能一个渠道启用 |
+| PUT      | /api/v1/admin/ai/channels/:key/filing-secret    | super_admin | 设置渠道虚拟人像库的 `{access_key, secret_key}`（火山引擎 / BytePlus IAM 凭证，两项必填，只写）；配置本身随 `PUT /channels/:key` 的 `filing:{enabled,project_name}` 保存（`group_id` 由首次备案时方舟 `CreateAssetGroup` 自动生成并写回，不手填），全平台只能一个渠道启用 |
 | POST     | /api/v1/admin/ai/channels/:key/pull-models      | admin       | 向上游拉取模型清单（`GET {base_url}/v1/models`，不落库）→ `{models:[{id,exists}],total}` |
 | POST     | /api/v1/admin/ai/channels/:key/models/import    | admin       | 把所选上游模型导入成“待配置”模型（未启用、没选协议），已有的跳过 |
 | PUT      | /api/v1/admin/ai/channels/:key/models/sort      | admin       | 调整渠道内模型顺序：`{keys}` 必须是该渠道全部模型 |

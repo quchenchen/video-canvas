@@ -63,6 +63,24 @@ func New(opts Options) *Client {
 	return &Client{http: outbound.Client("filing.ark", nil), endpoint: opts.Endpoint, now: now}
 }
 
+// CreateAssetGroup 创建一个素材组，返回方舟生成的素材组 ID（即后续 CreateAsset 的 GroupId）。
+// GroupId 只能由接口产生，不接受外部传入；每个备案渠道建一组，用渠道 key 命名便于在控制台识别。
+func (c *Client) CreateAssetGroup(ctx context.Context, t provider.FilingTarget) (string, error) {
+	body := map[string]any{
+		"Name": "video-canvas-" + t.ChannelKey, "Description": "video-canvas 虚拟人像库备案素材组",
+		"GroupType": "AIGC", "ProjectName": projectName(t),
+	}
+	resp, err := c.call(ctx, t, "CreateAssetGroup", body)
+	if err != nil {
+		return "", err
+	}
+	id := stringField(resp, "Id")
+	if id == "" {
+		return "", fmt.Errorf("方舟 CreateAssetGroup 响应缺少 Id")
+	}
+	return id, nil
+}
+
 // CreateAsset 把一张图片上传到素材组（异步审核），返回方舟素材 ID。imageURL 必须是方舟能从公网拉到的地址。
 func (c *Client) CreateAsset(ctx context.Context, t provider.FilingTarget, imageURL, name string) (string, error) {
 	body := map[string]any{

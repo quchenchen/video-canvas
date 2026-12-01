@@ -41,7 +41,7 @@ func newPluginDBEnv(t *testing.T) pluginDBEnv {
 	cfg := service.NewAIConfigService(models, channels, plugins, "p2-test-encryption-passphrase")
 	runner := plugin.NewInProcessRunnerClient(pluginrunner.NewServer(pluginrunner.Options{}).Handler())
 	pluginSvc := service.NewAIPluginService(plugins, cfg, channels, plugin.NewPrechecker(runner), nil)
-	channelSvc := service.NewAIChannelService(channels, cfg, cfg, nil, channels, nil)
+	channelSvc := service.NewAIChannelService(channels, cfg, cfg, nil, channels, nil, nil)
 	settings := service.NewPricingSettingsService(repository.NewSystemSettingRepository(db), nil)
 	audits := repository.NewAdminAssistantRepository(db)
 	user := &model.User{Username: "phase-two-admin", Password: "test", Role: model.RoleSuperAdmin}

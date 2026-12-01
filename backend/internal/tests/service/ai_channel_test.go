@@ -31,7 +31,7 @@ func newAchEnv(t *testing.T) *achEnv {
 	cfg := NewAIConfigService(repo, repo, repo, "test-master-key")
 	lister := &aiconfigfake.ModelLister{}
 	notifier := &aiconfigfake.Notifier{}
-	return &achEnv{svc: NewAIChannelService(repo, cfg, cfg, lister, repo, notifier), cfg: cfg, repo: repo, lister: lister, notifier: notifier}
+	return &achEnv{svc: NewAIChannelService(repo, cfg, cfg, lister, repo, notifier, nil), cfg: cfg, repo: repo, lister: lister, notifier: notifier}
 }
 
 // createInput 是一份合法的新建参数，用例在它的基础上改。
@@ -412,7 +412,7 @@ func TestAIChannelService_SetSecret(t *testing.T) {
 		adminWantCode(t, e.svc.SetSecret(ctx, 1, "main", "   "), errcode.ErrInvalidParams.Code)
 
 		noKey := NewAIConfigService(e.repo, e.repo, e.repo, "")
-		svc := NewAIChannelService(e.repo, noKey, noKey, e.lister, e.repo, e.notifier)
+		svc := NewAIChannelService(e.repo, noKey, noKey, e.lister, e.repo, e.notifier, nil)
 		adminWantCode(t, svc.SetSecret(ctx, 1, "main", "sk-1"), errcode.ErrInternal.Code)
 		if len(e.repo.Audits) != 0 {
 			t.Fatalf("失败不该写审计：%v", e.repo.AuditActions())
@@ -627,7 +627,7 @@ func TestAIChannelService_PullModels(t *testing.T) {
 
 	t.Run("没有注入拉取器时返回内部错误，而不是 panic", func(t *testing.T) {
 		e := seed(t, true)
-		svc := NewAIChannelService(e.repo, e.cfg, e.cfg, nil, e.repo, e.notifier)
+		svc := NewAIChannelService(e.repo, e.cfg, e.cfg, nil, e.repo, e.notifier, nil)
 		_, err := svc.PullModels(ctx, "main")
 		adminWantCode(t, err, errcode.ErrInternal.Code)
 	})
