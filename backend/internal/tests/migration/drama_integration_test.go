@@ -40,7 +40,9 @@ next:
 func TestDramaMigration_Upgrade(t *testing.T) {
 	db := isolatedDB(t)
 	// 短剧迁移（0017–0019）都留给升级步骤；0020 删表更晚，也不能提前跑；0042 给 0017 建的表加列，同样留到升级步骤
-	before := migrationsExcept(t, "0017_", "0018_", "0019_", "0020_", "0025_", "0026_", "0027_", "0042_", "0047_", "0048_", "0049_", "0050_", "0051_", "0052_", "0055_", "0057_")
+	// 0079 加的列在 0017–0019 建的三张表上，0080 的 UPDATE 读 drama_presets（0049 建表），
+	// 两者都得等对应迁移跑过，所以留到升级步骤。
+	before := migrationsExcept(t, "0017_", "0018_", "0019_", "0020_", "0025_", "0026_", "0027_", "0042_", "0047_", "0048_", "0049_", "0050_", "0051_", "0052_", "0055_", "0057_", "0079_", "0080_")
 	if err := migration.Run(context.Background(), db, migration.Options{FS: before, Logger: testLogger()}); err != nil {
 		t.Fatal(err)
 	}
