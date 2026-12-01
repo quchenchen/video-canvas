@@ -8,8 +8,8 @@ import { filingSiteOf, type ChannelFormState } from "@/utils/admin/channel-form"
 
 /**
  * 渠道弹窗里的「虚拟人像库」：用户真人库里的图片备案到这个渠道的方舟素材组，生成时以 asset:// 引用。
- * 素材组 ID 由方舟 CreateAssetGroup 自动生成并写回，只读展示；备案站点由 Base URL 推断，不手选；
- * AK/SK 只写，留空不改，两项一起填。全平台只能一个渠道启用（后端校验）。
+ * 素材组由方舟 CreateAssetGroup 自动创建并写回渠道配置，表单不展示也不需要填素材组 ID；
+ * 备案站点由 Base URL 推断，不手选；AK/SK 只写，留空不改，两项一起填。全平台只能一个渠道启用（后端校验）。
  * @param form 渠道表单
  * @param filing 渠道当前的虚拟人像库视图（看 AK/SK 是否已设置）；旧后端没有
  * @param accessKey 正在填写的 Access Key
@@ -61,38 +61,21 @@ export function FilingSection({
 
       {form.filingEnabled && (
         <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormField
-              label="素材组 ID"
-              htmlFor="channel-filing-group"
-              hint="由方舟 CreateAssetGroup 自动创建并写回，不需要手填。"
-            >
-              <Input
-                id="channel-filing-group"
-                readOnly
-                disabled
-                autoComplete="off"
-                spellCheck={false}
-                value={form.filingGroupId}
-                placeholder="启用后自动生成"
-              />
-            </FormField>
-            <FormField
-              label="项目名"
-              htmlFor="channel-filing-project"
-              hint="须与视频生成 Key 所属项目一致，留空为 default。"
-            >
-              <Input
-                id="channel-filing-project"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="default"
-                value={form.filingProjectName}
-                disabled={disabled}
-                onChange={(event) => onPatch({ filingProjectName: event.target.value })}
-              />
-            </FormField>
-          </div>
+          <FormField
+            label="项目名"
+            htmlFor="channel-filing-project"
+            hint="须与视频生成 Key 所属项目一致，留空为 default。素材组由系统自动创建，无需填写 ID。"
+          >
+            <Input
+              id="channel-filing-project"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="default"
+              value={form.filingProjectName}
+              disabled={disabled}
+              onChange={(event) => onPatch({ filingProjectName: event.target.value })}
+            />
+          </FormField>
           <FormField
             label={
               <span className="flex items-center gap-2">

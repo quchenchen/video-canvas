@@ -190,18 +190,22 @@ export interface ChannelView {
   created_at: string;
 }
 
-/** 渠道的虚拟人像库配置：真人图片备案到哪个方舟素材组；全平台只能有一个渠道启用 */
+/** 渠道的虚拟人像库配置（保存用）：只有开关与项目名；素材组 ID 由后端自动创建，前端不传 */
 export interface ChannelFiling {
   /** 是否启用 */
   enabled: boolean;
-  /** 方舟自动生成的素材组 ID：由 CreateAssetGroup 产生并写回，只读，不手填 */
-  group_id: string;
   /** 方舟项目名，空串按 default；须与视频生成 Key 所属项目一致 */
   project_name: string;
 }
 
 /** 渠道虚拟人像库的视图：AK/SK 只写不读，只告诉有没有设置 */
-export interface ChannelFilingView extends ChannelFiling {
+export interface ChannelFilingView {
+  /** 是否启用 */
+  enabled: boolean;
+  /** 方舟自动生成的素材组 ID：只供排障，不在表单展示，也不用手填 */
+  group_id: string;
+  /** 方舟项目名，空串按 default */
+  project_name: string;
   /** 由 base_url 推断的站点：cn-beijing（方舟国内站）/ ap-southeast-1（BytePlus） */
   site: string;
   /** Access Key 是否已设置 */

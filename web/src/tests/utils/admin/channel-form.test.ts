@@ -50,7 +50,6 @@ describe("emptyChannelForm", () => {
       maxConcurrency: "",
       maxRunning: "",
       filingEnabled: false,
-      filingGroupId: "",
       filingProjectName: "",
     });
   });
@@ -67,7 +66,6 @@ describe("channelFormFromView", () => {
       maxConcurrency: "",
       maxRunning: "",
       filingEnabled: false,
-      filingGroupId: "",
       filingProjectName: "",
     });
   });
@@ -296,12 +294,11 @@ describe("虚拟人像库配置", () => {
   test("视图 → 表单：带上虚拟人像库；旧后端没有 filing 时按未启用", () => {
     const form = channelFormFromView(view({ filing }));
     expect(form.filingEnabled).toBe(true);
-    expect(form.filingGroupId).toBe("group-1");
     expect(form.filingProjectName).toBe("");
     expect(channelFormFromView(view()).filingEnabled).toBe(false);
   });
 
-  test("没改虚拟人像库时不带 filing；改了就整体带上（GroupId 透传已有值）", () => {
+  test("没改虚拟人像库时不带 filing；改了就整体带上（只含开关与项目名）", () => {
     const original = view({ filing, base_url: official });
     expect(buildChannelRequest(channelFormFromView(original), original)).toMatchObject({
       ok: true,
@@ -313,8 +310,6 @@ describe("虚拟人像库配置", () => {
     );
     expect(result.ok && result.update.filing).toEqual({
       enabled: true,
-      // 自动生成的 GroupId 原样透传，不由前端编辑
-      group_id: "group-1",
       project_name: "p",
     });
   });
@@ -336,7 +331,7 @@ describe("虚拟人像库配置", () => {
   test("非官方地址的渠道不能启用；关闭不受限", () => {
     const original = view({ filing: { ...filing, enabled: false, group_id: "" } }); // api.openai.com
     const on = buildChannelRequest(
-      { ...channelFormFromView(original), filingEnabled: true, filingGroupId: "g" },
+      { ...channelFormFromView(original), filingEnabled: true },
       original,
     );
     expect(on.ok).toBe(false);
@@ -350,7 +345,6 @@ describe("虚拟人像库配置", () => {
         ...channelFormFromView(original),
         baseUrl: official,
         filingEnabled: true,
-        filingGroupId: "g",
       },
       original,
     );
@@ -358,7 +352,7 @@ describe("虚拟人像库配置", () => {
   });
 
   test("新建渠道不带 filing（虚拟人像库在编辑时配置）", () => {
-    const result = buildChannelRequest(newForm({ filingEnabled: true, filingGroupId: "g" }));
+    const result = buildChannelRequest(newForm({ filingEnabled: true }));
     expect(result.ok && "filing" in result.create).toBe(false);
   });
 });

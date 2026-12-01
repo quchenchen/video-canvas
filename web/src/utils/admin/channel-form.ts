@@ -59,9 +59,7 @@ export type ChannelFormState = {
   maxRunning: string;
   /** 是否启用虚拟人像库（方舟真人素材备案），只在编辑渠道时可改 */
   filingEnabled: boolean;
-  /** 虚拟人像库的方舟素材组 ID（只读）：由 CreateAssetGroup 自动生成，表单仅透传已有值 */
-  filingGroupId: string;
-  /** 虚拟人像库的方舟项目名，空表示 default */
+  /** 虚拟人像库的方舟项目名，空表示 default；素材组 ID 由后端自动创建，不在表单里 */
   filingProjectName: string;
 };
 
@@ -76,7 +74,6 @@ export function emptyChannelForm(): ChannelFormState {
     maxConcurrency: "",
     maxRunning: "",
     filingEnabled: false,
-    filingGroupId: "",
     filingProjectName: "",
   };
 }
@@ -98,7 +95,6 @@ export function channelFormFromView(view: ChannelView): ChannelFormState {
     maxConcurrency: numText(view.rate_limit?.max_concurrency),
     maxRunning: numText(view.rate_limit?.max_running),
     filingEnabled: !!view.filing?.enabled,
-    filingGroupId: view.filing?.group_id ?? "",
     filingProjectName: view.filing?.project_name ?? "",
   };
 }
@@ -187,7 +183,7 @@ const headerEntries = (headers: Record<string, string> | null | undefined) =>
 
 /**
  * 表单 → 请求体。新建用 create；编辑用 update（只含改过的字段，没改动时 changed=false）。
- * 错误键：name / baseUrl / headers / headers.<行号> / rps / maxConcurrency / maxRunning / filingGroupId
+ * 错误键：name / baseUrl / headers / headers.<行号> / rps / maxConcurrency / maxRunning
  * @param form 表单
  * @param original 编辑时的原渠道；新建不传
  */
@@ -208,10 +204,9 @@ export function buildChannelRequest(
   if ("error" in concurrency) errors.maxConcurrency = concurrency.error;
   const running = parseLimit(form.maxRunning, "最大同时生成数", true);
   if ("error" in running) errors.maxRunning = running.error;
-  // GroupId 由方舟 CreateAssetGroup 自动产生并写回渠道配置；表单只透传已有值，不再要求填写。
+  // GroupId 由方舟 CreateAssetGroup 自动产生并写回渠道配置，前端不展示也不提交；这里只发开关与项目名。
   const filing = {
     enabled: form.filingEnabled,
-    group_id: (original?.filing?.group_id ?? form.filingGroupId).trim(),
     project_name: form.filingProjectName.trim(),
   };
   if (filing.enabled && !errors.baseUrl && !isOfficialFilingHost(form.baseUrl)) {
@@ -261,7 +256,6 @@ export function buildChannelRequest(
   if (create.enabled !== !!original.enabled) update.enabled = create.enabled;
   const originalFiling = {
     enabled: !!original.filing?.enabled,
-    group_id: original.filing?.group_id ?? "",
     project_name: original.filing?.project_name ?? "",
   };
   if (JSON.stringify(filing) !== JSON.stringify(originalFiling)) update.filing = filing;
