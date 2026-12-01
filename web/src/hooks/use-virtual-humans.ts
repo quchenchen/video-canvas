@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { listVirtualHumans } from "@/api/virtual-human";
-import type { VirtualHumanDto } from "@/api/virtual-human/type";
+import type { FilingChannelDto, VirtualHumanDto } from "@/api/virtual-human/type";
 import { shouldPoll } from "@/utils/virtual-human/virtual-human";
 
 /** 有图片审核中时的轮询间隔（毫秒）：方舟没有回调，后端对同一用户也按 3 秒节流 */
@@ -17,6 +17,8 @@ const POLL_MS = 3000;
 export function useVirtualHumans(enabled = true) {
   const [humans, setHumans] = useState<VirtualHumanDto[] | null>(null);
   const [filingReady, setFilingReady] = useState(false);
+  /** 当前可备案的渠道（方舟 / BytePlus），用来显示渠道标记和判断哪些渠道还没提交 */
+  const [channels, setChannels] = useState<FilingChannelDto[]>([]);
   const [error, setError] = useState(false);
   /** 递增一次就重拉一次 */
   const [reloadKey, setReloadKey] = useState(0);
@@ -31,6 +33,7 @@ export function useVirtualHumans(enabled = true) {
         if (!active) return;
         setHumans(list.items);
         setFilingReady(list.filingReady);
+        setChannels(list.channels);
         setError(false);
       })
       .catch(() => {
@@ -72,6 +75,8 @@ export function useVirtualHumans(enabled = true) {
     humans,
     /** 管理员是否已配置好虚拟人像库；false 时不能加入新图片 */
     filingReady,
+    /** 当前可备案的渠道 */
+    channels,
     /** 还没拿到第一份数据 */
     loading: enabled && humans === null && !error,
     error: error && humans === null,

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useDropzone, type FileRejection } from "react-dropzone";
-import { ChevronRight, Upload } from "lucide-react";
+import { ChevronRight, ListPlus, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -20,6 +20,7 @@ import { FolderNameDialog } from "@/components/assets/folder-name-dialog";
 import { FolderPickerDialog } from "@/components/assets/folder-picker-dialog";
 import { NewMenu } from "@/components/assets/new-menu";
 import { UploadCard } from "@/components/assets/upload-card";
+import { BatchEnrollDialog } from "@/components/virtual-human/batch-enroll-dialog";
 import { EnrollDialog } from "@/components/virtual-human/enroll-dialog";
 import { EmptyMark } from "@/components/home/empty-mark";
 import {
@@ -84,6 +85,8 @@ export function LibraryView({
   const [removing, setRemoving] = useState<LibraryItemDto | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [enrolling, setEnrolling] = useState<AssetDto | null>(null);
+  /** 批量加入真人库：从资产库一次选多张，每张一个真人 */
+  const [batching, setBatching] = useState(false);
 
   /** 真人库：哪些图片已经加入（显示角标、不再提供「加入真人库」），管理员没配置虚拟人像库时不提供入口 */
   const humans = useVirtualHumans(true);
@@ -228,6 +231,12 @@ export function LibraryView({
         </nav>
         <div className="ml-auto flex items-center gap-1">
           <AssetSearch value={input} onChange={setInput} placeholder="搜索素材名称" />
+          {humans.filingReady && (
+            <Button variant="outline" size="sm" onClick={() => setBatching(true)}>
+              <ListPlus />
+              批量加入真人库
+            </Button>
+          )}
           <NewMenu
             canCreateFolder={folder === null}
             onCreateFolder={() => setCreating(true)}
@@ -396,10 +405,31 @@ export function LibraryView({
       <EnrollDialog
         asset={enrolling}
         humans={humans.humans ?? []}
+        channels={humans.channels}
         onClose={() => setEnrolling(null)}
         onDone={(human) => {
           humans.upsert(human);
           toast.success(`已加入「${human.name}」，正在备案`);
+        }}
+      />
+
+      <BatchEnrollDialog
+        open={batching}
+        humans={humans.humans ?? []}
+        channels={humans.channels}
+        onOpenChange={setBatching}
+        onDone={(result) => {
+          for (const human of result.items) humans.upsert(human);
+          const failed = result.failed.length;
+          if (result.items.length > 0) {
+            toast.success(
+              failed > 0
+                ? `已加入 ${result.items.length} 个真人，${failed} 张没加入：${result.failed[0]?.message ?? ""}`
+                : `已加入 ${result.items.length} 个真人，正在备案`,
+            );
+          } else if (failed > 0) {
+            toast.error(result.failed[0]?.message ?? "批量加入失败");
+          }
         }}
       />
 

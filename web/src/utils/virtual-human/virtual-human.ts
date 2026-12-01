@@ -1,7 +1,13 @@
 import { VIRTUAL_HUMAN_NAME_MAX } from "@/api/virtual-human";
 import type { AssetDto } from "@/api/asset/type";
 import type { AssetItem } from "@/utils/drama/assets";
-import type { FilingStatus, VirtualHumanDto, VirtualHumanImageDto } from "@/api/virtual-human/type";
+import type {
+  ChannelFilingState,
+  FilingChannelDto,
+  FilingStatus,
+  VirtualHumanDto,
+  VirtualHumanImageDto,
+} from "@/api/virtual-human/type";
 
 /** 名称校验结果：通过时带去掉首尾空白后的名称，不通过时带可直接展示的原因 */
 export type HumanNameResult = { ok: true; name: string } | { ok: false; message: string };
@@ -26,6 +32,103 @@ export const FILING_LABEL: Record<FilingStatus, string> = {
   active: "可用",
   failed: "失败",
 };
+
+/** 单个渠道上的备案文案：多一个「未提交」（管理员后来才启用的渠道） */
+export const CHANNEL_FILING_LABEL: Record<ChannelFilingState, string> = {
+  ...FILING_LABEL,
+  none: "未提交",
+};
+
+/** 图片在一个渠道上的备案视图：渠道没提交过时 status 为 none */
+export type ChannelFilingView = {
+  /** 渠道 key */
+  channelKey: string;
+  /** 渠道显示名 */
+  channelName: string;
+  /** 站点短标签：方舟 / BytePlus */
+  siteLabel: string;
+  /** 这个渠道上的状态 */
+  status: ChannelFilingState;
+  /** 失败原因 */
+  error: string;
+};
+
+/**
+ * 把一张图片的备案记录与当前可备案渠道对齐：没提交过的渠道补成 none，让用户看得见「还差哪个渠道」。
+ * 渠道已被管理员删掉的备案不列（它的凭证已经拿不到，也无法再提交）。
+ * @param image 真人图片
+ * @param channels 当前可备案的渠道
+ * @returns 每个渠道一条，顺序与渠道一致
+ */
+export function imageFilings(
+  image: VirtualHumanImageDto,
+  channels: FilingChannelDto[],
+): ChannelFilingView[] {
+  return channels.map((c) => {
+    const filing = image.filings.find((f) => f.channelKey === c.key);
+    return {
+      channelKey: c.key,
+      channelName: c.name,
+      siteLabel: c.siteLabel,
+      status: filing?.status ?? "none",
+      error: filing?.error ?? "",
+    };
+  });
+}
+
+/** 渠道的悬停说明：站点 + 渠道名，同站多渠道时也能分清 */
+export const channelTitle = (c: { siteLabel: string; name: string }) =>
+  c.name && c.name !== c.siteLabel ? `${c.siteLabel} · ${c.name}` : c.siteLabel;
+
+/**
+ * 一个真人在某个渠道上的整体状态：任一图片可用就是可用，否则有审核中的算审核中，
+ * 否则有失败的算失败，全都没提交过是 none。
+ * @param human 真人
+ * @param channelKey 渠道 key
+ */
+export function humanChannelState(human: VirtualHumanDto, channelKey: string): ChannelFilingState {
+  let state: ChannelFilingState = "none";
+  for (const img of human.images) {
+    const filing = img.filings.find((f) => f.channelKey === channelKey);
+    if (!filing) continue;
+    if (filing.status === "active") return "active";
+    if (filing.status === "pending") state = "pending";
+    else if (state !== "pending") state = "failed";
+  }
+  return state;
+}
+
+/**
+ * 还需要补交 / 重试的图片数：有渠道没提交过，或在该渠道上失败。
+ * @param humans 全部真人
+ * @param channels 当前可备案的渠道
+ */
+export function pendingFilingImages(
+  humans: VirtualHumanDto[],
+  channels: FilingChannelDto[],
+): number {
+  let n = 0;
+  for (const h of humans) {
+    for (const img of h.images) {
+      const needs = channels.some((c) => {
+        const f = img.filings.find((x) => x.channelKey === c.key);
+        return !f || f.status === "failed";
+      });
+      if (needs) n += 1;
+    }
+  }
+  return n;
+}
+
+/**
+ * 素材文件名 → 默认真人名称：去掉扩展名与「_正面」这类分段，只留第一段，最多 30 字。
+ * @param fileName 素材文件名
+ */
+export function defaultHumanName(fileName: string | null | undefined): string {
+  const base = (fileName ?? "").replace(/\.[^.]+$/, "");
+  const first = base.split(/[_\-\s]/)[0] ?? "";
+  return Array.from(first).slice(0, VIRTUAL_HUMAN_NAME_MAX).join("");
+}
 
 /** 真人库的筛选：全部或某个整体状态 */
 export type HumanFilter = "all" | FilingStatus;

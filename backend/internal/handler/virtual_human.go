@@ -43,7 +43,21 @@ func (h *VirtualHumanHandler) Create(c *gin.Context) {
 	if !BindJSON(c, &req) {
 		return
 	}
-	v, err := h.svc.Create(c.Request.Context(), currentUserID(c), req.Name, req.AssetID)
+	v, err := h.svc.Create(c.Request.Context(), currentUserID(c), req.Name, req.AssetID, req.Channels)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.Created(c, v)
+}
+
+// BatchCreate 批量加入真人库：每张图新建一个真人并提交备案，201
+func (h *VirtualHumanHandler) BatchCreate(c *gin.Context) {
+	var req model.BatchEnrollVirtualHumanReq
+	if !BindJSON(c, &req) {
+		return
+	}
+	v, err := h.svc.BatchCreate(c.Request.Context(), currentUserID(c), req.Items, req.Channels)
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -106,7 +120,7 @@ func (h *VirtualHumanHandler) AddImage(c *gin.Context) {
 	if !BindJSON(c, &req) {
 		return
 	}
-	v, err := h.svc.AddImage(c.Request.Context(), currentUserID(c), id, req.AssetID)
+	v, err := h.svc.AddImage(c.Request.Context(), currentUserID(c), id, req.AssetID, req.Channels)
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -132,13 +146,35 @@ func (h *VirtualHumanHandler) SetCover(c *gin.Context) {
 	response.OK(c, v)
 }
 
-// RetryImage 重新提交一张备案失败的图片
-func (h *VirtualHumanHandler) RetryImage(c *gin.Context) {
+// SubmitImageFilings 补交 / 重试一张图片的备案：body 里的 channel_key 留空表示全部启用渠道
+func (h *VirtualHumanHandler) SubmitImageFilings(c *gin.Context) {
 	id, ok := CanvasPathID(c)
 	if !ok {
 		return
 	}
-	v, err := h.svc.RetryImage(c.Request.Context(), currentUserID(c), id)
+	var req model.SubmitVirtualHumanFilingReq
+	if !BindJSON(c, &req) {
+		return
+	}
+	v, err := h.svc.SubmitFilings(c.Request.Context(), currentUserID(c), id, req.ChannelKey)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, v)
+}
+
+// SubmitHumanFilings 给一个真人的全部图片补交 / 重试备案
+func (h *VirtualHumanHandler) SubmitHumanFilings(c *gin.Context) {
+	id, ok := CanvasPathID(c)
+	if !ok {
+		return
+	}
+	var req model.SubmitVirtualHumanFilingReq
+	if !BindJSON(c, &req) {
+		return
+	}
+	v, err := h.svc.SubmitHumanFilings(c.Request.Context(), currentUserID(c), id, req.ChannelKey)
 	if err != nil {
 		response.Fail(c, err)
 		return

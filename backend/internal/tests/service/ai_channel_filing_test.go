@@ -11,8 +11,8 @@ import (
 	. "video-canvas/internal/service"
 )
 
-// 本文件测试渠道的虚拟人像库（方舟备案）配置：保存与校验、全平台只允许一个渠道启用、只写的 AK/SK，
-// 以及真人库取备案目标（FilingTarget）时的「配齐才算可用」与素材组自动创建。
+// 本文件测试渠道的虚拟人像库（方舟 / BytePlus 备案）配置：保存与校验、多个渠道可同时启用、只写的 AK/SK，
+// 以及取备案目标（FilingTarget / FilingTargets）时的「配齐才算可用」与素材组自动创建。
 
 // officialInput 是方舟国内站官方地址的渠道，虚拟人像库只对这类渠道开放。
 func officialInput() ChannelCreateInput {
@@ -157,7 +157,7 @@ func TestAIChannelService_UpdateFiling(t *testing.T) {
 		adminWantCode(t, err, errcode.ErrChannelInvalid.Code)
 	})
 
-	t.Run("全平台只允许一个渠道启用", func(t *testing.T) {
+	t.Run("方舟与 BytePlus 可以同时启用，互不顶掉", func(t *testing.T) {
 		e := newAchEnv(t)
 		_, _ = e.svc.Create(ctx, officialInput())
 		other := officialInput()
@@ -166,11 +166,13 @@ func TestAIChannelService_UpdateFiling(t *testing.T) {
 		if _, err := e.svc.Update(ctx, ChannelUpdateInput{Key: "main", Filing: filingOn(), ActorID: 5}); err != nil {
 			t.Fatal(err)
 		}
-		_, err := e.svc.Update(ctx, ChannelUpdateInput{Key: "second", Filing: filingOn(), ActorID: 5})
-		adminWantCode(t, err, errcode.ErrChannelInvalid.Code)
-		// 已启用的渠道自己再保存不受影响
-		if _, err := e.svc.Update(ctx, ChannelUpdateInput{Key: "main", Filing: filingOn(), ActorID: 5}); err != nil {
-			t.Fatal(err)
+		if _, err := e.svc.Update(ctx, ChannelUpdateInput{Key: "second", Filing: filingOn(), ActorID: 5}); err != nil {
+			t.Fatalf("第二个渠道也应能启用：%v", err)
+		}
+		// 各自保留自己的配置
+		view, _ := e.svc.Get(ctx, "main")
+		if !view.Filing.Enabled {
+			t.Fatalf("先启用的渠道不应被关掉：%+v", view.Filing)
 		}
 	})
 }
@@ -232,17 +234,17 @@ func TestAIChannelService_FilingTarget(t *testing.T) {
 	_, _ = e.svc.Create(ctx, in)
 
 	// 没有渠道启用
-	if got, err := e.svc.FilingTarget(ctx); err != nil || got != nil {
+	if got, err := e.svc.FilingTarget(ctx, "main"); err != nil || got != nil {
 		t.Fatalf("没有启用时应返回 nil：%+v %v", got, err)
 	}
 	// 启用了但密钥没配齐也不算可用
 	_, _ = e.svc.Update(ctx, ChannelUpdateInput{Key: "main", Filing: filingOn(), ActorID: 5})
-	if got, _ := e.svc.FilingTarget(ctx); got != nil {
+	if got, _ := e.svc.FilingTarget(ctx, "main"); got != nil {
 		t.Fatalf("密钥没配齐时应返回 nil：%+v", got)
 	}
 	_ = e.svc.SetFilingSecret(ctx, 6, "main", "AK", "SK")
 	// 配齐但素材组还没建：自动调 CreateAssetGroup，并用它生成的 GroupId
-	got, err := e.svc.FilingTarget(ctx)
+	got, err := e.svc.FilingTarget(ctx, "main")
 	if err != nil || got == nil {
 		t.Fatalf("配齐后应返回目标：%+v %v", got, err)
 	}
@@ -254,7 +256,7 @@ func TestAIChannelService_FilingTarget(t *testing.T) {
 		t.Fatalf("首次应调用一次 CreateAssetGroup，实际 %d", creator.calls)
 	}
 	// 再取一次：GroupId 已写回渠道配置，不再重复建组
-	again, err := e.svc.FilingTarget(ctx)
+	again, err := e.svc.FilingTarget(ctx, "main")
 	if err != nil || again == nil || again.GroupID != "group-auto-1" {
 		t.Fatalf("二次取目标不符合预期：%+v %v", again, err)
 	}
@@ -272,7 +274,7 @@ func TestAIChannelService_FilingTarget_KeepsExistingGroup(t *testing.T) {
 	_, _ = e.svc.Create(ctx, in)
 	seedGroup(t, e, "main", "group-existing")
 	_ = e.svc.SetFilingSecret(ctx, 6, "main", "AK", "SK")
-	got, err := e.svc.FilingTarget(ctx)
+	got, err := e.svc.FilingTarget(ctx, "main")
 	if err != nil || got == nil || got.GroupID != "group-existing" {
 		t.Fatalf("已有 GroupId 应直接复用：%+v %v", got, err)
 	}
@@ -289,7 +291,67 @@ func TestAIChannelService_FilingTarget_GroupCreateFails(t *testing.T) {
 	_, _ = e.svc.Create(ctx, in)
 	_, _ = e.svc.Update(ctx, ChannelUpdateInput{Key: "main", Filing: filingOn(), ActorID: 5})
 	_ = e.svc.SetFilingSecret(ctx, 6, "main", "AK", "SK")
-	if _, err := e.svc.FilingTarget(ctx); err == nil {
+	if _, err := e.svc.FilingTarget(ctx, "main"); err == nil {
 		t.Fatal("建组失败应向上返回错误")
+	}
+}
+
+// 两个站点同时启用时：各自的素材组、凭证、站点互不干扰，模型切到哪边就用哪边的备案。
+func TestAIChannelService_FilingTargets(t *testing.T) {
+	ctx := context.Background()
+	creator := &fakeGroupCreator{id: "group-auto"}
+	e := newFilingEnv(t, creator)
+	_, _ = e.svc.Create(ctx, officialInput())
+	bp := officialInput()
+	bp.Key, bp.Name = "bp", "BytePlus"
+	bp.BaseURL = "https://ark.ap-southeast.bytepluses.com/api/v3"
+	_, _ = e.svc.Create(ctx, bp)
+
+	// 都没启用：空
+	if got, err := e.svc.FilingTargets(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("没有启用时应返回空：%+v %v", got, err)
+	}
+	_, _ = e.svc.Update(ctx, ChannelUpdateInput{Key: "main", Filing: filingOn(), ActorID: 5})
+	_, _ = e.svc.Update(ctx, ChannelUpdateInput{Key: "bp", Filing: filingOn(), ActorID: 5})
+	// 只配了开关没配凭证：列表里没有它们
+	if channels, _ := e.svc.FilingChannels(ctx); len(channels) != 0 {
+		t.Fatalf("凭证没配齐时不应出现在可备案渠道里：%+v", channels)
+	}
+	if targets, _ := e.svc.FilingTargets(ctx); len(targets) != 0 {
+		t.Fatalf("凭证没配齐时不应有目标：%+v", targets)
+	}
+
+	_ = e.svc.SetFilingSecret(ctx, 6, "main", "AK1", "SK1")
+	_ = e.svc.SetFilingSecret(ctx, 6, "bp", "AK2", "SK2")
+	targets, err := e.svc.FilingTargets(ctx)
+	if err != nil || len(targets) != 2 {
+		t.Fatalf("应返回两个目标：%+v %v", targets, err)
+	}
+	byKey := map[string]provider.FilingTarget{}
+	for _, tg := range targets {
+		byKey[tg.ChannelKey] = tg
+	}
+	if byKey["main"].AccessKey != "AK1" || byKey["bp"].AccessKey != "AK2" || byKey["bp"].BaseURL != bp.BaseURL {
+		t.Fatalf("目标不符合预期：%+v", byKey)
+	}
+
+	channels, err := e.svc.FilingChannels(ctx)
+	if err != nil || len(channels) != 2 {
+		t.Fatalf("channels = %+v, %v", channels, err)
+	}
+	labels := map[string]string{}
+	for _, c := range channels {
+		labels[c.Key] = c.SiteLabel
+	}
+	if labels["main"] != "方舟" || labels["bp"] != "BytePlus" {
+		t.Fatalf("站点标签 = %v", labels)
+	}
+
+	// 按渠道取目标；没见过 / 已删除的渠道返回 nil
+	if got, _ := e.svc.FilingTarget(ctx, "bp"); got == nil || got.SecretKey != "SK2" {
+		t.Fatalf("按渠道取目标 = %+v", got)
+	}
+	if got, _ := e.svc.FilingTarget(ctx, "nope"); got != nil {
+		t.Fatalf("不存在的渠道应返回 nil：%+v", got)
 	}
 }

@@ -67,6 +67,7 @@ func All() []any {
 		&AssetLibraryItem{},
 		&VirtualHuman{},
 		&VirtualHumanImage{},
+		&VirtualHumanImageFiling{},
 		&DramaProject{},
 		&DramaPreset{},
 		&DramaViewer{},

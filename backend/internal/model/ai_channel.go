@@ -47,7 +47,8 @@ func ChannelFilingSecretKeyName(channelKey string) string {
 }
 
 // ChannelFiling 是渠道的虚拟人像库配置（存在 ai_channels.filing_json）。
-// 整个平台只有一个渠道能启用：真人图片只备案到这一个渠道，生成时只有走这个渠道的任务才会用 asset:// 引用。
+// 方舟与 BytePlus（以及同站的多个渠道）可以同时启用：每个渠道是独立账号，真人图片在各渠道分别备案，
+// 生成时按任务实际走的渠道取对应渠道的素材，模型切换不必来回停用另一个渠道。
 type ChannelFiling struct {
 	Enabled     bool   `json:"enabled"`      // 是否启用
 	GroupID     string `json:"group_id"`     // 方舟素材组 ID，备案的图片都放进这个组

@@ -420,6 +420,14 @@ func FilingSiteFor(baseURL string) FilingSite {
 	return FilingSite{Name: "cn-beijing", Host: "ark.cn-beijing.volcengineapi.com", Region: "cn-beijing"}
 }
 
+// FilingSiteShortLabel 返回站点短标签，真人库的渠道标记用它区分方舟与 BytePlus。
+func FilingSiteShortLabel(site string) string {
+	if strings.EqualFold(strings.TrimSpace(site), "ap-southeast-1") {
+		return "BytePlus"
+	}
+	return "方舟"
+}
+
 // 方舟素材的审核状态（FilingClient.GetAsset 的返回值，已从上游取值归一）。
 const (
 	FilingAssetProcessing = "processing" // 审核中

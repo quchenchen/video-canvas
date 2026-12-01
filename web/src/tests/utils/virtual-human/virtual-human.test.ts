@@ -1,14 +1,18 @@
 import { describe, expect, test } from "bun:test";
 
-import type { VirtualHumanDto } from "@/api/virtual-human/type";
+import type { FilingChannelDto, VirtualHumanDto } from "@/api/virtual-human/type";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { AssetItem } from "@/utils/drama/assets";
 import {
+  defaultHumanName,
   enrollTarget,
   filterHumans,
+  humanChannelState,
   humanCounts,
   humanOfAsset,
   humanPickGroups,
+  imageFilings,
+  pendingFilingImages,
   readyImages,
   shouldPoll,
   validateHumanName,
@@ -39,6 +43,16 @@ const human = (id: string, statuses: ("pending" | "active" | "failed")[]): Virtu
     asset: asset(`${id}${i}`),
     status,
     error: "",
+    filings: [
+      {
+        channelKey: "ark",
+        channelName: "火山方舟",
+        site: "cn-beijing",
+        siteLabel: "方舟",
+        status,
+        error: "",
+      },
+    ],
   })),
   createdAt: "2026-11-18T00:00:00Z",
 });
@@ -141,5 +155,60 @@ describe("enrollTarget：短剧资产卡能不能加入真人库", () => {
     expect(
       enrollTarget(item({ data: { kind: "character", src: "/files/a.png" } as CanvasNodeData })),
     ).toBeNull();
+  });
+});
+
+const ark: FilingChannelDto = {
+  key: "ark",
+  name: "火山方舟",
+  site: "cn-beijing",
+  siteLabel: "方舟",
+};
+const byteplus: FilingChannelDto = {
+  key: "byteplus",
+  name: "BytePlus",
+  site: "ap-southeast-1",
+  siteLabel: "BytePlus",
+};
+
+describe("imageFilings：图片在各渠道的备案", () => {
+  test("没提交过的渠道补成 none，顺序跟随渠道", () => {
+    const h = human("a", ["active"]);
+    const got = imageFilings(h.images[0]!, [byteplus, ark]);
+    expect(got.map((f) => [f.channelKey, f.status])).toEqual([
+      ["byteplus", "none"],
+      ["ark", "active"],
+    ]);
+    expect(got[0]!.siteLabel).toBe("BytePlus");
+  });
+
+  test("渠道被删掉的旧备案不显示", () => {
+    const h = human("a", ["failed"]);
+    expect(imageFilings(h.images[0]!, []).length).toBe(0);
+  });
+});
+
+describe("humanChannelState / pendingFilingImages：按渠道看进度", () => {
+  test("有一个渠道可用就是可用；全没提交是 none", () => {
+    const h = human("a", ["active", "pending"]);
+    expect(humanChannelState(h, "ark")).toBe("active");
+    expect(humanChannelState(h, "byteplus")).toBe("none");
+  });
+
+  test("有渠道没提交或失败，就算还需要补交", () => {
+    const ok = human("a", ["active"]);
+    expect(pendingFilingImages([ok], [ark])).toBe(0);
+    expect(pendingFilingImages([ok], [ark, byteplus])).toBe(1);
+    const bad = human("b", ["failed"]);
+    expect(pendingFilingImages([bad], [ark])).toBe(1);
+  });
+});
+
+describe("defaultHumanName：文件名当真人名称", () => {
+  test("去掉扩展名和 _ / - / 空格后的分段，最多 30 字", () => {
+    expect(defaultHumanName("迅哥儿_正面.png")).toBe("迅哥儿");
+    expect(defaultHumanName("林-黛玉-1.jpg")).toBe("林");
+    expect(defaultHumanName(null)).toBe("");
+    expect(defaultHumanName(`${"长".repeat(40)}.png`)).toHaveLength(30);
   });
 });

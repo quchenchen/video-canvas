@@ -407,6 +407,7 @@ function AssetList({ items }: { items: AssetItem[] }) {
             <EnrollDialog
               asset={enrolling}
               humans={humans.humans ?? []}
+              channels={humans.channels}
               onClose={() => setEnrolling(null)}
               onDone={(human) => {
                 humans.upsert(human);

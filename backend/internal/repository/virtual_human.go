@@ -55,9 +55,12 @@ func (r *VirtualHumanRepository) RenameHuman(ctx context.Context, userID, id uin
 	return nil
 }
 
-// CreateHumanWithImage 在一个事务里新建真人和它的第一张图片，成功后两者的 ID 已回填（img.HumanID 指向新真人）。
+// CreateHumanWithImageAndFilings 在一个事务里新建真人、第一张图片和它在各渠道的备案行，
+// 成功后三者的 ID 已回填（img.HumanID 指向新真人，filings 的 ImageID 指向新图片）。
 // 这张素材已在该用户的真人库里返回 ErrDuplicate。
-func (r *VirtualHumanRepository) CreateHumanWithImage(ctx context.Context, h *model.VirtualHuman, img *model.VirtualHumanImage) error {
+func (r *VirtualHumanRepository) CreateHumanWithImageAndFilings(
+	ctx context.Context, h *model.VirtualHuman, img *model.VirtualHumanImage, filings []model.VirtualHumanImageFiling,
+) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(h).Error; err != nil {
 			return err
@@ -69,13 +72,17 @@ func (r *VirtualHumanRepository) CreateHumanWithImage(ctx context.Context, h *mo
 			}
 			return err
 		}
-		return nil
+		return createFilings(tx, img, filings)
 	})
 }
 
-// DeleteHuman 在一个事务里删除真人和它的全部图片行，不动 assets；不存在或不属于该用户返回 ErrNotFound。
+// DeleteHuman 在一个事务里删除真人、它的全部图片行和备案行，不动 assets；不存在或不属于该用户返回 ErrNotFound。
 func (r *VirtualHumanRepository) DeleteHuman(ctx context.Context, userID, id uint64) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		sub := tx.Model(&model.VirtualHumanImage{}).Select("id").Where("human_id = ? AND user_id = ?", id, userID)
+		if err := tx.Where("user_id = ? AND image_id IN (?)", userID, sub).Delete(&model.VirtualHumanImageFiling{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("human_id = ? AND user_id = ?", id, userID).Delete(&model.VirtualHumanImage{}).Error; err != nil {
 			return err
 		}
@@ -122,10 +129,46 @@ func (r *VirtualHumanRepository) GetImageByAsset(ctx context.Context, userID, as
 	return &img, nil
 }
 
-// UpdateImageFiling 写回一张图片的备案结果（渠道、方舟素材 ID、状态、失败原因），不存在返回 ErrNotFound。
-func (r *VirtualHumanRepository) UpdateImageFiling(ctx context.Context, img *model.VirtualHumanImage) error {
-	res := r.db.WithContext(ctx).Model(&model.VirtualHumanImage{}).Where("id = ? AND user_id = ?", img.ID, img.UserID).
-		Updates(map[string]any{"channel_key": img.ChannelKey, "ark_asset_id": img.ArkAssetID, "status": img.Status, "error": img.Error})
+// ListFilings 返回用户全部图片的备案记录，按图片、渠道排列。
+func (r *VirtualHumanRepository) ListFilings(ctx context.Context, userID uint64) ([]model.VirtualHumanImageFiling, error) {
+	var rows []model.VirtualHumanImageFiling
+	err := r.db.WithContext(ctx).Where("user_id = ?", userID).Order("image_id ASC, id ASC").Find(&rows).Error
+	return rows, err
+}
+
+// ListFilingsByImage 返回一张图片在各渠道的备案记录，按创建顺序。
+func (r *VirtualHumanRepository) ListFilingsByImage(ctx context.Context, userID, imageID uint64) ([]model.VirtualHumanImageFiling, error) {
+	var rows []model.VirtualHumanImageFiling
+	err := r.db.WithContext(ctx).Where("user_id = ? AND image_id = ?", userID, imageID).Order("id ASC").Find(&rows).Error
+	return rows, err
+}
+
+// GetFilingByAssetChannel 按 (用户, 素材, 渠道) 查备案记录，没有返回 ErrNotFound。
+// 生成时按任务所走的渠道查它：一张图可能只在其中一个渠道备案过。
+func (r *VirtualHumanRepository) GetFilingByAssetChannel(ctx context.Context, userID, assetID uint64, channelKey string) (*model.VirtualHumanImageFiling, error) {
+	var f model.VirtualHumanImageFiling
+	if err := r.db.WithContext(ctx).Where("user_id = ? AND asset_id = ? AND channel_key = ?", userID, assetID, channelKey).
+		First(&f).Error; err != nil {
+		return nil, translate(err)
+	}
+	return &f, nil
+}
+
+// CreateFiling 新建一条备案记录：同一 (用户, 素材, 渠道) 重复返回 ErrDuplicate。
+func (r *VirtualHumanRepository) CreateFiling(ctx context.Context, f *model.VirtualHumanImageFiling) error {
+	if err := r.db.WithContext(ctx).Create(f).Error; err != nil {
+		if isUniqueViolation(err) {
+			return ErrDuplicate
+		}
+		return err
+	}
+	return nil
+}
+
+// UpdateFiling 写回一条备案的方舟素材 ID、状态与失败原因，不存在返回 ErrNotFound。
+func (r *VirtualHumanRepository) UpdateFiling(ctx context.Context, f *model.VirtualHumanImageFiling) error {
+	res := r.db.WithContext(ctx).Model(&model.VirtualHumanImageFiling{}).Where("id = ? AND user_id = ?", f.ID, f.UserID).
+		Updates(map[string]any{"ark_asset_id": f.ArkAssetID, "status": f.Status, "error": f.Error})
 	if res.Error != nil {
 		return res.Error
 	}
@@ -133,6 +176,29 @@ func (r *VirtualHumanRepository) UpdateImageFiling(ctx context.Context, img *mod
 		return ErrNotFound
 	}
 	return nil
+}
+
+// DeleteFiling 删除一条备案记录，不存在返回 ErrNotFound。
+func (r *VirtualHumanRepository) DeleteFiling(ctx context.Context, userID, id uint64) error {
+	res := r.db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).Delete(&model.VirtualHumanImageFiling{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// createFilings 在一张图片下批量插入备案行：先回填 ImageID，插入后回填 ID（调用方拿到的切片与这里共用底层数组）。
+func createFilings(tx *gorm.DB, img *model.VirtualHumanImage, filings []model.VirtualHumanImageFiling) error {
+	if len(filings) == 0 {
+		return nil
+	}
+	for i := range filings {
+		filings[i].ImageID = img.ID
+	}
+	return tx.Create(&filings).Error
 }
 
 // SetImageSort 修改图片顺序，不存在返回 ErrNotFound。
@@ -147,16 +213,21 @@ func (r *VirtualHumanRepository) SetImageSort(ctx context.Context, userID, id ui
 	return nil
 }
 
-// DeleteImage 删除一张图片行，不动 assets；不存在返回 ErrNotFound。
+// DeleteImage 删除一张图片和它的备案行，不动 assets；不存在返回 ErrNotFound。
 func (r *VirtualHumanRepository) DeleteImage(ctx context.Context, userID, id uint64) error {
-	res := r.db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).Delete(&model.VirtualHumanImage{})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("user_id = ? AND image_id = ?", userID, id).Delete(&model.VirtualHumanImageFiling{}).Error; err != nil {
+			return err
+		}
+		res := tx.Where("id = ? AND user_id = ?", id, userID).Delete(&model.VirtualHumanImage{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 // characterAssetPath 找出主图或补充图引用了 $ids 里任一素材的角色卡节点（lax 模式下 == 两边是序列时任一相等即为真）。
@@ -194,9 +265,12 @@ func (r *CanvasProjectRepository) CanvasesUsingAssets(ctx context.Context, userI
 // errHumanGone 只在本文件内部使用：事务中途发现真人已被删除。
 var errHumanGone = errors.New("virtual human gone")
 
-// CreateImageInHuman 在事务里确认真人仍存在后新建图片：真人不存在返回 ErrNotFound，素材重复返回 ErrDuplicate。
-// 和 GetHuman + CreateImage 分开调用相比，避免真人刚被删掉时留下没有主人的图片行。
-func (r *VirtualHumanRepository) CreateImageInHuman(ctx context.Context, img *model.VirtualHumanImage) error {
+// CreateImageInHumanWithFilings 在事务里确认真人仍存在后新建图片和它的备案行：
+// 真人不存在返回 ErrNotFound，素材重复返回 ErrDuplicate。
+// 和 GetHuman + Create 分开调用相比，避免真人刚被删掉时留下没有主人的图片行。
+func (r *VirtualHumanRepository) CreateImageInHumanWithFilings(
+	ctx context.Context, img *model.VirtualHumanImage, filings []model.VirtualHumanImageFiling,
+) error {
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var n int64
 		if err := tx.Model(&model.VirtualHuman{}).Where("id = ? AND user_id = ?", img.HumanID, img.UserID).
@@ -206,7 +280,10 @@ func (r *VirtualHumanRepository) CreateImageInHuman(ctx context.Context, img *mo
 		if n == 0 {
 			return errHumanGone
 		}
-		return tx.Create(img).Error
+		if err := tx.Create(img).Error; err != nil {
+			return err
+		}
+		return createFilings(tx, img, filings)
 	})
 	switch {
 	case errors.Is(err, errHumanGone):

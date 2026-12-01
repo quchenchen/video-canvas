@@ -9,11 +9,13 @@ import {
   removeVirtualHuman,
   removeVirtualHumanImage,
   renameVirtualHuman,
-  retryVirtualHumanImage,
   setVirtualHumanCover,
+  submitVirtualHumanFilings,
+  submitVirtualHumanImageFilings,
   VIRTUAL_HUMAN_MAX_IMAGES,
 } from "@/api/virtual-human";
 import type {
+  FilingChannelDto,
   VirtualHumanDto,
   VirtualHumanImageDto,
   VirtualHumanRefDto,
@@ -34,20 +36,27 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { humanOfAsset, validateHumanName } from "@/utils/virtual-human/virtual-human";
+import {
+  channelTitle,
+  humanOfAsset,
+  imageFilings,
+  pendingFilingImages,
+  validateHumanName,
+} from "@/utils/virtual-human/virtual-human";
 
-import { FilingStatus } from "./filing-status";
+import { FilingChannelChips, FilingStatus } from "./filing-status";
 
 /** 待确认的移除：整个真人，或其中一张图片 */
 type RemoveTarget = { kind: "human" } | { kind: "image"; image: VirtualHumanImageDto };
 
 /**
- * 真人详情：改名、看每张图片的备案状态和失败原因、重新提交、设封面、从资产库加图、移除图片 / 真人。
+ * 真人详情：改名、看每张图片在每个渠道的备案状态和失败原因、按渠道补交 / 重试、设封面、从资产库加图、移除图片 / 真人。
  * 打开时查一次引用：被角色卡用着的图片不能移除，真人有任一图片被用着也不能移除，确认框里列出是哪些角色卡。
  * 移除会删除方舟侧的素材（不可恢复），个人资产库里的原图不动。
  * @param human 当前真人（取自列表，轮询结果会实时反映进来）；null 是关着
  * @param humans 全部真人，加图时用来标出已在真人库的图片
  * @param filingReady 虚拟人像库是否已配置；没配置时不能加图、不能重新提交
+ * @param channels 可备案的渠道（方舟 / BytePlus）
  * @param onClose 关闭
  * @param onChange 真人有变化（改名、加图、设封面、重新提交）
  * @param onRemoved 真人已被移除
@@ -56,6 +65,7 @@ export function HumanDetailDialog({
   human,
   humans,
   filingReady,
+  channels,
   onClose,
   onChange,
   onRemoved,
@@ -63,6 +73,7 @@ export function HumanDetailDialog({
   human: VirtualHumanDto | null;
   humans: VirtualHumanDto[];
   filingReady: boolean;
+  channels: FilingChannelDto[];
   onClose: () => void;
   onChange: (human: VirtualHumanDto) => void;
   onRemoved: (id: string) => void;
@@ -80,6 +91,7 @@ export function HumanDetailDialog({
               human={shown}
               humans={humans}
               filingReady={filingReady}
+              channels={channels}
               onClose={onClose}
               onChange={onChange}
               onRemoved={onRemoved}
@@ -95,6 +107,7 @@ function HumanDetail({
   human,
   humans,
   filingReady,
+  channels,
   onClose,
   onChange,
   onRemoved,
@@ -102,6 +115,7 @@ function HumanDetail({
   human: VirtualHumanDto;
   humans: VirtualHumanDto[];
   filingReady: boolean;
+  channels: FilingChannelDto[];
   onClose: () => void;
   onChange: (human: VirtualHumanDto) => void;
   onRemoved: (id: string) => void;
@@ -165,14 +179,25 @@ function HumanDetail({
   };
 
   const canAdd = filingReady && human.images.length < VIRTUAL_HUMAN_MAX_IMAGES;
+  const pending = pendingFilingImages([human], channels);
 
   return (
     <>
-      <div className="flex items-center gap-3 px-6 pt-6 pr-14 pb-4">
+      <div className="flex flex-wrap items-center gap-3 px-6 pt-6 pr-14 pb-4">
         <DialogTitle className="sr-only">{human.name}</DialogTitle>
-        <DialogDescription className="sr-only">真人的图片与备案状态</DialogDescription>
+        <DialogDescription className="sr-only">真人的图片与各渠道备案状态</DialogDescription>
         <NameField human={human} onChange={onChange} />
         <FilingStatus status={human.status} />
+        {channels.length > 0 && (
+          <span className="text-muted-foreground text-[11px]">
+            备案渠道：
+            {channels.map((c) => (
+              <span key={c.key} title={channelTitle(c)} className="ml-1">
+                {c.siteLabel}
+              </span>
+            ))}
+          </span>
+        )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
@@ -185,7 +210,12 @@ function HumanDetail({
               usedBy={refsOf(image.id).length}
               busy={busy}
               filingReady={filingReady}
-              onRetry={() => void run(`retry-${image.id}`, () => retryVirtualHumanImage(image.id))}
+              channels={channels}
+              onRetry={(channelKey) =>
+                void run(`filing-${image.id}-${channelKey}`, () =>
+                  submitVirtualHumanImageFilings(image.id, channelKey),
+                )
+              }
               onCover={() =>
                 void run(`cover-${image.id}`, () => setVirtualHumanCover(human.id, image.id))
               }
@@ -224,6 +254,16 @@ function HumanDetail({
           <Trash2 />
           移除真人
         </Button>
+        {pending > 0 && (
+          <Button
+            variant="outline"
+            disabled={!filingReady || busy !== null}
+            onClick={() => void run("submit-all", () => submitVirtualHumanFilings(human.id))}
+          >
+            {busy === "submit-all" ? <Loader2 className="animate-spin" /> : <RotateCw />}
+            补交未完成（{pending}）
+          </Button>
+        )}
         <Button className="ml-auto" onClick={onClose}>
           完成
         </Button>
@@ -293,6 +333,7 @@ function ImageTile({
   usedBy,
   busy,
   filingReady,
+  channels,
   onRetry,
   onCover,
   onRemove,
@@ -302,7 +343,8 @@ function ImageTile({
   usedBy: number;
   busy: string | null;
   filingReady: boolean;
-  onRetry: () => void;
+  channels: FilingChannelDto[];
+  onRetry: (channelKey: string) => void;
   onCover: () => void;
   onRemove: () => void;
 }) {
@@ -318,24 +360,20 @@ function ImageTile({
         <FilingStatus status={image.status} cover className="absolute top-2 right-2" />
       </div>
       <div className="grid gap-1.5 p-2">
+        <FilingChannelChips
+          filings={imageFilings(image, channels)}
+          onRetry={filingReady && busy === null ? onRetry : undefined}
+          busyChannel={
+            busy?.startsWith(`filing-${image.id}-`)
+              ? busy.slice(`filing-${image.id}-`.length)
+              : null
+          }
+        />
         {image.status === "failed" && image.error && (
           <p className="text-destructive text-[11px] leading-snug">{image.error}</p>
         )}
         {usedBy > 0 && <p className="text-muted-foreground text-[11px]">{usedBy} 张角色卡在用</p>}
         <div className="flex flex-wrap gap-1">
-          {image.status === "failed" && (
-            <Button
-              size="xs"
-              variant="outline"
-              className="rounded-full"
-              disabled={!filingReady || busy !== null}
-              title={filingReady ? undefined : "管理员尚未配置虚拟人像库"}
-              onClick={onRetry}
-            >
-              {busy === `retry-${image.id}` ? <Loader2 className="animate-spin" /> : <RotateCw />}
-              重新提交
-            </Button>
-          )}
           {!cover && (
             <Button
               size="xs"

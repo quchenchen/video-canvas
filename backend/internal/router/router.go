@@ -313,12 +313,14 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		// 真人库（方舟虚拟人像库备案）：真人与图片的 id 是十六进制串；新建真人、加图返回 201；图片被角色卡使用时移除返回 409
 		auth.GET("/virtual-humans", h.VirtualHuman.List) // ?refresh=1 先向方舟刷新审核中的图片
 		auth.POST("/virtual-humans", h.VirtualHuman.Create)
+		auth.POST("/virtual-humans/batch", h.VirtualHuman.BatchCreate) // 批量加入：每图一个真人，逐条返回失败
 		auth.PATCH("/virtual-humans/:id", h.VirtualHuman.Rename)
 		auth.DELETE("/virtual-humans/:id", h.VirtualHuman.Remove)
 		auth.GET("/virtual-humans/:id/references", h.VirtualHuman.References)
 		auth.POST("/virtual-humans/:id/images", h.VirtualHuman.AddImage)
+		auth.POST("/virtual-humans/:id/filings", h.VirtualHuman.SubmitHumanFilings) // 这个真人的全部图片补交 / 重试
 		auth.PUT("/virtual-humans/:id/cover", h.VirtualHuman.SetCover)
-		auth.POST("/virtual-human-images/:id/retry", h.VirtualHuman.RetryImage)
+		auth.POST("/virtual-human-images/:id/filings", h.VirtualHuman.SubmitImageFilings) // 单张图补交 / 重试
 		auth.DELETE("/virtual-human-images/:id", h.VirtualHuman.RemoveImage)
 
 		// 营销工作室：项目、轮次、环节运行、脚本的 id 都是十六进制串；别人的资源一律按「不存在」处理。

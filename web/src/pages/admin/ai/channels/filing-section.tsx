@@ -4,12 +4,13 @@ import { Tag } from "@/components/admin-ui/tag";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { filingSiteOf, type ChannelFormState } from "@/utils/admin/channel-form";
+import { filingSiteLabelOf, type ChannelFormState } from "@/utils/admin/channel-form";
 
 /**
  * 渠道弹窗里的「虚拟人像库」：用户真人库里的图片备案到这个渠道的方舟素材组，生成时以 asset:// 引用。
  * 素材组由方舟 CreateAssetGroup 自动创建并写回渠道配置，表单不展示也不需要填素材组 ID；
- * 备案站点由 Base URL 推断，不手选；AK/SK 只写，留空不改，两项一起填。全平台只能一个渠道启用（后端校验）。
+ * 备案站点由 Base URL 推断，不手选；AK/SK 只写，留空不改，两项一起填。
+ * 方舟与 BytePlus 可以同时启用：它们是两个账号，图片在各渠道分别备案，模型切到哪条渠道就用哪边的素材。
  * @param form 渠道表单
  * @param filing 渠道当前的虚拟人像库视图（看 AK/SK 是否已设置）；旧后端没有
  * @param accessKey 正在填写的 Access Key
@@ -54,10 +55,16 @@ export function FilingSection({
         <Label htmlFor="channel-filing">虚拟人像库</Label>
         {form.filingEnabled && (
           <Tag tone="neutral" className="ml-auto">
-            {filingSiteOf(form.baseUrl)}
+            {filingSiteLabelOf(form.baseUrl)}
           </Tag>
         )}
       </div>
+
+      {form.filingEnabled && (
+        <p className="text-muted-foreground text-xs leading-relaxed">
+          方舟与 BytePlus 可以同时启用，用户图片会在各渠道分别备案，模型切到哪条渠道就用哪边的素材。
+        </p>
+      )}
 
       {form.filingEnabled && (
         <>

@@ -98,37 +98,43 @@ func (s *VirtualHumanService) Remove(ctx context.Context, userID, humanID uint64
 	return nil
 }
 
-// deleteUpstream 删除图片在方舟侧的素材，每删掉一个就清空本地记录的方舟素材 ID（中途失败后重试不会重复删）。
-// 没提交成功的（没有方舟素材 ID）跳过；
-// 备案渠道已不是当前启用的渠道时拿不到它的凭证，只删本地并记日志——不能因为管理员换了渠道就让用户永远删不掉。
+// deleteUpstream 删除图片在各渠道的方舟素材，每删掉一条就删掉本地备案行（中途失败后重试不会重复删）。
 func (s *VirtualHumanService) deleteUpstream(ctx context.Context, images []model.VirtualHumanImage) error {
-	var target *provider.FilingTarget
 	for _, img := range images {
-		if img.ArkAssetID == "" {
-			continue
-		}
-		if target == nil {
-			t, err := s.filing.FilingTarget(ctx)
-			if err != nil {
-				return err
-			}
-			if t == nil {
-				t = &provider.FilingTarget{} // 没有启用的渠道：下面按渠道不一致处理
-			}
-			target = t
-		}
-		if img.ChannelKey != target.ChannelKey {
-			logger.Warn("真人图片的备案渠道已停用，只删除本地记录", zap.Uint64("image_id", img.ID), zap.String("channel", img.ChannelKey))
-			continue
-		}
-		if err := s.client.DeleteAsset(ctx, *target, img.ArkAssetID); err != nil {
-			logger.Warn("删除方舟素材失败", zap.Uint64("image_id", img.ID), zap.Error(err))
-			return errcode.ErrFilingUpstream
-		}
-		img.ArkAssetID, img.Status, img.Error = "", model.FilingFailed, ""
-		if err := s.repo.UpdateImageFiling(ctx, &img); err != nil && !errors.Is(err, repository.ErrNotFound) {
+		filings, err := s.repo.ListFilingsByImage(ctx, img.UserID, img.ID)
+		if err != nil {
 			return err
 		}
+		for i := range filings {
+			if err := s.deleteFilingUpstream(ctx, &filings[i]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// deleteFilingUpstream 删除一条备案在它自己渠道上的素材：各渠道素材 ID 不通用，只能回原渠道删。
+// 没提交成功的（没有素材 ID）跳过；渠道已停用或被删除时拿不到凭证，只删本地记录并记日志
+// ——不能因为管理员换了渠道就让用户永远删不掉。
+func (s *VirtualHumanService) deleteFilingUpstream(ctx context.Context, f *model.VirtualHumanImageFiling) error {
+	if f.ArkAssetID == "" {
+		return nil
+	}
+	target, err := s.filing.FilingTarget(ctx, f.ChannelKey)
+	if err != nil {
+		return err
+	}
+	if target == nil {
+		logger.Warn("真人图片的备案渠道已停用，只删除本地记录", zap.Uint64("filing_id", f.ID), zap.String("channel", f.ChannelKey))
+		return nil
+	}
+	if err := s.client.DeleteAsset(ctx, *target, f.ArkAssetID); err != nil {
+		logger.Warn("删除方舟素材失败", zap.Uint64("filing_id", f.ID), zap.String("channel", f.ChannelKey), zap.Error(err))
+		return errcode.ErrFilingUpstream
+	}
+	if err := s.repo.DeleteFiling(ctx, f.UserID, f.ID); err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return err
 	}
 	return nil
 }
@@ -188,12 +194,12 @@ func inUseError(refs []model.VirtualHumanRefView) error {
 	return errcode.ErrVirtualHumanInUse.WithMsg(msg + "使用，先在角色卡里换掉或删掉")
 }
 
-// FiledAssetImages 是 FiledAssetResolver 需要的数据访问（真实实现是 repository.VirtualHumanRepository）。
-type FiledAssetImages interface {
-	// GetImageByAsset 按 user_id + asset_id 查询真人图片，不在真人库里返回 repository.ErrNotFound。
-	GetImageByAsset(ctx context.Context, userID, assetID uint64) (*model.VirtualHumanImage, error)
-	// UpdateImageFiling 写回图片的备案结果，不存在返回 repository.ErrNotFound。
-	UpdateImageFiling(ctx context.Context, img *model.VirtualHumanImage) error
+// FiledAssetFilings 是 FiledAssetResolver 需要的数据访问（真实实现是 repository.VirtualHumanRepository）。
+type FiledAssetFilings interface {
+	// GetFilingByAssetChannel 按 (用户, 素材, 渠道) 查备案记录，没有返回 repository.ErrNotFound。
+	GetFilingByAssetChannel(ctx context.Context, userID, assetID uint64, channelKey string) (*model.VirtualHumanImageFiling, error)
+	// UpdateFiling 写回备案结果，不存在返回 repository.ErrNotFound。
+	UpdateFiling(ctx context.Context, f *model.VirtualHumanImageFiling) error
 }
 
 // pendingCheckTimeout 是生成时同步查一次审核状态的超时：挂在提交生成的关键路径上，不能把用户卡住。
@@ -203,14 +209,14 @@ const pendingCheckTimeout = 5 * time.Second
 // 单独成一个类型，是因为插件执行器比渠道服务先组装，不能依赖完整的 VirtualHumanService；
 // 查审核状态要用的备案目标和方舟客户端在渠道服务建好后由 UseFiling 接上。
 type FiledAssetResolver struct {
-	images FiledAssetImages
-	filing FilingTargetSource
-	client FilingClient
+	filings FiledAssetFilings
+	filing  FilingTargetSource
+	client  FilingClient
 }
 
 // NewFiledAssetResolver 创建解析器。
-func NewFiledAssetResolver(images FiledAssetImages) *FiledAssetResolver {
-	return &FiledAssetResolver{images: images}
+func NewFiledAssetResolver(filings FiledAssetFilings) *FiledAssetResolver {
+	return &FiledAssetResolver{filings: filings}
 }
 
 // UseFiling 接上备案目标和方舟客户端，只在 initialize 组装时调用一次（之后不再改，不存在并发写）。
@@ -219,61 +225,61 @@ func (r *FiledAssetResolver) UseFiling(filing FilingTargetSource, client FilingC
 	r.filing, r.client = filing, client
 }
 
-// FiledAssetURI 返回素材的方舟引用。只有图片在该用户的真人库里、备案渠道就是任务所走的渠道时才考虑：
-// 方舟素材只在备案的那个账号下有效，别的渠道拿到也用不了。
+// FiledAssetURI 返回素材在任务所走渠道上的方舟引用。只查这个渠道自己的备案记录：
+// 各渠道是独立账号，素材 ID 不通用，方舟渠道的备案拿到 BytePlus 也用不了。
 //   - 已可用：直接返回 asset://；
 //   - 审核中：同步查一次方舟（5 秒超时）。用户刚提交备案就去生成时方舟往往已经通过，不能因为本地还没刷新
 //     就退回普通地址去撞风控；查到通过或失败都写回，免得下次再查；
-//   - 其余情况、以及任何查询出错，按未备案处理（照常传图片地址），只记日志。
+//   - 该渠道没备案、其余情况、以及任何查询出错，按未备案处理（照常传图片地址），只记日志。
 func (r *FiledAssetResolver) FiledAssetURI(ctx context.Context, userID, assetID uint64, channelKey string) (string, bool) {
-	img, err := r.images.GetImageByAsset(ctx, userID, assetID)
+	f, err := r.filings.GetFilingByAssetChannel(ctx, userID, assetID, channelKey)
 	if err != nil {
 		if !errors.Is(err, repository.ErrNotFound) {
-			logger.Warn("查询真人图片备案失败，按普通图片传", zap.Uint64("asset_id", assetID), zap.Error(err))
+			logger.Warn("查询真人图片备案失败，按普通图片传", zap.Uint64("asset_id", assetID), zap.String("channel", channelKey), zap.Error(err))
 		}
 		return "", false
 	}
-	if img.ArkAssetID == "" || img.ChannelKey != channelKey {
+	if f.ArkAssetID == "" {
 		return "", false
 	}
-	switch img.Status {
+	switch f.Status {
 	case model.FilingActive:
-		return provider.FilingAssetURIPrefix + img.ArkAssetID, true
+		return provider.FilingAssetURIPrefix + f.ArkAssetID, true
 	case model.FilingPending:
-		if r.checkPending(ctx, img) {
-			return provider.FilingAssetURIPrefix + img.ArkAssetID, true
+		if r.checkPending(ctx, f) {
+			return provider.FilingAssetURIPrefix + f.ArkAssetID, true
 		}
 	}
 	return "", false
 }
 
-// checkPending 给一张审核中的图片同步查一次方舟状态，通过返回 true；出了结果（通过或失败）就写回。
-// 当前启用的渠道不是图片的备案渠道时拿不到凭证，不查。
-func (r *FiledAssetResolver) checkPending(ctx context.Context, img *model.VirtualHumanImage) bool {
+// checkPending 给一条审核中的备案同步查一次方舟状态，通过返回 true；出了结果（通过或失败）就写回。
+// 它所属的渠道已停用或被删除时拿不到凭证，不查。
+func (r *FiledAssetResolver) checkPending(ctx context.Context, f *model.VirtualHumanImageFiling) bool {
 	if r.filing == nil || r.client == nil {
 		return false
 	}
-	target, err := r.filing.FilingTarget(ctx)
-	if err != nil || target == nil || target.ChannelKey != img.ChannelKey {
+	target, err := r.filing.FilingTarget(ctx, f.ChannelKey)
+	if err != nil || target == nil {
 		return false
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, pendingCheckTimeout)
 	defer cancel()
-	status, err := r.client.GetAsset(checkCtx, *target, img.ArkAssetID)
+	status, err := r.client.GetAsset(checkCtx, *target, f.ArkAssetID)
 	if err != nil {
-		logger.Warn("生成前查询方舟素材状态失败，按普通图片传", zap.Uint64("image_id", img.ID), zap.Error(err))
+		logger.Warn("生成前查询方舟素材状态失败，按普通图片传", zap.Uint64("filing_id", f.ID), zap.String("channel", f.ChannelKey), zap.Error(err))
 		return false
 	}
 	switch status {
 	case provider.FilingAssetActive:
-		img.Status, img.Error = model.FilingActive, ""
+		f.Status, f.Error = model.FilingActive, ""
 	case provider.FilingAssetFailed:
-		img.Status, img.Error = model.FilingFailed, filingRejectedMsg
+		f.Status, f.Error = model.FilingFailed, filingRejectedMsg
 	default:
 		return false
 	}
-	if err := r.images.UpdateImageFiling(ctx, img); err != nil && !errors.Is(err, repository.ErrNotFound) {
-		logger.Warn("写回真人图片备案状态失败", zap.Uint64("image_id", img.ID), zap.Error(err))
+	if err := r.filings.UpdateFiling(ctx, f); err != nil && !errors.Is(err, repository.ErrNotFound) {
+		logger.Warn("写回真人图片备案状态失败", zap.Uint64("filing_id", f.ID), zap.Error(err))
 	}
-	return img.Status == model.FilingActive
+	return f.Status == model.FilingActive
 }

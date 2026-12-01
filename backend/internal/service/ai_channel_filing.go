@@ -63,7 +63,8 @@ func (s *AIChannelService) filingView(ctx context.Context, ch *model.AIChannel) 
 }
 
 // applyFiling 校验并套用虚拟人像库配置，返回校验问题；查库失败才返回 error。
-// 启用时渠道必须是方舟 / BytePlus 官方地址；整个平台只允许一个渠道启用——真人图片只备案到一个渠道，两个都启用就说不清该备案到哪。
+// 启用时渠道必须是方舟 / BytePlus 官方地址。多个渠道可以同时启用：方舟与 BytePlus 是两个账号，
+// 同一张真人照片要在两边分别备案，模型切到哪条渠道就用哪边的 asset://，不必互相顶掉。
 // GroupId 不从这里接收：它由方舟 CreateAssetGroup 产生（见 ensureFilingGroup），保存配置时只沿用已生成的值；
 // 项目名变了旧素材组就属于旧项目，清空 GroupId 让下次按新项目重建，保证素材组 / 素材 / 视频生成 Key 三处项目一致。
 func (s *AIChannelService) applyFiling(ctx context.Context, next *model.AIChannel, in model.ChannelFiling) ([]string, error) {
@@ -78,17 +79,8 @@ func (s *AIChannelService) applyFiling(ctx context.Context, next *model.AIChanne
 	if utf8.RuneCountInString(f.ProjectName) > filingProjectNameMaxLen {
 		problems = append(problems, "虚拟人像库的项目名不超过 64 字")
 	}
-	if f.Enabled {
-		if !provider.IsOfficialFilingHost(next.BaseURL) {
-			problems = append(problems, "虚拟人像库只支持方舟 / BytePlus 官方渠道（Base URL 为 ark.cn-beijing.volces.com 或 ark.ap-southeast.bytepluses.com）")
-		}
-		other, err := s.otherFilingChannel(ctx, next.Key)
-		if err != nil {
-			return nil, err
-		}
-		if other != "" {
-			problems = append(problems, "渠道「"+other+"」已启用虚拟人像库，同一时间只能有一个渠道启用")
-		}
+	if f.Enabled && !provider.IsOfficialFilingHost(next.BaseURL) {
+		problems = append(problems, "虚拟人像库只支持方舟 / BytePlus 官方渠道（Base URL 为 ark.cn-beijing.volces.com 或 ark.ap-southeast.bytepluses.com）")
 	}
 	raw, err := json.Marshal(f)
 	if err != nil {
@@ -96,20 +88,6 @@ func (s *AIChannelService) applyFiling(ctx context.Context, next *model.AIChanne
 	}
 	next.FilingJSON = model.JSONText(raw)
 	return problems, nil
-}
-
-// otherFilingChannel 返回除 self 之外已启用虚拟人像库的渠道名，没有返回空串。
-func (s *AIChannelService) otherFilingChannel(ctx context.Context, self string) (string, error) {
-	chans, err := s.repo.ListChannels(ctx)
-	if err != nil {
-		return "", err
-	}
-	for i := range chans {
-		if chans[i].Key != self && decodeFiling(chans[i].FilingJSON).Enabled {
-			return chans[i].Name, nil
-		}
-	}
-	return "", nil
 }
 
 // SetFilingSecret 设置渠道虚拟人像库的 Access Key 与 Secret Key（火山引擎 / BytePlus IAM 凭证，存 ai_secrets），只写。
@@ -135,41 +113,107 @@ func (s *AIChannelService) SetFilingSecret(ctx context.Context, actorID uint64, 
 	return nil
 }
 
-// FilingTarget 返回当前的备案目标：启用了虚拟人像库、AK/SK 都已配齐的那个渠道。
-// 没有这样的渠道返回 nil, nil（真人库据此提示“管理员尚未配置”）。凭证明文只用于签名，调用方不得写进日志或响应。
-// 素材组还没建时在这里补建：GroupId 只能由方舟 CreateAssetGroup 产生，不能用常量顶替；
-// 建好即写回渠道配置，后续直接复用，不会重复建组。
-func (s *AIChannelService) FilingTarget(ctx context.Context) (*provider.FilingTarget, error) {
+// FilingChannels 返回当前可备案的渠道（启用了虚拟人像库且 AK/SK 配齐），按渠道顺序。
+// 只读配置、不建素材组也不解密凭证以外的内容，供真人库显示「可提交到哪些渠道」；
+// 没有这样的渠道返回空切片（真人库据此提示“管理员尚未配置”）。
+func (s *AIChannelService) FilingChannels(ctx context.Context) ([]model.FilingChannelView, error) {
 	chans, err := s.repo.ListChannels(ctx)
 	if err != nil {
 		return nil, err
 	}
+	out := make([]model.FilingChannelView, 0, len(chans))
 	for i := range chans {
-		f := decodeFiling(chans[i].FilingJSON)
-		if !f.Enabled {
+		if !decodeFiling(chans[i].FilingJSON).Enabled {
 			continue
 		}
-		ak, err := s.secretOrEmpty(ctx, model.ChannelFilingAccessKeyName(chans[i].Key))
+		ok, err := s.filingKeysSet(ctx, chans[i].Key)
 		if err != nil {
 			return nil, err
 		}
-		sk, err := s.secretOrEmpty(ctx, model.ChannelFilingSecretKeyName(chans[i].Key))
-		if err != nil {
-			return nil, err
+		if !ok {
+			continue
 		}
-		if ak == "" || sk == "" {
-			return nil, nil
-		}
-		target := &provider.FilingTarget{
-			ChannelKey: chans[i].Key, BaseURL: chans[i].BaseURL, GroupID: f.GroupID, ProjectName: f.ProjectName,
-			AccessKey: ak, SecretKey: sk,
-		}
-		if err := s.ensureFilingGroup(ctx, target); err != nil {
-			return nil, err
-		}
-		return target, nil
+		site := provider.FilingSiteFor(chans[i].BaseURL).Name
+		out = append(out, model.FilingChannelView{
+			Key: chans[i].Key, Name: chans[i].Name, Site: site, SiteLabel: provider.FilingSiteShortLabel(site),
+		})
 	}
-	return nil, nil
+	return out, nil
+}
+
+// filingKeysSet 判断渠道虚拟人像库的 AK/SK 是否都已设置。
+func (s *AIChannelService) filingKeysSet(ctx context.Context, key string) (bool, error) {
+	ak, err := s.secretOrEmpty(ctx, model.ChannelFilingAccessKeyName(key))
+	if err != nil {
+		return false, err
+	}
+	sk, err := s.secretOrEmpty(ctx, model.ChannelFilingSecretKeyName(key))
+	if err != nil {
+		return false, err
+	}
+	return ak != "" && sk != "", nil
+}
+
+// FilingTargets 返回全部可用的备案目标（每个启用且凭证齐全的渠道一个），按渠道顺序。
+// 真人库的每张图会对这些渠道分别备案：模型切到哪条渠道，就用那条渠道上的素材。
+// 某个渠道的素材组还没建时在这里补建（GroupId 只能由方舟 CreateAssetGroup 产生，不能用常量顶替），
+// 建好即写回渠道配置，后续直接复用。
+func (s *AIChannelService) FilingTargets(ctx context.Context) ([]provider.FilingTarget, error) {
+	chans, err := s.repo.ListChannels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]provider.FilingTarget, 0, len(chans))
+	for i := range chans {
+		target, err := s.filingTargetOf(ctx, &chans[i])
+		if err != nil {
+			return nil, err
+		}
+		if target != nil {
+			out = append(out, *target)
+		}
+	}
+	return out, nil
+}
+
+// FilingTarget 返回指定渠道的备案目标；渠道没启用、凭证没配齐或已被删除时返回 nil, nil。
+// 刷新审核状态、删除素材、补交单个渠道的备案都按渠道取目标。
+func (s *AIChannelService) FilingTarget(ctx context.Context, channelKey string) (*provider.FilingTarget, error) {
+	ch, err := s.repo.GetChannel(ctx, channelKey)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	return s.filingTargetOf(ctx, ch)
+}
+
+// filingTargetOf 把一个渠道组装成备案目标：没启用或凭证不齐返回 nil；素材组缺失时补建并写回。
+// 凭证明文只用于签名，调用方不得写进日志或响应。
+func (s *AIChannelService) filingTargetOf(ctx context.Context, ch *model.AIChannel) (*provider.FilingTarget, error) {
+	f := decodeFiling(ch.FilingJSON)
+	if !f.Enabled {
+		return nil, nil
+	}
+	ak, err := s.secretOrEmpty(ctx, model.ChannelFilingAccessKeyName(ch.Key))
+	if err != nil {
+		return nil, err
+	}
+	sk, err := s.secretOrEmpty(ctx, model.ChannelFilingSecretKeyName(ch.Key))
+	if err != nil {
+		return nil, err
+	}
+	if ak == "" || sk == "" {
+		return nil, nil
+	}
+	target := &provider.FilingTarget{
+		ChannelKey: ch.Key, BaseURL: ch.BaseURL, GroupID: f.GroupID, ProjectName: f.ProjectName,
+		AccessKey: ak, SecretKey: sk,
+	}
+	if err := s.ensureFilingGroup(ctx, target); err != nil {
+		return nil, err
+	}
+	return target, nil
 }
 
 // ensureFilingGroup 保证 target.GroupID 有值：已有就直接用，没有就调方舟 CreateAssetGroup 建一个并写回渠道配置。

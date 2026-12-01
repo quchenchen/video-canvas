@@ -301,6 +301,14 @@ export function filingSiteOf(baseUrl: string): string {
   return host.toLowerCase().includes("byteplus") ? "ap-southeast-1" : "cn-beijing";
 }
 
+/**
+ * 虚拟人像库的站点短标签：方舟 / BytePlus，真人库的渠道标记用，与后端 provider.FilingSiteShortLabel 一致。
+ * @param baseUrl 渠道 Base URL
+ */
+export function filingSiteLabelOf(baseUrl: string): string {
+  return filingSiteOf(baseUrl) === "ap-southeast-1" ? "BytePlus" : "方舟";
+}
+
 /** 虚拟人像库只对方舟官方渠道开放：国内站和 BytePlus 国际站各一个推理域名，与后端 provider.IsOfficialFilingHost 一致。 */
 const OFFICIAL_FILING_HOSTS = ["ark.cn-beijing.volces.com", "ark.ap-southeast.bytepluses.com"];
 

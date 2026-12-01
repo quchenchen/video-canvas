@@ -7,7 +7,7 @@ import {
   createVirtualHuman,
   VIRTUAL_HUMAN_MAX_IMAGES,
 } from "@/api/virtual-human";
-import type { VirtualHumanDto } from "@/api/virtual-human/type";
+import type { FilingChannelDto, VirtualHumanDto } from "@/api/virtual-human/type";
 import { AssetCover } from "@/components/assets/asset-card";
 import { DialogSession } from "@/components/dialog-session";
 import { Segmented } from "@/components/home/segmented";
@@ -22,7 +22,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { validateHumanName } from "@/utils/virtual-human/virtual-human";
+import {
+  channelTitle,
+  defaultHumanName,
+  validateHumanName,
+} from "@/utils/virtual-human/virtual-human";
 
 /** 加入方式：新建一个真人，或加到已有真人下面 */
 type EnrollMode = "new" | "existing";
@@ -32,17 +36,20 @@ type EnrollMode = "new" | "existing";
  * 确认后立即提交方舟备案；业务错误（已在真人库、未配置等）由请求层弹出，弹窗保持打开。
  * @param asset 要加入的图片；null 是关着
  * @param humans 已有的真人，选「加到已有真人」时列出
+ * @param channels 可备案的渠道，默认全部提交
  * @param onClose 关闭
  * @param onDone 加入成功，拿到新建或更新后的真人
  */
 export function EnrollDialog({
   asset,
   humans,
+  channels,
   onClose,
   onDone,
 }: {
   asset: AssetDto | null;
   humans: VirtualHumanDto[];
+  channels: FilingChannelDto[];
   onClose: () => void;
   onDone: (human: VirtualHumanDto) => void;
 }) {
@@ -54,38 +61,43 @@ export function EnrollDialog({
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="flex max-h-[min(88svh,40rem)] flex-col sm:max-w-md">
         <DialogSession open={open}>
-          {shown && <EnrollForm asset={shown} humans={humans} onClose={onClose} onDone={onDone} />}
+          {shown && (
+            <EnrollForm
+              asset={shown}
+              humans={humans}
+              channels={channels}
+              onClose={onClose}
+              onDone={onDone}
+            />
+          )}
         </DialogSession>
       </DialogContent>
     </Dialog>
   );
 }
 
-/** 文件名去掉扩展名和「_正面」这类后缀，作为默认名称 */
-const defaultName = (asset: AssetDto) =>
-  (asset.fileName ?? "")
-    .replace(/\.[^.]+$/, "")
-    .split(/[_\-\s]/)[0]
-    ?.slice(0, 30) ?? "";
-
 function EnrollForm({
   asset,
   humans,
+  channels,
   onClose,
   onDone,
 }: {
   asset: AssetDto;
   humans: VirtualHumanDto[];
+  channels: FilingChannelDto[];
   onClose: () => void;
   onDone: (human: VirtualHumanDto) => void;
 }) {
   const [mode, setMode] = useState<EnrollMode>("new");
-  const [name, setName] = useState(() => defaultName(asset));
+  const [name, setName] = useState(() => defaultHumanName(asset.fileName));
+  /** 勾选的备案渠道，默认全部；每个渠道各自提交，不会互相顶掉 */
+  const [picked, setPicked] = useState<string[]>(() => channels.map((c) => c.key));
   const [target, setTarget] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [touched, setTouched] = useState(false);
   const nameResult = validateHumanName(name);
-  const canSubmit = mode === "new" ? nameResult.ok : target !== null;
+  const canSubmit = (mode === "new" ? nameResult.ok : target !== null) && picked.length > 0;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -93,10 +105,11 @@ function EnrollForm({
     if (!canSubmit || saving) return;
     setSaving(true);
     try {
+      const only = picked.length === channels.length ? undefined : picked;
       const human =
         mode === "new" && nameResult.ok
-          ? await createVirtualHuman(nameResult.name, asset.id)
-          : await addVirtualHumanImage(target as string, asset.id);
+          ? await createVirtualHuman(nameResult.name, asset.id, only)
+          : await addVirtualHumanImage(target as string, asset.id, only);
       onDone(human);
       onClose();
     } catch {
@@ -134,6 +147,44 @@ function EnrollForm({
             { value: "existing", label: "加到已有真人" },
           ]}
         />
+      )}
+
+      {channels.length > 1 && (
+        <div className="grid gap-1.5">
+          <span className="text-muted-foreground text-xs">备案渠道</span>
+          <ul className="flex flex-wrap gap-1.5">
+            {channels.map((c) => {
+              const on = picked.includes(c.key);
+              return (
+                <li key={c.key}>
+                  <button
+                    type="button"
+                    aria-pressed={on}
+                    title={channelTitle(c)}
+                    onClick={() =>
+                      setPicked((prev) =>
+                        prev.includes(c.key) ? prev.filter((k) => k !== c.key) : [...prev, c.key],
+                      )
+                    }
+                    className={cn(
+                      "focus-visible:ring-ring/60 h-6 rounded-full px-2.5 text-[11px] outline-none focus-visible:ring-3",
+                      on
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-chrome-hover ring-chrome-border text-muted-foreground ring-1",
+                    )}
+                  >
+                    {c.siteLabel}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {picked.length === 0 && (
+            <span role="alert" className="text-destructive text-xs">
+              至少选择一个渠道
+            </span>
+          )}
+        </div>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
