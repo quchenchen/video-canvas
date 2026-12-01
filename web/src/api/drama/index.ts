@@ -247,6 +247,8 @@ export const toCreateDramaBody = (input: CreateDramaInput) =>
     title: input.title?.trim() || undefined,
     ratio: input.ratio,
     genre: input.genre || undefined,
+    // 成片语言必须发：漏了后端按中文处理，英文项目会拿中文提示词去比，直接判「语言不符」
+    language: input.language,
     style_key: input.styleKey,
     style_custom: input.styleCustom || undefined,
     episode_seconds: input.episodeSeconds,
