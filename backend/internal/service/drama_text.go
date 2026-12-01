@@ -89,7 +89,7 @@ func (s *DramaService) dramaAttempt(ctx context.Context, j *model.DramaJob, snap
 			zap.String("error_type", "truncated"), zap.Int("output_chars", utf8.RuneCountInString(result.Text))}, callFields...)...)
 		return nil, 0, nil, errcode.ErrDramaOutputTruncated
 	}
-	decoded, invalid = drama.DecodeOutput(step, []byte(result.Text))
+	decoded, invalid = drama.DecodeOutputLang(step, []byte(result.Text), cfg.Language)
 	if invalid == nil && validate != nil {
 		invalid = validate(decoded)
 	}
