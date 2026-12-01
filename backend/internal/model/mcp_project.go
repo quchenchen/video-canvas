@@ -25,8 +25,6 @@ const (
 	MCPScopeCanvasWrite = "canvas:write"
 	// MCPScopeCanvasLayout 重排布局：移动节点与整理分组。
 	MCPScopeCanvasLayout = "canvas:layout"
-	// MCPScopeCanvasCompose 合成成片：触发合成。消耗算力不消耗积分。
-	MCPScopeCanvasCompose = "canvas:compose"
 	// MCPScopeCanvasGenerate 生成素材：出图、出视频、出配音。**花归属用户的积分**，所以单独一档，
 	// 而且要用户主动勾——默认不勾的接入连生成工具都看不到。
 	MCPScopeCanvasGenerate = "canvas:generate"
@@ -53,7 +51,6 @@ var MCPScopeLabels = map[string]string{
 	MCPScopeCanvasMedia:    "查看素材",
 	MCPScopeCanvasWrite:    "改画布",
 	MCPScopeCanvasLayout:   "重排布局",
-	MCPScopeCanvasCompose:  "合成成片",
 	MCPScopeCanvasGenerate: "生成素材",
 	MCPScopeDramaRead:      "读短剧",
 	MCPScopeDramaWrite:     "改剧本",
@@ -63,7 +60,7 @@ var MCPScopeLabels = map[string]string{
 // MCPScopeOrder 是档位的固定顺序：按能力域分组，域内从最安全到影响最大。
 var MCPScopeOrder = []string{
 	MCPScopeCanvasBrowse, MCPScopeCanvasRead, MCPScopeCanvasMedia,
-	MCPScopeCanvasWrite, MCPScopeCanvasLayout, MCPScopeCanvasCompose,
+	MCPScopeCanvasWrite, MCPScopeCanvasLayout,
 	MCPScopeCanvasGenerate,
 	MCPScopeDramaRead, MCPScopeDramaWrite, MCPScopeDramaRun,
 }
@@ -80,7 +77,6 @@ var MCPScopeRequires = map[string][]string{
 	MCPScopeCanvasMedia:    {MCPScopeCanvasRead},
 	MCPScopeCanvasWrite:    {MCPScopeCanvasRead},
 	MCPScopeCanvasLayout:   {MCPScopeCanvasRead},
-	MCPScopeCanvasCompose:  {MCPScopeCanvasRead},
 	MCPScopeCanvasGenerate: {MCPScopeCanvasRead},
 	MCPScopeDramaWrite:     {MCPScopeDramaRead},
 	MCPScopeDramaRun:       {MCPScopeDramaRead},

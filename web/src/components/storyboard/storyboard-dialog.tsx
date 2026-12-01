@@ -11,16 +11,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { NODE_META } from "@/constants/canvas";
 import { useShotImageUpload } from "@/hooks/use-shot-image-upload";
-import { useCanvasArchive } from "@/hooks/use-canvas-archive";
-import { useCanvasCompose } from "@/hooks/use-canvas-compose";
 import { useStoryboardShotGeneration } from "@/hooks/use-storyboard-shot-generation";
 import { useStoryboardSplitUi } from "@/hooks/use-storyboard-split";
 import { cn } from "@/lib/utils";
 import { useStoryboardSplit } from "@/store/storyboard-split";
-import { composeCandidatesFrom, missingVideoSeqsFrom, seqText } from "@/utils/storyboard/compose";
+import { seqText } from "@/utils/storyboard/compose";
 import { appendLinkedShot } from "@/utils/storyboard/import-assets";
 import { shotPreviewItems } from "@/utils/storyboard/shot-image";
-import type { CanvasNode, CanvasNodeData, NodeStoryboard, StoryboardShot } from "@/types";
+import type { CanvasNode, NodeStoryboard, StoryboardShot } from "@/types";
 import {
   addShot,
   applyOrder,
@@ -36,7 +34,6 @@ import {
 } from "@/utils/storyboard/shots";
 
 import { BatchImageButton } from "./batch-image";
-import { ComposeBar } from "@/components/canvas/compose-bar";
 import { ImportAssetsDialog, type ImportRequest, type ImportResult } from "./import-assets-dialog";
 import { SHOT_GRID_CLASS, ShotRow, STICKY_CELLS, type ShotRowActions } from "./shot-row";
 import { SplitControls } from "./split-controls";
@@ -315,24 +312,6 @@ export function StoryboardDialog({
     [board.shots, previewSrcs],
   );
 
-  // 每行关联的视频节点数据：按行订阅，画布拖动不会触发重算（data 引用没变）；
-  // 出片或换版时引用会变，合成候选跟着更新
-  const shotDatas = useStore(
-    useShallow((state) =>
-      board.shots.map((shot) => {
-        const data = shot.videoNodeId
-          ? (state.nodeLookup.get(shot.videoNodeId)?.data as CanvasNodeData | undefined)
-          : undefined;
-        return data?.kind === "video" ? data : undefined;
-      }),
-    ),
-  );
-  // 顺序就是行序：不推断、不让用户在多选面板里二次确认
-  const candidates = useMemo(() => composeCandidatesFrom(board, shotDatas), [board, shotDatas]);
-  const missing = useMemo(() => missingVideoSeqsFrom(board, shotDatas), [board, shotDatas]);
-  const compose = useCanvasCompose(id, candidates);
-  const archive = useCanvasArchive();
-
   return (
     <StopDoubleClick>
       <Dialog
@@ -461,20 +440,6 @@ export function StoryboardDialog({
                 </button>
               </div>
             </motion.div>
-          )}
-          {board.shots.length > 0 && (
-            <ComposeBar
-              total={board.shots.length}
-              candidates={candidates}
-              missing={missing}
-              job={compose.job}
-              busy={compose.busy}
-              pending={compose.pending}
-              onCompose={() => void compose.compose()}
-              onCancel={() => void compose.cancel()}
-              onArchive={() => void archive.archive()}
-              archiving={archive.archiving}
-            />
           )}
         </DialogContent>
       </Dialog>

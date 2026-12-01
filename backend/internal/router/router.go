@@ -20,7 +20,6 @@ type Handlers struct {
 	CanvasTransfer *handler.CanvasTransferHandler // 画布导出为文档、从文档导入为新画布
 	CanvasOps      *handler.CanvasOpsHandler      // 节点级编辑：只提交差异，服务端用 canvasgraph 应用
 	Storyboard     *handler.StoryboardHandler     // 画布分镜表：从剧本拆分镜
-	CanvasCompose  *handler.CanvasComposeHandler  // 画布成片合成：把已生成的片段按顺序拼成一个 mp4
 	CanvasArchive  *handler.CanvasArchiveHandler  // 画布素材按节点归类打包下载（票据签发 + 流式 zip）
 	// MCP：对外接入端点与后台项目管理。MCP 为 nil 表示没启用画布 Agent，端点不注册。
 	MCP          *mcphandler.Server
@@ -201,10 +200,6 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		canvas.POST("/:id/storyboard/split", h.Storyboard.Split)           // 异步任务：建任务 + 入队，立刻返回 pending
 		canvas.GET("/:id/storyboard/split/active", h.Storyboard.ActiveJob) // 按 node_id 补查进行中的任务（弹窗打开 / 刷新页面）
 		canvas.GET("/:id/storyboard/split/:jobId", h.Storyboard.Job)       // 按 id 读任务当前状态（断线对账）
-		canvas.POST("/:id/compose", h.CanvasCompose.Compose)               // 异步合成成片：建任务 + 入队，立刻返回 queued
-		canvas.GET("/:id/compose/active", h.CanvasCompose.Active)          // 按 node_id 查任务与成片是否过期（弹窗打开 / 刷新页面）
-		canvas.GET("/:id/compose/:jobId", h.CanvasCompose.Job)             // 按 id 读任务当前状态（断线对账）
-		canvas.POST("/:id/compose/:jobId/cancel", h.CanvasCompose.Cancel)  // 取消还没落终态的任务
 		canvas.POST("/:id/assets/archive", h.CanvasArchive.Ticket)         // 签发一次性下载票据：返回地址 + 打包统计
 		fwd := agentRoute(h.AgentProxy)
 		canvas.GET("/:id/agent/sessions", fwd)

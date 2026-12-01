@@ -5,7 +5,6 @@ import type { CanvasNode } from "@/types";
 import { sameNodeProps } from "@/utils/canvas/node-props";
 
 import { CharacterCanvasNode } from "./character-node";
-import { ComposeCanvasNode } from "./compose-node";
 import { DirectorCanvasNode } from "./director-node";
 import { StoryboardCanvasNode } from "./storyboard-node";
 import { TextCanvasNode } from "./text-node";
@@ -34,8 +33,6 @@ export const CanvasNodeView = memo((props: NodeProps<CanvasNode>) => {
       return <CharacterCanvasNode id={id} data={data} selected={selected} />;
     case "storyboard":
       return <StoryboardCanvasNode id={id} data={data} selected={selected} />;
-    case "compose":
-      return <ComposeCanvasNode id={id} data={data} selected={selected} />;
     default:
       // 已下线种类的存量节点（如 2026-11 撤掉的 character_build）：不渲染也不报错。
       // 函数组件返回 undefined 会抛「Nothing was returned from render」，整块画布跟着白屏。

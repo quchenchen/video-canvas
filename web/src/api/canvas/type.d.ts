@@ -15,15 +15,7 @@ export interface PersistedCanvasNodeDto {
   /** 节点携带的业务数据 */
   data: {
     /** 节点种类 */
-    kind:
-      | "script"
-      | "image"
-      | "video"
-      | "audio"
-      | "director"
-      | "character"
-      | "storyboard"
-      | "compose";
+    kind: "script" | "image" | "video" | "audio" | "director" | "character" | "storyboard";
     /** 节点标题 */
     label: string;
     /** 提示词 */

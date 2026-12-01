@@ -60,7 +60,6 @@ var toolScopes = map[string]string{
 	// 重排布局
 	"canvas_arrange": model.MCPScopeCanvasLayout,
 	// 合成成片（消耗算力，不消耗积分）
-	"canvas_compose": model.MCPScopeCanvasCompose,
 	// 生成素材：出图、出视频、出配音。花归属用户的积分，所以单独一档，默认不给
 	"generate_media": model.MCPScopeCanvasGenerate,
 	// 短剧是独立能力域：权限档用 drama:read / drama:write / drama:run，不沾 canvas: 前缀。

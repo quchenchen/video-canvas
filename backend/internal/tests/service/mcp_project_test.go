@@ -307,7 +307,7 @@ func TestMCPTokenLifecycle(t *testing.T) {
 	if who.UserID != 7 || who.DefaultCanvasID != 18 || who.ProjectID != mustID(t, project.ID) {
 		t.Fatalf("身份不对：%+v", who)
 	}
-	if !who.HasScope(model.MCPScopeCanvasRead) || who.HasScope(model.MCPScopeCanvasCompose) {
+	if !who.HasScope(model.MCPScopeCanvasRead) || who.HasScope(model.MCPScopeCanvasGenerate) {
 		t.Fatalf("权限集合不对：%v", who.Scopes)
 	}
 
