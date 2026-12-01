@@ -166,8 +166,14 @@ func (r *Repo) Update(_ context.Context, id uint64, fields map[string]any) error
 			switch k {
 			case "name":
 				r.Rows[i].Name = v.(string)
+			case "name_en":
+				r.Rows[i].NameEN = v.(string)
 			case "prompt":
 				r.Rows[i].Prompt = v.(string)
+			case "prompt_en":
+				r.Rows[i].PromptEN = v.(string)
+			case "category":
+				r.Rows[i].Category = v.(string)
 			case "preview_url":
 				r.Rows[i].PreviewURL = v.(string)
 			case "preview_key":

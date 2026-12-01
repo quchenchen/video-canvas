@@ -55,6 +55,7 @@ type DramaPresetAdminItem struct {
 	NameEN       string `json:"name_en"`
 	Prompt       string `json:"prompt"`
 	PromptEN     string `json:"prompt_en"`
+	Category     string `json:"category"`
 	PreviewURL   string `json:"preview_url"`
 	SortOrder    int    `json:"sort_order"`
 	Enabled      bool   `json:"enabled"`
@@ -69,21 +70,28 @@ type DramaPresetsAdminView struct {
 
 // SaveDramaPresetReq 是后台新建预设的请求。kind / key 只在新建时有意义：
 // key 创建后不可改（drama_projects 里存的是它，且没有外键），kind 同理。
+// 英文名称与英文描述可以留空：成片语言为 en 时为空会退回中文那份。
 type SaveDramaPresetReq struct {
-	Kind    string  `json:"kind" binding:"required,oneof=genre style"`
-	Key     string  `json:"key" binding:"required,max=32"`
-	Name    string  `json:"name" binding:"required,max=64"`
-	Prompt  *string `json:"prompt"`      // 画风专有；题材传了会被拒绝
-	Preview *string `json:"preview_url"` // 画风专有；不传则为空（前端显示占位）
-	Enabled *bool   `json:"enabled"`     // 不传默认启用
+	Kind     string  `json:"kind" binding:"required,oneof=genre style"`
+	Key      string  `json:"key" binding:"required,max=32"`
+	Name     string  `json:"name" binding:"required,max=64"`
+	NameEN   *string `json:"name_en"`     // 英文展示名称
+	Prompt   *string `json:"prompt"`      // 画风专有；题材传了会被拒绝
+	PromptEN *string `json:"prompt_en"`   // 画风专有：英文正向描述
+	Category *string `json:"category"`    // 画风专有：live / 3d / 2d / art
+	Preview  *string `json:"preview_url"` // 画风专有；不传则为空（前端显示占位）
+	Enabled  *bool   `json:"enabled"`     // 不传默认启用
 }
 
 // UpdateDramaPresetReq 是后台修改预设的请求：只改出现的字段，key / kind 一律不接受。
 // 排序不在这里改（走 /order 整组提交），避免弹窗顺手把顺序改乱。
 type UpdateDramaPresetReq struct {
-	Name    *string `json:"name"`
-	Prompt  *string `json:"prompt"`
-	Preview *string `json:"preview_url"`
+	Name     *string `json:"name"`
+	NameEN   *string `json:"name_en"`
+	Prompt   *string `json:"prompt"`
+	PromptEN *string `json:"prompt_en"`
+	Category *string `json:"category"`
+	Preview  *string `json:"preview_url"`
 }
 
 // SetDramaPresetEnabledReq 是后台启停预设的请求。

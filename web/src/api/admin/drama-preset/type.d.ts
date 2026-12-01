@@ -11,8 +11,14 @@ export interface DramaPresetAdminItem {
   key: string;
   /** 展示名称 */
   name: string;
+  /** 英文展示名称：成片语言为 en 时用它；为空沿用 name */
+  name_en: string;
   /** 画风的正向视觉描述，会注入提示词；题材恒为空串 */
   prompt: string;
+  /** 画风的英文正向描述：英文成片项目注入它；为空沿用 prompt */
+  prompt_en: string;
+  /** 画风分类：live / 3d / 2d / art，空串表示未分类；题材恒为空串 */
+  category: string;
   /** 预览图地址：内置是静态相对路径，后台上传的是预览路由地址 */
   preview_url: string;
   /** 排序，越小越前 */
@@ -37,8 +43,14 @@ export interface SaveDramaPresetBody {
   key: string;
   /** 1–64 字 */
   name: string;
+  /** 英文名称，最多 128 字符；留空表示英文项目沿用中文名 */
+  name_en?: string;
   /** 画风描述，最多 500 字；题材不传 */
   prompt?: string;
+  /** 英文画风描述，最多 1000 字符；题材不传 */
+  prompt_en?: string;
+  /** 画风分类 live / 3d / 2d / art，留空表示未分类；题材不传 */
+  category?: string;
   /** 预览图地址；题材不传 */
   preview_url?: string;
   /** 不传默认启用 */
@@ -48,6 +60,9 @@ export interface SaveDramaPresetBody {
 /** 修改预设的请求体：只改出现的字段，key / kind 一律不接受 */
 export interface UpdateDramaPresetBody {
   name?: string;
+  name_en?: string;
   prompt?: string;
+  prompt_en?: string;
+  category?: string;
   preview_url?: string;
 }

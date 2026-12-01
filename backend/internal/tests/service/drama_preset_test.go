@@ -147,6 +147,82 @@ func TestDramaPresetCreateRejectsDuplicateKey(t *testing.T) {
 	}
 }
 
+// TestDramaPresetCreateSavesEnglishFields 检查中英文名、英文描述与分类都落库：
+// 英文成片项目的目录、提示词与分类页签读的就是这几列，后台漏写等于英文项目只能看中文。
+func TestDramaPresetCreateSavesEnglishFields(t *testing.T) {
+	env := newPresetEnv()
+	nameEN, promptEN, category := "Ink Wash", "Ink wash painting, muted rice-paper texture", "art"
+	item, err := env.svc.Create(context.Background(), presetActor, &model.SaveDramaPresetReq{
+		Kind: model.DramaPresetKindStyle, Key: "ink_en", Name: "水墨",
+		NameEN: &nameEN, PromptEN: &promptEN, Category: &category,
+	})
+	if err != nil {
+		t.Fatalf("新建失败：%v", err)
+	}
+	if item.NameEN != nameEN || item.PromptEN != promptEN || item.Category != category {
+		t.Fatalf("后台视图应带英文字段，得到 %+v", item)
+	}
+	row, err := env.repo.GetByID(context.Background(), item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.NameEN != nameEN || row.PromptEN != promptEN || row.Category != category {
+		t.Fatalf("英文字段没落库：%+v", row)
+	}
+}
+
+// TestDramaPresetUpdateEnglishFields 检查编辑时能改英文名、英文描述与分类。
+func TestDramaPresetUpdateEnglishFields(t *testing.T) {
+	env := newPresetEnv(model.DramaPreset{
+		ID: 1, Kind: model.DramaPresetKindStyle, Key: "ink", Name: "水墨", Enabled: true,
+	})
+	nameEN, promptEN, category := "Ink Wash", "Muted rice-paper texture", "2d"
+	item, err := env.svc.Update(context.Background(), presetActor, 1, &model.UpdateDramaPresetReq{
+		NameEN: &nameEN, PromptEN: &promptEN, Category: &category,
+	})
+	if err != nil {
+		t.Fatalf("更新失败：%v", err)
+	}
+	if item.NameEN != nameEN || item.PromptEN != promptEN || item.Category != category {
+		t.Fatalf("英文字段没写进去，得到 %+v", item)
+	}
+	// 改成空串表示「英文项目沿用它自己的内置正文」，这是合法的清空操作
+	empty := ""
+	if _, err := env.svc.Update(context.Background(), presetActor, 1, &model.UpdateDramaPresetReq{PromptEN: &empty}); err != nil {
+		t.Fatalf("清空英文描述应通过：%v", err)
+	}
+}
+
+// TestDramaPresetUpdateRejectsGenreEnglishFields 检查题材不接受英文描述与分类：题材只带一个名称。
+func TestDramaPresetUpdateRejectsGenreEnglishFields(t *testing.T) {
+	env := newPresetEnv(model.DramaPreset{
+		ID: 1, Kind: model.DramaPresetKindGenre, Key: "wuxia", Name: "武侠", Enabled: true,
+	})
+	promptEN, category := "martial arts", "art"
+	if _, err := env.svc.Update(context.Background(), presetActor, 1, &model.UpdateDramaPresetReq{PromptEN: &promptEN}); !hasCode(err, errcode.ErrDramaPresetInvalid) {
+		t.Fatalf("题材带英文描述应被拒绝，得到 %v", err)
+	}
+	if _, err := env.svc.Update(context.Background(), presetActor, 1, &model.UpdateDramaPresetReq{Category: &category}); !hasCode(err, errcode.ErrDramaPresetInvalid) {
+		t.Fatalf("题材带分类应被拒绝，得到 %v", err)
+	}
+	// 英文名称对题材是合法的：英文项目要有英文题材名
+	nameEN := "Wuxia"
+	if _, err := env.svc.Update(context.Background(), presetActor, 1, &model.UpdateDramaPresetReq{NameEN: &nameEN}); err != nil {
+		t.Fatalf("题材英文名应通过：%v", err)
+	}
+}
+
+// TestDramaPresetRejectsUnknownCategory 检查分类取值：前端分类页签只认这四个，写歪了就落进「全部」。
+func TestDramaPresetRejectsUnknownCategory(t *testing.T) {
+	env := newPresetEnv(model.DramaPreset{
+		ID: 1, Kind: model.DramaPresetKindStyle, Key: "ink", Name: "水墨", Enabled: true,
+	})
+	bad := "documentary"
+	if _, err := env.svc.Update(context.Background(), presetActor, 1, &model.UpdateDramaPresetReq{Category: &bad}); !hasCode(err, errcode.ErrDramaPresetInvalid) {
+		t.Fatalf("未知分类应被拒绝，得到 %v", err)
+	}
+}
+
 // TestDramaPresetUpdateKeepsKey 检查改名不动 key：key 是历史短剧唯一能对上的东西。
 func TestDramaPresetUpdateKeepsKey(t *testing.T) {
 	env := newPresetEnv(model.DramaPreset{ID: 1, Kind: model.DramaPresetKindStyle, Key: "keep", Name: "旧名", Enabled: true})

@@ -9,7 +9,7 @@ import { DramaPoster } from "@/components/drama/poster";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { KIND_LABEL } from "@/utils/admin/drama-preset";
+import { KIND_LABEL, categoryLabel } from "@/utils/admin/drama-preset";
 
 /** 卡片网格：媒体区按 16:10，最少 228px 一列，宽屏自动加列 */
 const GRID = "grid grid-cols-[repeat(auto-fill,minmax(228px,1fr))] gap-4";
@@ -132,9 +132,20 @@ function PresetCard({
             onCheckedChange={onToggle}
           />
         </div>
-        <Tag mono className="max-w-full self-start">
-          <span className="truncate">{item.key}</span>
-        </Tag>
+        <div className="flex flex-wrap items-center gap-1">
+          <Tag mono className="max-w-full">
+            <span className="truncate">{item.key}</span>
+          </Tag>
+          {item.kind === "style" && <Tag>{categoryLabel(item.category)}</Tag>}
+          {/* 英文项目的选择器读 name_en / prompt_en，缺了会退回中文：在这里显式标出来，好补 */}
+          {!item.name_en && <Tag tone="warning">缺英文名</Tag>}
+          {item.kind === "style" && !item.prompt_en && <Tag tone="warning">缺英文描述</Tag>}
+        </div>
+        {item.name_en && (
+          <p className="text-muted-foreground truncate text-xs" lang="en">
+            {item.name_en}
+          </p>
+        )}
         {item.prompt && (
           <p className="text-muted-foreground line-clamp-2 text-xs leading-relaxed">
             {item.prompt}

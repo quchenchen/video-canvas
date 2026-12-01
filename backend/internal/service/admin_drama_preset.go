@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"go.uber.org/zap"
 
@@ -23,10 +21,12 @@ import (
 
 // 预设字段的取值上限与预览图规格。
 const (
-	maxDramaPresetNameRunes    = 64      // 名称：列表一行放得下
-	maxDramaPresetPromptRunes  = 500     // 画风描述：与「自定义画风」同一个上限，注入提示词的长度可控
-	maxDramaPresetPreviewURL   = 1024    // 预览图地址
-	DramaPresetPreviewMaxBytes = 2 << 20 // 预览图大小上限，handler 限制请求体时也用它
+	maxDramaPresetNameRunes     = 64      // 名称：列表一行放得下
+	maxDramaPresetNameENRunes   = 128     // 英文名称：与表里的列宽一致，英文比中文占地方
+	maxDramaPresetPromptRunes   = 500     // 画风描述：与「自定义画风」同一个上限，注入提示词的长度可控
+	maxDramaPresetPromptENRunes = 1000    // 英文描述按字母计，同一段意思比中文长一倍，上限跟着放宽
+	maxDramaPresetPreviewURL    = 1024    // 预览图地址
+	DramaPresetPreviewMaxBytes  = 2 << 20 // 预览图大小上限，handler 限制请求体时也用它
 	// dramaPresetPreviewPrefix 是预览图在平台存储里的对象前缀，同时用来识别「这条地址走不走平台存储」
 	dramaPresetPreviewPrefix = "drama-presets/"
 	// dramaPresetPreviewRoute 是预览图的公开地址前缀；对象 key 去掉前缀拼在这里，key 里的 uuid 不可猜
@@ -35,10 +35,6 @@ const (
 	// 预设里绝不能再出现这个 key，否则校验与提示词组装会撞车
 	dramaPresetReservedKey = "custom"
 )
-
-// dramaPresetKeyPattern 是 key 的合法字符集：小写字母、数字、下划线。
-// 不放上限进去，长度由 maxDramaPresetNameRunes 之外的字段长度单独判（这里 32 是库里的列宽）。
-var dramaPresetKeyPattern = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 
 // presetPreviewExt 是预览图允许的格式与落盘扩展名。
 var presetPreviewExt = map[string]string{
@@ -141,7 +137,8 @@ func (s *DramaPresetService) Create(ctx context.Context, actorID uint64, req *mo
 		return nil, fmt.Errorf("读取预设排序失败：%w", err)
 	}
 	row := &model.DramaPreset{
-		Kind: f.kind, Key: f.key, Name: f.name, Prompt: f.prompt, PreviewURL: f.previewURL,
+		Kind: f.kind, Key: f.key, Name: f.name, NameEN: f.nameEN,
+		Prompt: f.prompt, PromptEN: f.promptEN, Category: f.category, PreviewURL: f.previewURL,
 		SortOrder: top + 1, Enabled: f.enabled,
 	}
 	if err := s.repo.Create(ctx, row); err != nil {
@@ -406,127 +403,6 @@ func (s *DramaPresetService) deletePreviewObject(ctx context.Context, storageID 
 	cleanupObject(ctx, h.Storage, key)
 }
 
-// presetFields 是校验、规整后的预设字段。
-type presetFields struct {
-	kind       string
-	key        string
-	name       string
-	prompt     string
-	previewURL string
-	enabled    bool
-}
-
-// normalizeDramaPreset 校验并规整新建请求：key 合法且不撞保留值，名称 1–64 字，
-// 画风的描述 ≤500 字、预览地址 ≤1024 字且必须是站内绝对路径或 http(s)，题材不允许带描述与预览图。
-func normalizeDramaPreset(req *model.SaveDramaPresetReq) (*presetFields, error) {
-	if err := checkPresetKind(req.Kind); err != nil {
-		return nil, err
-	}
-	key := strings.TrimSpace(req.Key)
-	if !dramaPresetKeyPattern.MatchString(key) {
-		return nil, errcode.ErrDramaPresetInvalid.WithMsg("key 只能用小写字母、数字和下划线，最长 32 位")
-	}
-	if key == dramaPresetReservedKey {
-		return nil, errcode.ErrDramaPresetInvalid.WithMsg("custom 是自定义画风的保留值，不能用作 key")
-	}
-	name, err := normalizePresetName(req.Name)
-	if err != nil {
-		return nil, err
-	}
-
-	f := &presetFields{kind: req.Kind, key: key, name: name, enabled: req.Enabled == nil || *req.Enabled}
-	if req.Kind == model.DramaPresetKindGenre {
-		// 题材只有 key + 名称：描述与预览图传了也按参数错误拒绝，而不是悄悄丢掉
-		if req.Prompt != nil && strings.TrimSpace(*req.Prompt) != "" {
-			return nil, errcode.ErrDramaPresetInvalid.WithMsg("题材不需要画风描述")
-		}
-		if req.Preview != nil && strings.TrimSpace(*req.Preview) != "" {
-			return nil, errcode.ErrDramaPresetInvalid.WithMsg("题材没有预览图")
-		}
-		return f, nil
-	}
-
-	if req.Prompt != nil {
-		f.prompt = strings.TrimSpace(*req.Prompt)
-		if utf8.RuneCountInString(f.prompt) > maxDramaPresetPromptRunes {
-			return nil, errcode.ErrDramaPresetInvalid.WithMsg(fmt.Sprintf("画风描述最多 %d 个字", maxDramaPresetPromptRunes))
-		}
-	}
-	if req.Preview != nil {
-		if f.previewURL, err = normalizePreviewURL(*req.Preview); err != nil {
-			return nil, err
-		}
-	}
-	return f, nil
-}
-
-// presetUpdateFields 把修改请求变成「列名 → 新值」，并按条目种类校验：题材不许带描述与预览图。
-func presetUpdateFields(row *model.DramaPreset, req *model.UpdateDramaPresetReq) (map[string]any, error) {
-	fields := map[string]any{}
-	if req.Name != nil {
-		name, err := normalizePresetName(*req.Name)
-		if err != nil {
-			return nil, err
-		}
-		fields["name"] = name
-	}
-	if req.Prompt != nil {
-		prompt := strings.TrimSpace(*req.Prompt)
-		if row.Kind == model.DramaPresetKindGenre && prompt != "" {
-			return nil, errcode.ErrDramaPresetInvalid.WithMsg("题材不需要画风描述")
-		}
-		if utf8.RuneCountInString(prompt) > maxDramaPresetPromptRunes {
-			return nil, errcode.ErrDramaPresetInvalid.WithMsg(fmt.Sprintf("画风描述最多 %d 个字", maxDramaPresetPromptRunes))
-		}
-		fields["prompt"] = prompt
-	}
-	if req.Preview != nil {
-		url, err := normalizePreviewURL(*req.Preview)
-		if err != nil {
-			return nil, err
-		}
-		if row.Kind == model.DramaPresetKindGenre && url != "" {
-			return nil, errcode.ErrDramaPresetInvalid.WithMsg("题材没有预览图")
-		}
-		fields["preview_url"] = url
-		// 手填地址意味着这条不再指向平台存储里的图，定位列必须一起清掉，
-		// 否则预览路由还会按旧 key 返回上一张图
-		if url != row.PreviewURL {
-			fields["preview_key"] = ""
-			fields["preview_storage_id"] = uint64(0)
-		}
-	}
-	return fields, nil
-}
-
-// normalizePresetName 去掉首尾空白后按字符数（不是字节数）限长，中文与英文一样长。
-func normalizePresetName(raw string) (string, error) {
-	name := strings.TrimSpace(raw)
-	if n := utf8.RuneCountInString(name); n < 1 || n > maxDramaPresetNameRunes {
-		return "", errcode.ErrDramaPresetInvalid.WithMsg(fmt.Sprintf("名称需要 1–%d 个字", maxDramaPresetNameRunes))
-	}
-	return name, nil
-}
-
-// normalizePreviewURL 只接受空串、站内绝对路径（/ 开头）或 http(s) 地址。
-// 拒绝 javascript: 、data: 之类的伪协议：这个值会直接进 <img src>。
-func normalizePreviewURL(raw string) (string, error) {
-	url := strings.TrimSpace(raw)
-	if url == "" {
-		return "", nil
-	}
-	if utf8.RuneCountInString(url) > maxDramaPresetPreviewURL {
-		return "", errcode.ErrDramaPresetInvalid.WithMsg("预览图地址过长")
-	}
-	if strings.HasPrefix(url, "/") && !strings.HasPrefix(url, "//") {
-		return url, nil
-	}
-	if strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") {
-		return url, nil
-	}
-	return "", errcode.ErrDramaPresetInvalid.WithMsg("预览图地址必须是站内路径或 http(s) 地址")
-}
-
 // readPresetPreview 读预览图内容，最多 2MB；多读 1 字节用来区分「恰好 2MB」和「超了」。
 func readPresetPreview(body io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(body, DramaPresetPreviewMaxBytes+1))
@@ -569,16 +445,17 @@ func presetNotFoundAs(err error, action string) error {
 // adminPresetItem 把表行转成后台视图。
 func adminPresetItem(row *model.DramaPreset, used int64) model.DramaPresetAdminItem {
 	return model.DramaPresetAdminItem{
-		ID: row.ID, Kind: row.Kind, Key: row.Key, Name: row.Name, Prompt: row.Prompt,
+		ID: row.ID, Kind: row.Kind, Key: row.Key, Name: row.Name, NameEN: row.NameEN,
+		Prompt: row.Prompt, PromptEN: row.PromptEN, Category: row.Category,
 		PreviewURL: row.PreviewURL, SortOrder: row.SortOrder, Enabled: row.Enabled,
 		IsBuiltin: row.IsBuiltin, ProjectCount: used,
 	}
 }
 
-// presetAuditFields 挑出适合进审计的字段：name 与 preview_url 有价值，prompt 太长不记。
+// presetAuditFields 挑出适合进审计的字段：名称、分类与 preview_url 有价值，描述太长不记。
 func presetAuditFields(fields map[string]any) map[string]any {
 	out := make(map[string]any, len(fields))
-	for _, k := range []string{"name", "preview_url"} {
+	for _, k := range []string{"name", "name_en", "category", "preview_url"} {
 		if v, ok := fields[k]; ok {
 			out[k] = v
 		}

@@ -4,6 +4,7 @@ import type { DramaPresetAdminItem } from "@/api/admin/drama-preset/type";
 import type { PresetDialog as PresetDialogType } from "@/pages/admin/drama-presets/preset-dialog";
 import { installDom, type DomEnv } from "@/tests/helpers/dom";
 import type { PresetGrid as PresetGridType } from "@/pages/admin/drama-presets/preset-grid";
+import service from "@/utils/requests/service";
 
 /**
  * 短剧预设卡片墙：每张卡自带名称、key、引用数，末尾一格是新建；
@@ -15,7 +16,10 @@ const item = (patch: Partial<DramaPresetAdminItem> = {}): DramaPresetAdminItem =
   kind: "style",
   key: "anime_90s",
   name: "90年代日式动画",
+  name_en: "90s Japanese anime",
   prompt: "以九十年代手绘赛璐璐动画呈现",
+  prompt_en: "Hand-drawn cel animation with 90s TV anime look",
+  category: "2d",
   preview_url: "/drama-styles/anime_90s.webp",
   sort_order: 0,
   enabled: true,
@@ -64,6 +68,71 @@ describe("短剧预设卡片墙", () => {
       expect(popup?.textContent).not.toContain("正向的视觉描述");
       expect(popup?.textContent).not.toContain("640×400");
     } finally {
+      await unmount();
+    }
+  });
+
+  test("卡片显示画风分类与英文名，缺英文时标出来", async () => {
+    const { container, unmount } = await dom.mount(
+      <PresetGrid
+        items={[item(), item({ id: 2, key: "no_en", name: "没英文", name_en: "", prompt_en: "" })]}
+        kind="style"
+        busyIds={new Set()}
+        onReorder={() => {}}
+        onToggle={() => {}}
+        onEdit={() => {}}
+        onNew={() => {}}
+      />,
+    );
+    try {
+      expect(container.textContent).toContain("2D");
+      expect(container.textContent).toContain("90s Japanese anime");
+      // 英文项目读不到 name_en / prompt_en 会退回中文：后台直接标出来，好补
+      expect(container.textContent).toContain("缺英文名");
+      expect(container.textContent).toContain("缺英文描述");
+    } finally {
+      await unmount();
+    }
+  });
+
+  test("编辑画风：英文名称、英文描述与分类一起回填并提交", async () => {
+    const put = spyOn(service, "put").mockResolvedValue(item() as never);
+    const { unmount } = await dom.mount(
+      <PresetDialog open kind="style" item={item()} onClose={() => {}} onSaved={() => {}} />,
+    );
+    try {
+      const popup = dom.win.document.querySelector('[data-slot="dialog-content"]')!;
+      const nameEN = popup.querySelector<HTMLInputElement>("#preset-name-en")!;
+      const promptEN = popup.querySelector<HTMLTextAreaElement>("#preset-prompt-en")!;
+      expect(nameEN.value).toBe("90s Japanese anime");
+      expect(promptEN.value).toBe("Hand-drawn cel animation with 90s TV anime look");
+      expect(popup.querySelector('[id="preset-category"]')?.textContent).toContain("2D");
+
+      await dom.type(nameEN, "90s Anime");
+      await dom.type(promptEN, "Cel animation, muted palette");
+      await dom.click(popup.querySelector('[id="preset-category"]'));
+      const art = [...dom.win.document.querySelectorAll('[role="option"]')].find(
+        (node) => node.textContent === "艺术",
+      );
+      await dom.act(async () => {
+        art?.dispatchEvent(new dom.win.PointerEvent("pointerdown", { bubbles: true }));
+      });
+      await dom.click(art);
+
+      const save = [...popup.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "保存",
+      );
+      await dom.click(save);
+      await dom.flush();
+      expect(put.mock.calls[0]?.[0]).toBe("/admin/drama-presets/1");
+      expect(put.mock.calls[0]?.[1]).toMatchObject({
+        name: "90年代日式动画",
+        name_en: "90s Anime",
+        prompt_en: "Cel animation, muted palette",
+        category: "art",
+      });
+    } finally {
+      put.mockRestore();
       await unmount();
     }
   });

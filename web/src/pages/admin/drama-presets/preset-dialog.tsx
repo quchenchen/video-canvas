@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from "@/components/admin-ui/dialog";
 import { FormField } from "@/components/admin-ui/form-field";
+import { OptionSelect } from "@/components/admin-ui/option-select";
 import { DialogSession } from "@/components/dialog-session";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +24,10 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   KIND_LABEL,
+  PRESET_CATEGORIES,
+  PRESET_NAME_EN_MAX,
   PRESET_NAME_MAX,
+  PRESET_PROMPT_EN_MAX,
   PRESET_PROMPT_MAX,
   charCount,
   emptyPresetForm,
@@ -122,7 +126,15 @@ function DialogForm({
     try {
       const body = {
         name: form.name.trim(),
-        ...(kind === "style" ? { prompt: form.prompt.trim() } : {}),
+        // 英文名留空＝英文成片项目沿用中文名，所以空串也要照常提交（编辑时要能清掉）
+        name_en: form.nameEn.trim(),
+        ...(kind === "style"
+          ? {
+              prompt: form.prompt.trim(),
+              prompt_en: form.promptEn.trim(),
+              category: form.category,
+            }
+          : {}),
       };
       let id = item?.id;
       if (item) {
@@ -205,6 +217,28 @@ function DialogForm({
           />
         </FormField>
 
+        <FormField
+          label={
+            <span className="flex w-full items-center justify-between">
+              英文名称
+              <span className="text-muted-foreground font-normal tabular-nums">
+                {charCount(form.nameEn.trim())}/{PRESET_NAME_EN_MAX}
+              </span>
+            </span>
+          }
+          htmlFor="preset-name-en"
+          error={touched ? errors.nameEn : undefined}
+          hint="英文成片项目在题材 / 画风选择器里显示它；留空沿用上面的中文名。"
+        >
+          <Input
+            id="preset-name-en"
+            lang="en"
+            value={form.nameEn}
+            aria-invalid={touched && !!errors.nameEn}
+            onChange={(event) => set("nameEn", event.target.value)}
+          />
+        </FormField>
+
         {kind === "style" && (
           <>
             <FormField
@@ -225,6 +259,43 @@ function DialogForm({
                 value={form.prompt}
                 aria-invalid={touched && !!errors.prompt}
                 onChange={(event) => set("prompt", event.target.value)}
+              />
+            </FormField>
+
+            <FormField
+              label={
+                <span className="flex w-full items-center justify-between">
+                  英文画风描述
+                  <span className="text-muted-foreground font-normal tabular-nums">
+                    {charCount(form.promptEn.trim())}/{PRESET_PROMPT_EN_MAX}
+                  </span>
+                </span>
+              }
+              htmlFor="preset-prompt-en"
+              error={touched ? errors.promptEn : undefined}
+              hint="注入英文成片项目的每一步提示词；留空沿用上面的中文描述。"
+            >
+              <Textarea
+                id="preset-prompt-en"
+                lang="en"
+                rows={5}
+                value={form.promptEn}
+                aria-invalid={touched && !!errors.promptEn}
+                onChange={(event) => set("promptEn", event.target.value)}
+              />
+            </FormField>
+
+            <FormField
+              label="分类"
+              htmlFor="preset-category"
+              error={touched ? errors.category : undefined}
+              hint="开拍设置里画风选择器的分类页签；未分类只在「全部」里出现。"
+            >
+              <OptionSelect
+                id="preset-category"
+                value={form.category}
+                options={PRESET_CATEGORIES}
+                onValueChange={(value) => set("category", value)}
               />
             </FormField>
 
