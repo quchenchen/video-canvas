@@ -97,6 +97,7 @@ var deniedTools = map[string]string{ //nolint:gosec // 表里是工具名（含 
 	"admin_get_recent_errors":    "后台运营能力",
 	"admin_query":                "后台运营能力",
 	"admin_get_resource":         "后台运营能力",
+	"admin_preview_test_run":     "后台运营能力",
 }
 
 // tool 是对外暴露的一个工具：MCP 只要 name / description / inputSchema。

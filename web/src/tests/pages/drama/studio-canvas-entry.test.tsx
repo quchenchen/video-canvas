@@ -42,7 +42,7 @@ mock.module("@/pages/drama/workspace/assets-area", () => ({
     reportFail = () => onFail?.();
     const studio = useStudio();
     useEffect(() => {
-      openBoard = studio.openBoardInCanvas;
+      openBoard = studio.openNodeInCanvas;
     });
     return <div data-slot="fake-canvas" />;
   },

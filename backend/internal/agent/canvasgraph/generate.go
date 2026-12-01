@@ -110,7 +110,11 @@ func (s *GenSource) addUpstream(up Node) {
 		return
 	}
 	if id := str(d["assetId"]); id != "" {
-		s.Assets = append(s.Assets, GenAsset{NodeID: up.ID(), Kind: generationKind(up.Kind()), AssetID: id})
+		kind := generationKind(up.Kind())
+		if kind == KindCut {
+			kind = KindVideo
+		}
+		s.Assets = append(s.Assets, GenAsset{NodeID: up.ID(), Kind: kind, AssetID: id})
 		return
 	}
 	s.Pending++

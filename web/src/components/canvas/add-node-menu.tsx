@@ -22,7 +22,13 @@ export type AddNodeMenuItem = {
 };
 
 /** 菜单面板的样式：双击菜单和左侧工具栏「添加」共用；实色灰底、无描边，照设计稿 6.14 */
-export const ADD_NODE_MENU_CONTENT_CLASS = "w-50 rounded-lg bg-menu p-2 ring-0 shadow-xl";
+export const ADD_NODE_COLLISION = {
+  side: "flip",
+  align: "flip",
+  fallbackAxisSide: "none",
+} as const;
+export const ADD_NODE_MENU_CONTENT_CLASS =
+  "canvas-add-menu max-h-[calc(100dvh-16px)] w-50 rounded-lg bg-menu p-2 ring-0 shadow-xl";
 
 /**
  * 「添加节点」菜单的内容（设计稿 6.14）：暗灰小标题，每项是图标 + 一行文字，
@@ -88,7 +94,14 @@ export function AddNodeMenu({ position, label, items, onClose, onSelect }: AddNo
         className="pointer-events-none fixed size-0 opacity-0"
         style={{ left: position?.x ?? 0, top: position?.y ?? 0 }}
       />
-      <DropdownMenuContent className={ADD_NODE_MENU_CONTENT_CLASS} align="start" sideOffset={2}>
+      <DropdownMenuContent
+        sticky
+        collisionPadding={8}
+        collisionAvoidance={ADD_NODE_COLLISION}
+        className={ADD_NODE_MENU_CONTENT_CLASS}
+        align="start"
+        sideOffset={2}
+      >
         <AddNodeMenuBody label={label} items={items} onSelect={onSelect} />
       </DropdownMenuContent>
     </DropdownMenu>

@@ -3,7 +3,7 @@
  * - error：云端重试仍失败
  * - conflict：别处改过了，等用户在弹窗里选怎么处理
  */
-export type SaveStatus = "loading" | "saved" | "saving" | "error" | "conflict";
+export type SaveStatus = "loading" | "saved" | "saving" | "error" | "conflict" | "ended";
 
 /** 最后一次本地写入后，静默多久才从「正在保存」切到「已保存」 */
 export const STATUS_SETTLE_MS = 800;

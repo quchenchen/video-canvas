@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -269,7 +270,9 @@ func TestDramaCanvasBreakdownCreatesAndMergesAtomically(t *testing.T) {
 		t.Fatal("public write fabricated agent run")
 	}
 	changes := patch["changes"].([]canvasgraph.Change)
-	if !reflect.DeepEqual(changes[0].After["data.character"], wantCharacter) {
+	if !slices.ContainsFunc(changes, func(c canvasgraph.Change) bool {
+		return c.ID == n.ID() && reflect.DeepEqual(c.After["data.character"], wantCharacter)
+	}) {
 		t.Fatalf("patch 缺少角色元数据: %+v", changes)
 	}
 	var checkpoint map[string]any
@@ -294,7 +297,7 @@ func TestDramaCanvasBreakdownCreatesAndMergesAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(second) != 1 || second[0].Asset.Type != "prop" || len(dramaGraph(t, f).Nodes) != 3 {
+	if len(second) != 1 || second[0].Asset.Type != "prop" || len(dramaGraph(t, f).Nodes) != 6 {
 		t.Fatalf("second=%+v", second)
 	}
 	n = dramaGraph(t, f).Node(created[0].NodeID)

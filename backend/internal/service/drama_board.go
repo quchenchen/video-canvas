@@ -181,25 +181,28 @@ func (s *DramaSegmentService) createBoardTask(ctx context.Context, userID uint64
 // writeBoardCanvas 在最新画布上执行 edit 并 CAS 写回；edit 返回 nil 或没有差异时不写。
 func (s *DramaSegmentService) writeBoardCanvas(ctx context.Context, userID, canvasID uint64, edit func(*canvasgraph.Graph) *canvasgraph.Result) (boardWrite, error) {
 	out, err := WriteCanvas(ctx, s.canvas, userID, canvasID, func(g *canvasgraph.Graph, revision uint64) (boardWrite, error) {
-		out := boardWrite{before: revision, revision: revision}
-		res := edit(g)
-		if res == nil || len(res.Changes) == 0 {
-			return out, nil
-		}
-		out.changes = res.Changes
-		err := s.canvas.WithTx(ctx, func(tx repository.DramaCanvasTx) error {
-			if err := tx.CheckCanvasRevision(ctx, userID, canvasID, revision); err != nil {
-				return err
-			}
-			var err error
-			out.revision, err = commitCanvas(ctx, tx, userID, canvasID, revision, res.Graph, out.changes)
-			return err
-		})
-		return out, err
+		return s.commitBoardEdit(ctx, userID, canvasID, revision, edit(g))
 	})
 	if errors.Is(err, repository.ErrRevisionConflict) {
 		return out, errcode.ErrCanvasConflict
 	}
+	return out, err
+}
+
+func (s *DramaSegmentService) commitBoardEdit(ctx context.Context, userID, canvasID, revision uint64, res *canvasgraph.Result) (boardWrite, error) {
+	out := boardWrite{before: revision, revision: revision}
+	if res == nil || len(res.Changes) == 0 {
+		return out, nil
+	}
+	out.changes = res.Changes
+	err := s.canvas.WithTx(ctx, func(tx repository.DramaCanvasTx) error {
+		if err := tx.CheckCanvasRevision(ctx, userID, canvasID, revision); err != nil {
+			return err
+		}
+		var err error
+		out.revision, err = commitCanvas(ctx, tx, userID, canvasID, revision, res.Graph, out.changes)
+		return err
+	})
 	return out, err
 }
 

@@ -168,7 +168,7 @@ func breakdownTx(ctx context.Context, tx repository.DramaCanvasTx, g *canvasgrap
 		return errcode.ErrDramaOutputInvalid
 	}
 	attempt.created = createdAssets(merged, assets)
-	attempt.changes = canvasgraph.Diff(g, merged.Graph)
+	attempt.changes = canvasgraph.GroupCreatedDrama(g, merged.Graph).Changes
 	if attempt.revision, err = commitCanvas(ctx, tx, sc.userID, sc.canvasID, revision, merged.Graph, attempt.changes); err != nil {
 		return err
 	}

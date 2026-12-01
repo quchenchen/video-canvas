@@ -23,7 +23,7 @@ import { ModelPopover } from "./model-popover";
 import { SkillPopover } from "./skill-popover";
 import { AGENT_BAR_BTN, AGENT_POP } from "./styles";
 
-/** Agent 大语言模型：底栏右侧，向上弹出单选；运行中不能换。浮窗太窄时只显示 logo */
+/** 底栏右侧显示当前 Agent 模型，长名称在空间不足时换行。 */
 function AgentModelMenu({
   models,
   modelKey,
@@ -37,20 +37,21 @@ function AgentModelMenu({
   const current = models.find((m) => m.key === modelKey);
   return (
     <Popover>
-      <ChromeTooltip label={busy ? "运行中不能换模型" : "Agent 模型"}>
+      <ChromeTooltip label={busy ? "运行中不能换模型" : (current?.name ?? "Agent 模型")}>
         <PopoverTrigger
           disabled={busy}
           aria-label="Agent 模型"
-          className={cn(AGENT_BAR_BTN, "min-w-0 shrink")}
+          className={cn(
+            AGENT_BAR_BTN,
+            "h-auto min-h-8 min-w-0 shrink py-1 text-left whitespace-normal",
+          )}
         >
           <ModelLogo
             vendor={current?.vendor}
             name={current?.name ?? ""}
             className="size-4 rounded-[5px]"
           />
-          <span className="max-w-28 min-w-0 truncate @max-[360px]:hidden">
-            {current?.name ?? "未选"}
-          </span>
+          <span className="min-w-0 leading-tight wrap-anywhere">{current?.name ?? "未选"}</span>
           <ChevronDown className="size-3.5 shrink-0" />
         </PopoverTrigger>
       </ChromeTooltip>
@@ -97,10 +98,10 @@ function AgentModelMenu({
   );
 }
 
-/** 输入区里哪些画布能力可用；后台助手没有画布，全部关掉 */
+/** 输入区可按入口启用的工具。 */
 export type ComposerFeatures = {
-  /** 图片 / 文档附件：＋ 按钮、粘贴和拖入图片 */
-  attachments?: boolean;
+  /** 附件类型；"images" 只启用图片 */
+  attachments?: boolean | "images";
   /** @ 引用节点（和选中节点占位） */
   mentions?: boolean;
   /** 插入生成模型 */
@@ -174,7 +175,7 @@ export function AgentComposer({
   const canPickModel = features?.models ?? true;
   const canSkill = features?.skills ?? true;
   const handle = editorRef as { current: AgentEditorHandle | null };
-  const empty = text.trim() === "";
+  const empty = !text.trim() && (!canAttach || attachments.items.length === 0);
   const stopMode = busy && empty;
   /** 托盘里的图片让发送不能点的原因（上传中、失败、模型不能看图）；停止不受影响 */
   const blocked = stopMode ? null : attachmentBlockReason(attachments.items, vision);
@@ -210,19 +211,25 @@ export function AgentComposer({
         mentions={canMention}
         skills={canSkill}
       />
-      {/* 底栏永远一行：放不下时先截断模型名、再截断模式名，窄到 360px 以下只留模型 logo */}
+      {/* 插入工具保持图标宽度，让当前模型名有空间完整显示。 */}
       <div className="flex min-w-0 flex-nowrap items-center gap-0.5">
         {canAttach && (
           <>
             <AttachPopover
-              onAttachDocuments={attachments.addDocuments}
+              onAttachDocuments={
+                features?.attachments === "images" ? undefined : attachments.addDocuments
+              }
               onAttachImages={attachments.add}
             />
             <span aria-hidden className="bg-foreground/8 mx-1 h-3.5 w-px shrink-0" />
           </>
         )}
-        {canPickModel && <ModelPopover onPick={(chip) => handle.current?.insertChip(chip)} />}
-        {canSkill && <SkillPopover onPick={(chip) => handle.current?.insertChip(chip)} />}
+        {(canPickModel || canSkill) && (
+          <div role="group" aria-label="插入工具" className="flex shrink-0 items-center gap-0.5">
+            {canPickModel && <ModelPopover onPick={(chip) => handle.current?.insertChip(chip)} />}
+            {canSkill && <SkillPopover onPick={(chip) => handle.current?.insertChip(chip)} />}
+          </div>
+        )}
         <span className="min-w-1 flex-1" />
         <AgentModelMenu models={models} modelKey={modelKey} busy={busy} />
         <ContextRing tokens={context.tokens} window={context.window} />

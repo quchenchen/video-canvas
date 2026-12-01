@@ -82,6 +82,9 @@ func assetIDRefs(data map[string]any) []string {
 	scene, _ := data["scene"].(map[string]any)
 	thumb, _ := scene["thumb"].(map[string]any)
 	ids = appendAssetID(ids, thumb["assetId"])
+	for _, host := range cutMedia(data) {
+		ids = appendAssetID(ids, host["assetId"])
+	}
 	ids = append(ids, characterAssetIDs(data)...)
 	return append(ids, storyboardAssetIDs(data)...)
 }

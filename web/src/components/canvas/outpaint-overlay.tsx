@@ -18,6 +18,7 @@ import { useCreditsStore } from "@/store/credits";
 import { useOutpaintStore } from "@/store/outpaint";
 import type { CanvasEdge, CanvasNode, CanvasNodeData } from "@/types";
 import { useCurrentCanvasId } from "@/utils/canvas/canvas-id";
+import { useCanvasGeneration } from "@/hooks/canvas-generation-adapter";
 import { planCompose } from "@/utils/canvas/outpaint-compose";
 import {
   frameByMult,
@@ -54,6 +55,7 @@ export function OutpaintOverlay({ id, data }: { id: string; data: CanvasNodeData
     CanvasEdge
   >();
   const canvasId = useCurrentCanvasId();
+  const generation = useCanvasGeneration();
   const history = useCanvasHistoryContext();
   const leave = useOutpaintStore((state) => state.leave);
   const { width, shift } = usePanelPlacement(id);
@@ -122,8 +124,9 @@ export function OutpaintOverlay({ id, data }: { id: string; data: CanvasNodeData
 
   const firstError = preview ? Object.values(preview.built.errors)[0] : undefined;
   const lowCredits = !!price && availableCredits !== null && price.total > availableCredits;
-  const blockedReason =
-    remote.status === "loading" || remote.status === "idle"
+  const blockedReason = !generation.canGenerate
+    ? "请联系画布所有者授权生成"
+    : remote.status === "loading" || remote.status === "idle"
       ? "正在加载模型清单"
       : !model
         ? "暂无支持图生图的模型"
@@ -170,6 +173,7 @@ export function OutpaintOverlay({ id, data }: { id: string; data: CanvasNodeData
         params: node.data.params ?? {},
       },
       (nodeId, update) => updateNodeData(nodeId, (current) => update(current.data)),
+      generation,
     );
   };
 

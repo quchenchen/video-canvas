@@ -1,6 +1,9 @@
 package canvasgraph
 
-import "math"
+import (
+	"math"
+	"strings"
+)
 
 // 故事板（宫格分镜图）是短剧画布上的图片节点：data.drama.board 记着它属于哪个片段。
 // 片场里点生成时由后端写节点并绑定生成任务，任务结束后后端把结果写回节点；
@@ -126,17 +129,17 @@ func SyncBoards(g *Graph, episodeNo int, segments []BoardSegment) *Result {
 		n := Node{"id": seg.NewID, "type": "canvas", "data": map[string]any{
 			"kind": "image", "label": seg.Label,
 			"drama": map[string]any{"episodes": []any{float64(episodeNo)}, "board": map[string]any{
-				"segmentId": seg.ID, "sourceHash": seg.SourceHash, "layout": seg.Layout, "shotCount": float64(seg.ShotCount),
+				"segmentId": seg.ID, "seq": float64(seg.Seq), "sourceHash": seg.SourceHash, "layout": seg.Layout, "shotCount": float64(seg.ShotCount),
 			}},
 		}}
 		n.SetPosition(boardPosition(work, episodeNo, seg.Seq))
 		work.Nodes = append(work.Nodes, n)
 	}
-	changes := Diff(g, work)
-	if len(changes) == 0 {
+	res := GroupCreatedDrama(g, work)
+	if len(res.Changes) == 0 {
 		return nil
 	}
-	return &Result{Graph: work, Changes: changes}
+	return res
 }
 
 // boardInEpisode 故事板节点属于第几集（data.drama.episodes 里的集号）。
@@ -180,7 +183,10 @@ func UpsertBoard(g *Graph, spec BoardSpec, taskID string) (*Result, string) {
 	if spec.Model != "" {
 		d["model"] = spec.Model
 	}
-	d["drama"] = map[string]any{"episodes": []any{float64(spec.EpisodeNo)}, "board": spec.Board}
+	d["drama"] = map[string]any{"episodes": []any{float64(spec.EpisodeNo)}, "board": deepCopy(spec.Board)}
+	if binding := boardMeta(n); binding != nil {
+		binding["seq"] = float64(spec.Seq)
+	}
 	d["taskId"] = taskID
 	d["status"] = "running"
 	d["src"] = nil
@@ -198,7 +204,7 @@ func UpsertBoard(g *Graph, spec BoardSpec, taskID string) (*Result, string) {
 			"data": map[string]any{"duration": float64(2), "direction": "forward", "repeat": "indefinite", "path": "bezier", "shape": "sweep"},
 		})
 	}
-	return &Result{Graph: work, Changes: Diff(g, work)}, n.ID()
+	return GroupCreatedDrama(g, work), n.ID()
 }
 
 // BackfillBoard 把任务终态写回故事板节点（规则同前端 planBackfill）；节点不在、不是故事板、或 taskId 对不上时不改，返回 nil。
@@ -433,7 +439,7 @@ func boardPosition(g *Graph, episodeNo, seq int) Point {
 	right := -boardAreaGap
 	top := math.Inf(1)
 	for _, n := range g.Nodes {
-		if IsBoardNode(n) {
+		if IsBoardNode(n) || strings.HasPrefix(n.ID(), "video_") {
 			continue
 		}
 		width := num(n["width"])

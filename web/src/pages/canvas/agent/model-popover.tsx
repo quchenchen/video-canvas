@@ -1,16 +1,22 @@
 import { useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
-import { Box, Plus } from "lucide-react";
+import { Layers3, Plus } from "lucide-react";
 
 import { VendorAvatar } from "@/components/admin-ui/vendor-avatar";
 import { ChromeTooltip } from "@/components/canvas/chrome/chrome";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { useRemoteModels } from "@/hooks/use-models";
 import { SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { Chip } from "@/utils/agent/chips";
 
-import { AGENT_ICON_BTN, AGENT_POP } from "./styles";
+import {
+  AGENT_ICON_BTN,
+  AGENT_PICKER_HEADER,
+  AGENT_PICKER_LIST,
+  AGENT_PICKER_PANEL,
+  AGENT_PICKER_ROW,
+} from "./styles";
 
 const KINDS = [
   { value: "image", label: "图片" },
@@ -35,13 +41,13 @@ function ModelList({
       </p>
     );
   return (
-    <ul className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
+    <ul className={AGENT_PICKER_LIST}>
       {options.map((m) => (
         <li key={m.id}>
           <button
             type="button"
             onClick={() => onPick({ type: "model", id: m.id, name: m.label })}
-            className="hover:bg-chrome-hover focus-visible:ring-node-ring/60 flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none focus-visible:ring-2"
+            className={cn(AGENT_PICKER_ROW, "min-h-11")}
           >
             <VendorAvatar
               vendor={m.vendor}
@@ -50,15 +56,17 @@ function ModelList({
               className="size-7 rounded-lg text-xs"
             />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-medium">{m.label}</span>
+              <span className="block text-[13px] font-medium wrap-anywhere">{m.label}</span>
               {m.hint && (
                 <span className="text-muted-foreground block truncate text-xs">{m.hint}</span>
               )}
             </span>
             {m.priceLabel && (
-              <span className="text-credit shrink-0 text-xs tabular-nums">{m.priceLabel}</span>
+              <span className="text-credit shrink-0 text-xs font-medium tabular-nums">
+                {m.priceLabel}
+              </span>
             )}
-            <Plus className="text-muted-foreground size-4 shrink-0" />
+            <Plus aria-hidden className="text-muted-foreground size-4 shrink-0" />
           </button>
         </li>
       ))}
@@ -81,54 +89,53 @@ export function ModelPopover({
   return (
     <Popover>
       <ChromeTooltip label="插入模型" side="top">
-        <PopoverTrigger
-          aria-label="插入模型"
-          disabled={disabled}
-          className={cn(AGENT_ICON_BTN, "size-8 [&_svg]:size-[17px]")}
-        >
-          <Box className="size-4" />
+        <PopoverTrigger aria-label="插入模型" disabled={disabled} className={AGENT_ICON_BTN}>
+          <Layers3 aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
         </PopoverTrigger>
       </ChromeTooltip>
       <PopoverContent
         side="top"
         align="start"
         sideOffset={8}
-        className={cn(AGENT_POP, "w-[min(340px,calc(100vw-24px))] origin-bottom-left gap-2 p-2")}
+        className={cn(AGENT_PICKER_PANEL, "max-h-[min(22rem,var(--available-height))]")}
       >
-        <LayoutGroup id="agent-model-kind">
-          <div
-            role="radiogroup"
-            aria-label="模型种类"
-            className="bg-foreground/5 flex rounded-lg p-0.5"
-          >
-            {KINDS.map((k) => (
-              <button
-                key={k.value}
-                type="button"
-                role="radio"
-                aria-checked={kind === k.value}
-                onClick={() => setKind(k.value)}
-                className={cn(
-                  "relative flex-1 rounded-md py-1 text-xs outline-none",
-                  kind === k.value ? "text-foreground" : "text-muted-foreground",
-                )}
-              >
-                {kind === k.value && (
-                  <motion.span
-                    layoutId="agent-model-kind-thumb"
-                    transition={SPRING}
-                    className="bg-popover ring-chrome-border absolute inset-0 rounded-md shadow-sm ring-1"
-                  />
-                )}
-                <span className="relative">{k.label}</span>
-              </button>
-            ))}
-          </div>
-        </LayoutGroup>
+        <header className={cn(AGENT_PICKER_HEADER, "flex items-center justify-between gap-2")}>
+          <PopoverTitle className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+            <Layers3 aria-hidden className="text-muted-foreground size-4 shrink-0" />
+            素材模型
+          </PopoverTitle>
+          <LayoutGroup id="agent-model-kind">
+            <div
+              role="radiogroup"
+              aria-label="模型种类"
+              className="bg-chrome-hover flex shrink-0 rounded-full p-0.5"
+            >
+              {KINDS.map((k) => (
+                <button
+                  key={k.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={kind === k.value}
+                  onClick={() => setKind(k.value)}
+                  className={cn(
+                    "focus-visible:ring-node-ring/60 relative h-7 rounded-full px-3 text-xs font-medium outline-none focus-visible:ring-2",
+                    kind === k.value ? "text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {kind === k.value && (
+                    <motion.span
+                      layoutId="agent-model-kind-thumb"
+                      transition={SPRING}
+                      className="bg-chrome-hover ring-chrome-border absolute inset-0 rounded-full ring-1"
+                    />
+                  )}
+                  <span className="relative">{k.label}</span>
+                </button>
+              ))}
+            </div>
+          </LayoutGroup>
+        </header>
         <ModelList kind={kind} onPick={onPick} />
-        <p className="text-muted-foreground px-1 text-[11px]">
-          点一行插入到提示词里，可以插入多个。
-        </p>
       </PopoverContent>
     </Popover>
   );

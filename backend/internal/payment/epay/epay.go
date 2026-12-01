@@ -1,5 +1,5 @@
 // Package epay 是易支付（彩虹易支付协议 V1，MD5 签名）渠道适配器，只用标准库。
-// 协议：下单 POST {api_base}/mapi.php（表单），查单 GET {api_base}/api.php?act=order，异步通知 GET/POST 带 sign（MD5）。
+// 协议：下单 POST {api_base}/mapi.php（表单），查单 GET {api_base}/api.php?act=order，商户校验 GET {api_base}/api.php?act=query，异步通知 GET/POST 带 sign（MD5）。
 // 协议没有关单接口，所以关单只能在本地做；通知验签后还要再查一次单确认（MD5 签名能被抓包重放）。
 package epay
 
@@ -48,7 +48,7 @@ func (*Provider) Capabilities() payment.Capabilities {
 // Fields 返回配置字段定义。
 func (*Provider) Fields() []payment.Field {
 	return []payment.Field{
-		{Key: "api_base", Label: "接口地址", Placeholder: "https://pay.example.com"},
+		{Key: "api_base", Label: "接口入口", Placeholder: "页面支付填 submit.php，API 支付填 mapi.php"},
 		{Key: "pid", Label: "商户 ID（pid）", Identity: true},
 		{Key: "key", Label: "商户密钥", Secret: true},
 		{Key: "wechat_type", Label: "微信支付通道名", Optional: true, Default: "wxpay", Placeholder: "不同站点的通道名可能不同"},
@@ -59,7 +59,7 @@ func (*Provider) Fields() []payment.Field {
 // Identity 返回商户身份：易支付的 pid，微信和支付宝共用。
 func (*Provider) Identity(cfg payment.Config, _ string) string { return strings.TrimSpace(cfg["pid"]) }
 
-// ValidateConfig 做本地格式校验：必填项、接口地址必须是干净的 https 根地址。
+// ValidateConfig 做本地格式校验：必填项、接口地址必须是 https 地址。
 // 要求 https 是因为查单接口把商户密钥放在 URL 的查询参数里，明文传输会泄露。
 func (*Provider) ValidateConfig(cfg payment.Config) error {
 	for _, k := range []string{"pid", "key"} {
@@ -71,7 +71,7 @@ func (*Provider) ValidateConfig(cfg payment.Config) error {
 	return err
 }
 
-// apiBase 校验并返回去掉末尾斜杠的接口地址。
+// apiBase 校验并返回接口根地址。也接受云熠码文档里的 submit.php、mapi.php 和 api.php 完整地址。
 func apiBase(cfg payment.Config) (string, error) {
 	raw := strings.TrimSpace(cfg["api_base"])
 	u, err := url.Parse(raw)
@@ -83,7 +83,15 @@ func apiBase(cfg payment.Config) (string, error) {
 	case u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "":
 		return "", errors.New("接口地址不能带用户名密码、查询参数或锚点")
 	}
-	return strings.TrimRight(raw, "/"), nil
+	u.Path = strings.TrimRight(u.Path, "/")
+	for _, suffix := range []string{"/submit.php", "/mapi.php", "/api.php"} {
+		if strings.HasSuffix(u.Path, suffix) {
+			u.Path = strings.TrimSuffix(u.Path, suffix)
+			break
+		}
+	}
+	u.RawPath = ""
+	return strings.TrimRight(u.String(), "/"), nil
 }
 
 // payType 返回支付方式对应的易支付通道名，配置里可以覆盖。
@@ -111,7 +119,7 @@ func sign(vals map[string]string, key string) string {
 	return payutil.MD5Hex(payutil.Canonical(vals, "sign", "sign_type") + key)
 }
 
-// CreateOrder 向 mapi.php 下单。返回二维码内容或付款页地址。
+// CreateOrder 根据配置的接口入口发起易支付下单，支持 submit.php 页面跳转和 mapi.php JSON API。
 func (p *Provider) CreateOrder(ctx context.Context, cfg payment.Config, req payment.CreateReq) (payment.Checkout, error) {
 	base, err := apiBase(cfg)
 	if err != nil {
@@ -128,6 +136,9 @@ func (p *Provider) CreateOrder(ctx context.Context, cfg payment.Config, req paym
 	}
 	vals["sign"] = sign(vals, strings.TrimSpace(cfg["key"]))
 	vals["sign_type"] = "MD5"
+	if isSubmitEndpoint(cfg) {
+		return pageCheckout(base, vals), nil
+	}
 
 	form := url.Values{}
 	for k, v := range vals {
@@ -146,6 +157,19 @@ func (p *Provider) CreateOrder(ctx context.Context, cfg payment.Config, req paym
 		return payment.Checkout{}, fmt.Errorf("易支付下单失败：%s", firstNonEmpty(resp["msg"], "code="+resp["code"]))
 	}
 	return pickCheckout(resp)
+}
+
+func isSubmitEndpoint(cfg payment.Config) bool {
+	u, err := url.Parse(strings.TrimSpace(cfg["api_base"]))
+	return err == nil && strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/submit.php")
+}
+
+func pageCheckout(base string, vals map[string]string) payment.Checkout {
+	form := url.Values{}
+	for k, v := range vals {
+		form.Set(k, v)
+	}
+	return payment.Checkout{Mode: payment.CheckoutRedirect, Value: base + "/submit.php?" + form.Encode()}
 }
 
 // pickCheckout 从下单响应里选收银方式。桌面端用户要的是「弹框里扫码」，所以能画成二维码的一律画二维码：
@@ -209,12 +233,17 @@ func (p *Provider) QueryOrder(ctx context.Context, cfg payment.Config, ref payme
 		return payment.TradeResult{}, err
 	}
 	if resp["code"] != "1" {
-		if strings.Contains(resp["msg"], "不存在") && !strings.Contains(resp["msg"], "商户") {
+		if isOrderNotFound(resp["msg"]) {
 			return payment.TradeResult{OrderNo: ref.OrderNo, State: payment.StateNotExist}, nil
 		}
 		return payment.TradeResult{}, fmt.Errorf("易支付查单失败：%s", firstNonEmpty(resp["msg"], "code="+resp["code"]))
 	}
 	return parseQuery(resp, cfg, ref.OrderNo)
+}
+
+func isOrderNotFound(msg string) bool {
+	msg = strings.TrimSpace(msg)
+	return strings.Contains(msg, "订单") && (strings.Contains(msg, "不存在") || strings.Contains(msg, "没有找到"))
 }
 
 // parseQuery 解析查单成功的响应，并核对商户号和订单号。
@@ -289,9 +318,50 @@ func (*Provider) NotifyAck(ok bool) payment.Ack {
 	return payment.Ack{Status: http.StatusBadRequest, ContentType: "text/plain; charset=utf-8", Body: "fail"}
 }
 
-// Probe 在线探测凭证：查一个不存在的订单号。渠道回答「订单不存在」说明商户号和密钥都被接受；
-// 回答商户或密钥有问题、网关打不开都视为不可用，并带上渠道的提示。（不同站点的措辞可能不同，需在目标站点实测。）
+// Probe 在线探测凭证：调用易支付商户信息接口，确认商户号、密钥和商户状态。
 func (p *Provider) Probe(ctx context.Context, cfg payment.Config) error {
+	resp, err := p.queryMerchant(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	if resp["code"] != "1" {
+		if isMerchantQueryUnsupported(resp["msg"]) {
+			return p.probeOrder(ctx, cfg)
+		}
+		return fmt.Errorf("易支付商户查询失败：%s", firstNonEmpty(resp["msg"], "code="+resp["code"]))
+	}
+	return validateMerchant(resp, cfg)
+}
+
+func (p *Provider) queryMerchant(ctx context.Context, cfg payment.Config) (map[string]string, error) {
+	base, err := apiBase(cfg)
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{"act": {"query"}, "pid": {strings.TrimSpace(cfg["pid"])}, "key": {strings.TrimSpace(cfg["key"])}}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api.php?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	return p.doJSON(httpReq)
+}
+
+func validateMerchant(resp map[string]string, cfg payment.Config) error {
+	if pid := strings.TrimSpace(resp["pid"]); pid != "" && pid != strings.TrimSpace(cfg["pid"]) {
+		return errors.New("易支付商户查询商户号不匹配")
+	}
+	if resp["active"] == "0" {
+		return errors.New("易支付商户已被封禁")
+	}
+	return nil
+}
+
+func isMerchantQueryUnsupported(msg string) bool {
+	msg = strings.TrimSpace(msg)
+	return strings.Contains(msg, "不支持") || strings.Contains(msg, "未知操作") || strings.Contains(msg, "接口不存在")
+}
+
+func (p *Provider) probeOrder(ctx context.Context, cfg payment.Config) error {
 	res, err := p.QueryOrder(ctx, cfg, payment.OrderRef{OrderNo: "probe-" + payutil.MD5Hex(cfg["pid"])[:12]})
 	if err != nil {
 		return err

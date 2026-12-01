@@ -14,17 +14,31 @@ import { ADMIN_SESSION_SCOPE } from "@/store/agent";
 
 const NO_NODES: never[] = [];
 
-/** 后台助手没有画布：附件、@ 节点、插入模型、技能都不要 */
-const FEATURES = { attachments: false, mentions: false, models: false, skills: false };
+/** 后台助手共用图片附件托盘，关闭画布专属的插入工具。 */
+const FEATURES = { attachments: "images", mentions: false, models: false, skills: false } as const;
 
-/** 空会话文案：只有标题和起步建议（点了只填进输入框），不放说明文字和键位提示 */
+/** 后台快捷入口只预填与管理任务相关的提示词。 */
 const EMPTY_COPY: AgentEmptyCopy = {
-  title: "让助手帮你调整后台配置",
-  subtitle: null,
+  title: "小镜助手",
   starters: [
-    { icon: Settings2, text: "查看当前页面的配置和状态" },
-    { icon: History, text: "查询最近失败的任务和运行记录" },
-    { icon: ListChecks, text: "查看最近的操作审计" },
+    {
+      icon: Settings2,
+      label: "查看当前配置",
+      description: "读取当前页面的配置和状态",
+      text: "查看当前页面的配置和状态",
+    },
+    {
+      icon: History,
+      label: "排查失败任务",
+      description: "查看最近失败的任务和运行记录",
+      text: "查询最近失败的任务和运行记录",
+    },
+    {
+      icon: ListChecks,
+      label: "查看操作审计",
+      description: "追踪近期的后台变更",
+      text: "查看最近的操作审计",
+    },
   ],
   hint: null,
 };
@@ -76,6 +90,7 @@ export function AdminAssistantPanel() {
     <AdminCanvasScope>
       <AgentPanel
         variant="embedded"
+        branded
         label={ASSISTANT_NAME}
         ctl={ctl}
         models={models}

@@ -134,7 +134,7 @@ function toClipBody(clip: EditorClip, trackKind: TimelineTrackKind): BackendTime
 }
 
 /** 通用轨道 → 请求体；role 只有音频轨有 */
-const toTrackBody = (track: EditorTrack): BackendTimelineTrack => ({
+export const toTrackBody = (track: EditorTrack): BackendTimelineTrack => ({
   id: track.id,
   kind: track.kind,
   ...(track.kind === "audio" && track.role ? { role: track.role } : {}),

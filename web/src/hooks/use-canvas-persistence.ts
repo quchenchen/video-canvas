@@ -1,3 +1,9 @@
+import {
+  compareCanvasVersions,
+  nextCanvasVersion,
+  type CanvasVersion,
+} from "@/utils/canvas/collaboration-version";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasDetailDto, CanvasGraphDto } from "@/api/canvas/type";
 import { getCanvas, saveCanvasGraph, updateCanvas } from "@/api/canvas";
@@ -12,6 +18,12 @@ import { getCurrentUserId } from "@/utils/storage/user-id";
 
 export type { SaveStatus };
 
+export type CanvasPersistenceApi = {
+  getCanvas: typeof getCanvas;
+  saveCanvasGraph: typeof saveCanvasGraph;
+  updateCanvas: typeof updateCanvas;
+};
+
 /**
  * 画布保存的 React 封装，调度逻辑都在 SaveCoordinator 里：
  * - 本地草稿：改动后停手 0.3 秒写进 IndexedDB，关页、断网、崩溃都不丢
@@ -24,41 +36,38 @@ export function useCanvasPersistence({
   canvasId,
   initialVersion,
   getGraph,
-  onConflict,
   autoMerge,
   onSaved,
   readOnly = false,
+  api = { getCanvas, saveCanvasGraph, updateCanvas },
 }: {
   canvasId: string;
-  initialVersion: number;
+  initialVersion: CanvasVersion;
   /** 取当前完整图谱；还没准备好时返回 null */
   getGraph: () => CanvasGraphDto | null;
-  /** 用户选择「加载最新」后，把别处的最新画布交给外面重挂 */
-  onConflict: (current: CanvasDetailDto) => void;
   /** 保存撞上 409 时先试着自动合并：返回合并后的服务端版本号，null 表示不能合并，走冲突弹窗 */
-  autoMerge?: () => Promise<number | null>;
+  autoMerge?: () => Promise<CanvasVersion | null>;
   /** 一次保存成功：这份图谱就是服务端在该版本的内容 */
-  onSaved?: (graph: CanvasGraphDto, version: number) => void;
+  onSaved?: (graph: CanvasGraphDto, version: CanvasVersion) => void;
   /**
    * 只读预览：这条链路一点都不写——不写草稿、不上传云端、不写视口（视口在画布页处理）。
    * 草稿按 user + canvas 一份，只读标签页写它就是把另一个标签页正在编辑的内容覆盖掉。
    */
   readOnly?: boolean;
+  api?: CanvasPersistenceApi;
 }) {
   const [status, setStatus] = useState<SaveStatus>("saved");
   /** 保存撞上 409 时拉回来的最新画布；非空期间不再自动上传 */
   const [conflict, setConflict] = useState<CanvasDetailDto | null>(null);
   // 回调放进 ref：flush 的身份不随外面重渲染变，卸载时的 flush 才不会在画布使用中途误触发
   const getGraphRef = useRef(getGraph);
-  const onConflictRef = useRef(onConflict);
   const autoMergeRef = useRef(autoMerge);
   const onSavedRef = useRef(onSaved);
   useEffect(() => {
     getGraphRef.current = getGraph;
-    onConflictRef.current = onConflict;
     autoMergeRef.current = autoMerge;
     onSavedRef.current = onSaved;
-  }, [getGraph, onConflict, autoMerge, onSaved]);
+  }, [getGraph, autoMerge, onSaved]);
 
   const [coordinator] = useState(() => {
     // 认不出当前用户就没有草稿：退化为只走云端，行为和以前一致
@@ -67,7 +76,7 @@ export function useCanvasPersistence({
       initialVersion,
       getGraph: () => getGraphRef.current(),
       saveCloud: ({ baseVersion, graph, keepalive }) =>
-        saveCanvasGraph(
+        api.saveCanvasGraph(
           canvasId,
           { baseVersion, graph },
           {
@@ -83,7 +92,7 @@ export function useCanvasPersistence({
       onSaved: (graph, version) => onSavedRef.current?.(graph, version),
       onConflict: async () => {
         try {
-          setConflict(await getCanvas(canvasId));
+          setConflict(await api.getCanvas(canvasId));
           return true;
         } catch {
           return false;
@@ -135,27 +144,38 @@ export function useCanvasPersistence({
   const rename = useCallback(
     async (title: string) => {
       if (readOnly) return false;
-      if (coordinator.conflicted) return false;
+      if (!(await flush())) return false;
       try {
-        const saved = await coordinator.exclusive(() =>
-          updateCanvas(canvasId, { revision: coordinator.version, title }, { silent: true }),
-        );
-        coordinator.acceptVersion(saved.version);
-        return true;
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 409) {
+        return await coordinator.exclusive(async () => {
+          if (coordinator.conflicted) return false;
+          const revision = coordinator.version;
           try {
-            setConflict(await getCanvas(canvasId));
-          } catch {
-            // 拉不到最新画布就只当改名失败，本地内容还在
+            const saved = await api.updateCanvas(canvasId, { revision, title }, { silent: true });
+            coordinator.mergeVersion(saved.version);
+            return true;
+          } catch (error) {
+            const uncertain =
+              !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+            if (!uncertain && !(error instanceof ApiError && error.status === 409)) return false;
+            const latest = await api.getCanvas(canvasId).catch(() => null);
+            if (!latest) return false;
+            if (
+              uncertain &&
+              latest.title === title &&
+              compareCanvasVersions(latest.version, nextCanvasVersion(revision)) === 0
+            ) {
+              coordinator.mergeVersion(latest.version);
+              return true;
+            }
+            if (compareCanvasVersions(latest.version, revision) > 0) setConflict(latest);
+            return false;
           }
-        }
-        return false;
+        });
       } finally {
         coordinator.reschedule();
       }
     },
-    [canvasId, coordinator, readOnly],
+    [api, canvasId, coordinator, flush, readOnly],
   );
 
   // 只读时不注册这些监听：没有要保存的东西，也不该在这个时候写草稿。
@@ -199,7 +219,7 @@ export function useCanvasPersistence({
   const getVersion = useCallback(() => coordinator.version, [coordinator]);
   /** 别处的改动已并进本地：把版本接到它的 revision */
   const mergeVersion = useCallback(
-    (version: number) => coordinator.mergeVersion(version),
+    (version: CanvasVersion) => coordinator.mergeVersion(version),
     [coordinator],
   );
   /** 云端还有没存上的内容（改动没发出去，或请求在途） */

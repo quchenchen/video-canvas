@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { GLASS_POPUP } from "@/components/admin-ui/glass";
 import { ASSISTANT_NAME } from "@/constants/agent";
 import { cn } from "@/lib/utils";
 import { useAdminStore } from "@/store/admin";
@@ -21,6 +22,7 @@ export function AssistantDrawer() {
   if (open && !mounted) setMounted(true);
   return (
     <aside
+      id="admin-assistant"
       aria-label={ASSISTANT_NAME}
       inert={!open}
       style={{ "--assistant-w": `${PANEL_WIDTH}px` } as React.CSSProperties}
@@ -33,7 +35,8 @@ export function AssistantDrawer() {
     >
       <div
         className={cn(
-          "bg-chrome ring-chrome-border flex h-full flex-col overflow-hidden rounded-3xl shadow-lg ring-1 backdrop-blur-xl backdrop-saturate-150",
+          GLASS_POPUP,
+          "flex h-full flex-col overflow-hidden rounded-2xl [corner-shape:squircle]",
           "md:my-2 md:mr-2 md:h-[calc(100svh-1rem)] md:w-(--assistant-w)",
         )}
       >

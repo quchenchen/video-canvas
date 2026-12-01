@@ -170,6 +170,7 @@ func (s *DramaService) CreateScriptEntity(ctx context.Context, userID, id uint64
 	if err != nil {
 		return nil, dramaError(err)
 	}
+	s.refreshScriptCanvas(ctx, userID, id)
 	return &view, nil
 }
 
@@ -309,6 +310,9 @@ func (s *DramaService) DeleteScriptEntity(ctx context.Context, userID, id uint64
 		}
 		return tx.DeleteScriptCharacter(ctx, userID, id, entityID)
 	})
+	if err == nil {
+		s.refreshScriptCanvas(ctx, userID, id)
+	}
 	return dramaError(err)
 }
 

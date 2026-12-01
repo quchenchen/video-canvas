@@ -9,22 +9,22 @@ import { notificationFor, showNotice } from "@/utils/agent/watch";
  * （权限在用户第一次批准生成时请求，见 ensureNotificationPermission）。
  * @param canvasId 当前画布
  * @param canvasTitle 画布名，写进通知标题
+ * @param enabled 当前会话是否有小镜权限
  */
-export function useAgentNotifications(canvasId: string, canvasTitle: string) {
+export function useAgentNotifications(canvasId: string, canvasTitle: string, enabled: boolean) {
   const title = useRef(canvasTitle);
   useEffect(() => {
     title.current = canvasTitle;
   }, [canvasTitle]);
-  useEffect(
-    () =>
-      subscribeLiveAgentEvents((event) => {
-        if (event.canvas_id !== canvasId) return;
-        const notice = notificationFor(event, {
-          canvasTitle: title.current,
-          hidden: typeof document !== "undefined" && document.hidden,
-        });
-        if (notice) showNotice(notice);
-      }),
-    [canvasId],
-  );
+  useEffect(() => {
+    if (!enabled) return;
+    return subscribeLiveAgentEvents((event) => {
+      if (event.canvas_id !== canvasId) return;
+      const notice = notificationFor(event, {
+        canvasTitle: title.current,
+        hidden: typeof document !== "undefined" && document.hidden,
+      });
+      if (notice) showNotice(notice);
+    });
+  }, [canvasId, enabled]);
 }

@@ -20,7 +20,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { useMarketingOptions } from "@/hooks/use-marketing-options";
 import { cn } from "@/lib/utils";
-import { CreditsPill } from "@/pages/canvas/chrome/top-right-bar";
+import { CreditsPill } from "@/components/canvas-workbench/canvas-account-toolbar";
 import { platformName, STEP_NAME } from "@/utils/marketing/options";
 import { methodLabel, renderAllState } from "@/utils/marketing/script";
 import { splitStepLevels, STEP_STATUS_LABEL } from "@/utils/marketing/status";

@@ -15,6 +15,7 @@ import (
 
 // DramaSegmentRepo 片段归属查询和事务边界。
 type DramaSegmentRepo interface {
+	VideoSegments(context.Context, uint64, uint64, uint64, uint64) ([]repository.VideoSegmentRow, []model.GenerationTask, error)
 	// WithTx 原子执行片段变更，锁顺序为项目后片段。
 	WithTx(context.Context, func(repository.DramaTx) error) error
 	// Project 校验项目归属和存活状态。
@@ -76,6 +77,19 @@ func NewDramaSegmentService(d DramaSegmentDeps) *DramaSegmentService {
 
 // List 校验用户项目后按顺序返回片段，并恢复漏处理的成功任务写回。
 func (s *DramaSegmentService) List(ctx context.Context, userID, dramaID uint64, no int) ([]model.DramaSegmentView, error) {
+	views, err := s.listViews(ctx, userID, dramaID, no)
+	if err != nil || s.canvas == nil {
+		return views, err
+	}
+	p, err := s.repo.Project(ctx, userID, dramaID, false)
+	if err != nil {
+		return nil, dramaError(err)
+	}
+	_, err = s.SyncVideoCanvas(ctx, userID, dramaID, p.CanvasID, 0)
+	return views, err
+}
+
+func (s *DramaSegmentService) listViews(ctx context.Context, userID, dramaID uint64, no int) ([]model.DramaSegmentView, error) {
 	// 1. 项目和集必须都存活且属于当前用户。
 	_, ep, err := s.episode(ctx, userID, dramaID, no)
 	if err != nil {
@@ -109,7 +123,7 @@ func (s *DramaSegmentService) Summary(ctx context.Context, userID, episodeID uin
 	if err != nil {
 		return stats, dramaError(err)
 	}
-	views, err := s.List(ctx, userID, ep.DramaID, ep.No)
+	views, err := s.listViews(ctx, userID, ep.DramaID, ep.No)
 	if err != nil {
 		return stats, err
 	}
@@ -190,6 +204,9 @@ func (s *DramaSegmentService) publishSegment(ctx context.Context, p *model.Drama
 // changedView 读取最终状态并通知用户，避免在持有数据库锁时访问素材或WebSocket。
 func (s *DramaSegmentService) changedView(ctx context.Context, userID, sid uint64) (*model.DramaSegmentView, error) {
 	v, p, ep, _, err := s.readView(ctx, userID, sid)
+	if err == nil && len(v.Takes) > 0 {
+		_, err = s.SyncVideoCanvas(ctx, userID, p.ID, p.CanvasID, sid)
+	}
 	if err == nil {
 		s.publishSegment(ctx, p, ep, v)
 	}

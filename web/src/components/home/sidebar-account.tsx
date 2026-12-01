@@ -5,7 +5,10 @@ import { useNavigate } from "react-router";
 import { NavUser } from "@/components/admin-ui/nav-user";
 import { CLIAgentDialog } from "@/components/cli/cli-agent-dialog";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { useCanEnterAdmin, useUsername } from "@/pages/canvas/chrome/top-right-bar";
+import {
+  useCanEnterAdmin,
+  useUsername,
+} from "@/components/canvas-workbench/canvas-account-toolbar";
 import { useMeStore } from "@/store/me";
 import { avatarInitial, displayName } from "@/utils/profile/profile-rules";
 

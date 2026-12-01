@@ -258,3 +258,10 @@ func (r *DramaRepository) SetEpisodeScriptMD(ctx context.Context, userID, dramaI
 	res := r.db.WithContext(ctx).Model(&model.DramaEpisode{}).Where("user_id = ? AND drama_id = ? AND id = ?", userID, dramaID, episodeID).UpdateColumn("script_md", md)
 	return rowsOrNotFound(res)
 }
+
+// ScriptSceneHeadings 按分集和场内顺序返回目录，用稳定 ID 绑定可展开的单场。
+func (r *DramaRepository) ScriptSceneHeadings(ctx context.Context, user, drama uint64) ([]model.DramaScene, error) {
+	var scenes []model.DramaScene
+	err := r.db.WithContext(ctx).Select("id,episode_id,title,position").Where("user_id = ? AND drama_id = ?", user, drama).Order("episode_id, position, id").Find(&scenes).Error
+	return scenes, err
+}

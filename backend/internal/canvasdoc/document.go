@@ -231,6 +231,9 @@ func hashRefs(node map[string]any) []string {
 	if voice, ok := character["voice"].(map[string]any); ok && voice["mode"] == voiceModeAudio {
 		refs = appendString(refs, voice["assetHash"])
 	}
+	for _, host := range cutMedia(data) {
+		refs = appendString(refs, host["assetHash"])
+	}
 	for _, shot := range storyboardShots(data) {
 		if image, ok := shot["image"].(map[string]any); ok {
 			refs = appendString(refs, image["assetHash"])

@@ -130,6 +130,7 @@ export const PORTS_OF_KIND: Record<NodeKind, ReadonlyArray<"text" | RefKind>> = 
   director: [],
   character: ["image", "audio"],
   storyboard: [],
+  cut: ["video"],
 };
 
 /** 节点上的一个输入口：提示词口 + 每种可接收的素材一个口 */
@@ -372,6 +373,21 @@ export function opDisabledHint(
     .filter((kind) => caps.refs?.[kind]?.on)
     .map((kind) => REF_KEYS.find((ref) => ref.kind === kind)?.label.replace("参考", ""));
   return labels.length > 0 ? `需要连接${labels.join("/")}节点` : undefined;
+}
+
+export function videoReferencePrompt(
+  caps: Capabilities | undefined,
+  op: GenerationOp | undefined,
+  hasRefs: boolean,
+): { action: string; hint: string } | undefined {
+  if (hasRefs || (op !== "i2v" && op !== "omni")) return undefined;
+  const kinds = refKindsOf(caps, op);
+  if (kinds.length === 0) return undefined;
+  if (op === "i2v") return { action: "添加参考图", hint: "可选画布图片，或上传参考图" };
+  const labels = REF_KEYS.filter((ref) => kinds.includes(ref.kind)).map((ref) =>
+    ref.label.replace("参考", ""),
+  );
+  return { action: "添加参考素材", hint: `此模型支持 ${labels.join(" / ")}，可从画布选择或上传` };
 }
 
 /**

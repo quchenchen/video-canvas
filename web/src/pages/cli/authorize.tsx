@@ -10,7 +10,7 @@ import {
 } from "@/api/auth/cli-device";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useUsername } from "@/pages/canvas/chrome/top-right-bar";
+import { useUsername } from "@/components/canvas-workbench/canvas-account-toolbar";
 import { useMeStore } from "@/store/me";
 import { classifyDescribeError, deviceView, type DeviceView } from "@/utils/cli/authorize";
 import { ApiError } from "@/utils/requests/request";

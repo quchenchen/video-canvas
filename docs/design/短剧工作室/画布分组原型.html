@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>末班车 · 短剧画布分组</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(oklch(.975 0 0),oklch(.13 0 0));--card:light-dark(oklch(1 0 0),oklch(.205 0 0));--ink:light-dark(oklch(.145 0 0),oklch(.985 0 0));--muted:light-dark(oklch(.556 0 0),oklch(.708 0 0));--dot:light-dark(oklch(0 0 0/.16),oklch(1 0 0/.14))}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Geist,"PingFang SC",sans-serif}header{background:var(--card);border-bottom:1px solid var(--dot);padding:14px 24px;display:flex;align-items:center;flex-wrap:wrap;gap:12px}header strong{margin-right:auto}button{font:inherit;border:1px solid var(--dot);color:inherit;background:var(--card);border-radius:8px;padding:6px 12px;cursor:pointer}button:hover{border-color:var(--muted)}button:active{transform:scale(.96)}button:focus-visible{outline:2px solid currentColor}button[aria-pressed=true]{background:var(--ink);color:var(--card)}nav{display:flex;gap:4px}main{overflow:auto;background-image:radial-gradient(var(--dot) 1px,transparent 1px);background-size:16px 16px;height:calc(100dvh - 72px)}article{width:max-content;min-width:100%;display:flex;gap:40px;align-items:flex-start;padding:40px}section{width:230px}.production{width:370px}h2{font-size:15px;margin:0 0 8px;font-weight:600}figure{border:1px dashed var(--muted);margin:0 0 32px;border-radius:16px;padding:16px;display:grid;gap:12px}figure.pairs{grid-template-columns:1fr 1fr}.node{background:var(--card);border:1px solid var(--dot);border-radius:10px;padding:12px;min-height:70px;font-size:14px}.node small{display:block;color:var(--muted);font-size:12px;margin-top:4px}.empty{min-height:70px}footer{padding:8px 16px;position:fixed;bottom:12px;left:16px;border-radius:12px;background:var(--card);border:1px solid var(--dot);font-size:13px;color:var(--muted)}.enter{animation:appear 180ms cubic-bezier(.2,0,0,1)}@keyframes appear{from{opacity:0}to{opacity:1}}@media(max-width:768px){article{padding:24px;gap:24px}main{height:75dvh}footer{position:static}}
+</style>
+<header><strong>末班车 · 短剧画布</strong><nav aria-label="比较分组草案"><button id="episode" aria-pressed="true">按集看制作</button><button id="type" aria-pressed="false">按类型看制作</button></nav><button id="add">模拟第 02 段出视频</button></header>
+<main><article>
+<section><h2>剧本资料</h2><figure><div class="node">故事大纲<small>末班车停靠在废弃车站</small></div><div class="node">剧本人物<small>林遥、站长</small></div><div class="node">剧本地点<small>候车室、站台</small></div></figure><h2>分集剧本</h2><figure><div class="node">第 01 集 · 失物</div><div class="node">第 02 集 · 认领</div></figure></section>
+<section><h2>角色资产</h2><figure><div class="node">林遥 · 通勤装<small>第 01、02 集</small></div><div class="node">站长 · 制服<small>第 02 集</small></div></figure><h2>场景资产</h2><figure><div class="node">候车室 · 夜景</div></figure><h2>道具资产</h2><figure><div class="node">遗失的手提箱</div></figure></section>
+<section class="production" id="production" aria-label="片段制作"></section>
+</article></main><footer aria-live="polite" id="status">第 01 集 · 片段 02 已有故事板，等待视频</footer>
+<script>
+const production = document.querySelector('#production')
+const statusText = document.querySelector('#status')
+const episode = document.querySelector('#episode')
+const type = document.querySelector('#type')
+const add = document.querySelector('#add')
+let paired = true
+let generated = false
+function node(label, detail) {
+  return '<div class="node">' + label + '<small>' + detail + '</small></div>'
+}
+function group(title, content) {
+  return '<h2>' + title + '</h2><figure class="pairs">' + content + '</figure>'
+}
+function draw() {
+  production.replaceChildren()
+  const allBoards = []
+  const allVideos = []
+  for (const [ep, names] of [['01',['进站','发现手提箱']],['02',['认领']]]) {
+    const boards = names.map((name, i) => node('故事板 · 0' + (i + 1), name))
+    const videos = names.map((name, i) => ep === '01' && (i === 0 || generated) ? node('视频 · 0' + (i + 1), name) : '<div class="empty"></div>')
+    const title = '第 ' + ep + ' 集 · '
+    if (paired) {
+      production.insertAdjacentHTML('beforeend', group(title + '片段制作', boards.map((board, i) => board + videos[i]).join('')))
+    } else {
+      names.forEach((name, i) => {
+        const position = title + '片段 0' + (i + 1)
+        allBoards.push(node(position, name))
+        if (ep === '01' && (i === 0 || generated)) allVideos.push(node(position, name))
+      })
+    }
+  }
+  if (!paired) production.innerHTML = group('故事板', allBoards.join('')) + group('生成视频', allVideos.join(''))
+  episode.setAttribute('aria-pressed', String(paired))
+  type.setAttribute('aria-pressed', String(!paired))
+}
+episode.onclick = () => { paired = true; draw() }
+type.onclick = () => { paired = false; draw() }
+add.onclick = () => {
+  generated = !generated
+  add.textContent = generated ? '还原示例' : '模拟第 02 段出视频'
+  statusText.textContent = generated ? '第 01 集 · 片段 02 的视频已归组' : '第 01 集 · 片段 02 已有故事板，等待视频'
+  draw()
+  if (generated) [...production.querySelectorAll('.node')].find(el => el.firstChild.textContent === '视频 · 02')?.classList.add('enter')
+}
+draw()
+</script>
+</html>

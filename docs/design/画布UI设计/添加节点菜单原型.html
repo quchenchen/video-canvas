@@ -86,10 +86,32 @@
   [data-variant="new"] .item svg { width: 16px; height: 16px; }
   [data-variant="new"] .sep { margin: 4px 8px; background: color-mix(in oklch, var(--foreground) 8%, transparent); }
   [data-variant="new"] .only-old { display: none !important; }
+
+  .cut-card { width:min(320px,90vw); text-align:left; }
+  .cut-card h2 { font-size:14px; font-weight:550; margin:0 0 8px; }
+  .cut-body { border-radius:12px; background:var(--popover); overflow:hidden; box-shadow:0 0 0 1px var(--chrome-hover); }
+  .cut-preview { aspect-ratio:16/9; display:grid; place-content:center; gap:8px; text-align:center; background:var(--muted); color:var(--muted-foreground); }
+  .cut-preview svg { width:26px; margin:auto; stroke:currentColor; fill:none; }
+  .cut-preview { position:relative; overflow:hidden; }
+  .cut-preview img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:var(--canvas-bg); }
+  .wave { display:flex; gap:3px; height:44px; align-items:center; justify-content:center; }
+  .wave i { width:3px; background:currentColor; border-radius:2px; }
+  #samples { position:fixed; bottom:12px; left:50%; transform:translateX(-50%); z-index:3; white-space:nowrap; }
+  .cut-footer { display:flex; justify-content:space-between; align-items:center; padding:12px; font-size:12px; color:var(--muted-foreground); }
+  .action { cursor:pointer; border:0; border-radius:7px; padding:8px 12px; font:inherit; color:var(--canvas-bg); background:var(--foreground); }
+  .action:active { transform:scale(.96); }
+  dialog { width:100vw; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0; background:var(--canvas-bg); color:var(--foreground); }
+  dialog header { display:flex; align-items:center; gap:16px; height:56px; padding:0 16px; }
+  dialog img { width:100%; height:calc(100% - 56px); object-fit:contain; }
+  .menu { animation-duration:180ms; max-width:calc(100vw - 16px); }
+  .menu.compact { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:min(400px,calc(100vw - 16px)); }
+  .menu.compact .label,.menu.compact .sep { grid-column:1/-1; }
+  .menu[hidden] { display:none; }
+  @media(max-width:768px) { .tip { top:68px; } .bar { flex-wrap:wrap; } }
 </style>
 </head>
 <body data-theme="dark">
-<div class="tip">在画布空白处点一下（或双击）弹出菜单；右上角切「现状 / 改版后」看差别，切深色 / 浅色，再切「接不上」看禁用态。点菜单项会收起。</div>
+<div class="tip">在画布空白处点一下（或双击）弹出菜单；右上角切「现状 / 改版后」看差别，切深色 / 浅色，再切「接不上」看禁用态。选「剪辑」查看节点，在画布底部点击可试向上展开。</div>
 <div class="bar">
   <div class="seg" id="variant"><button data-v="old" aria-pressed="false">现状</button><button data-v="new" aria-pressed="true">改版后</button></div>
   <div class="seg" id="theme"><button data-t="dark" aria-pressed="true">深色</button><button data-t="light" aria-pressed="false">浅色</button></div>
@@ -97,8 +119,19 @@
 </div>
 
 <div class="stage" id="stage" data-variant="new">
-  <p class="hint">点击这里任意位置弹出菜单<br /><span id="picked"></span></p>
+  <p class="hint" hidden>点击这里任意位置弹出菜单<br /><span id="picked"></span></p>
+  <article class="cut-card">
+    <h2>✂　剪辑</h2>
+    <div class="cut-body">
+      <div class="cut-preview"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="12" height="5" rx="1"/><rect x="16" y="5" width="6" height="5" rx="1"/><rect x="5" y="14" width="16" height="4" rx="1"/></svg>时间线为空</div>
+      <div class="cut-footer"><span>0 个片段 · 00:00</span><button class="action" id="enter">进入剪辑台</button></div>
+    </div>
+  </article>
 </div>
+<div class="seg" id="samples" role="group" aria-label="原型示例">
+  <button data-state="empty">空节点</button><button data-state="picture">有画面</button><button data-state="audio">纯音频</button>
+</div>
+<dialog id="editor"><header><button class="action" id="back">← 返回画布</button> 剪辑工作台预览</header><img src="../../assets/screenshots/剪辑工作台.png" alt="短剧成片工作台的素材、预览与多轨时间线"/></dialog>
 
 <div class="menu" id="menu" hidden data-variant="new"></div>
 
@@ -108,6 +141,11 @@
     video: '<svg viewBox="0 0 24 24"><path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 11"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>',
     text: '<svg viewBox="0 0 24 24"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></svg>',
     audio: '<svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+    director: '<svg viewBox="0 0 24 24"><path d="M3 10h18v10H3zM3 10l-1-4 17-4 2 4z"/></svg>',
+    person: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 22a8 8 0 0 1 16 0"/></svg>',
+    board: '<svg viewBox="0 0 24 24"><rect x="10" y="4" width="12" height="16" rx="2"/><path d="M6 5v14M2 7v10"/></svg>',
+    cut: '<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8 8 12 12M8 16 20 4"/></svg>',
+    library: '<svg viewBox="0 0 24 24"><path d="M3 4v16M7 4v16M11 4v16m4-16 6 16"/></svg>',
     upload: '<svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>',
   };
   const items = [
@@ -115,6 +153,10 @@
     { k: "video", t: "视频生成", d: "文生、参考、编辑、延长" },
     { k: "text", t: "文本", d: "脚本、分镜描述" },
     { k: "audio", t: "音频", d: "配乐、音效、配音" },
+    { k: "director", t: "导演台", d: "规划镜头" },
+    { k: "person", t: "角色卡", d: "管理角色" },
+    { k: "board", t: "分镜表", d: "整理分镜" },
+    { k: "cut", t: "剪辑", d: "打开多轨工作台" },
   ];
   const $ = (s) => document.querySelector(s);
   const menu = $("#menu"), stage = $("#stage");
@@ -127,25 +169,67 @@
       `<div class="label">添加节点</div>` +
       items.map((i) => `<button class="item" data-k="${i.k}" ${disabled && i.k !== "image" ? "disabled" : ""}>${icons[i.k]}<span class="text"><span class="title">${i.t}</span><span class="desc only-old">${i.d}</span></span></button>`).join("") +
       `<div class="sep"></div>` +
-      `<button class="item" data-k="upload" ${disabled ? "disabled" : ""}>${icons.upload}<span class="text"><span class="title">上传素材</span></span><span class="hintr only-old">图片、视频、音频</span></button>`;
+      `<button class="item" data-k="upload" ${disabled ? "disabled" : ""}>${icons.upload}<span class="text"><span class="title">上传素材</span></span><span class="hintr only-old">图片、视频、音频</span></button><button class="item" data-k="library">${icons.library}<span class="title">从资产库添加</span></button>`;
   }
   function open(x, y) {
     render(); menu.hidden = false;
-    const w = variant === "old" ? 288 : 200, h = menu.offsetHeight;
-    menu.style.left = Math.min(x, innerWidth - w - 8) + "px";
-    menu.style.top = Math.min(y, innerHeight - h - 8) + "px";
+    menu.classList.remove("compact");
+    if (menu.offsetHeight > innerHeight - 16) menu.classList.add("compact");
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    const upwards = y + 2 + h > innerHeight - 8;
+    const leftwards = x + w > innerWidth - 8;
+    menu.style.left = Math.max(8, Math.min(leftwards ? x-w : x, innerWidth-w-8)) + "px";
+    menu.style.top = Math.max(8, Math.min(upwards ? y-h-2 : y+2, innerHeight-h-8)) + "px";
+    menu.style.transformOrigin = (leftwards ? "right" : "left") + (upwards ? " bottom" : " top");
+    menu.dataset.x = x;
+    menu.dataset.y = y;
     menu.style.animation = "none"; void menu.offsetWidth; menu.style.animation = "";
   }
-  stage.addEventListener("click", (e) => { if (e.target.closest(".menu")) return; open(e.clientX, e.clientY); });
+  stage.addEventListener("click", (e) => { if (e.target.closest(".menu, .cut-card")) return; open(e.clientX, e.clientY); });
   document.addEventListener("click", (e) => { if (!e.target.closest(".menu") && !e.target.closest(".stage")) menu.hidden = true; });
   menu.addEventListener("click", (e) => {
     const b = e.target.closest(".item"); if (!b || b.disabled) return;
+    if (b.dataset.k === "cut") {
+      showSample("empty");
+      const card = $(".cut-card");
+      card.hidden = false;
+      $(".hint").hidden = true;
+      card.style.position = "fixed";
+      card.style.left = Math.max(8, Math.min(Number(menu.dataset.x), innerWidth - card.offsetWidth - 8)) + "px";
+      card.style.top = Math.max(8, Math.min(Number(menu.dataset.y), innerHeight - card.offsetHeight - 8)) + "px";
+    }
     $("#picked").textContent = "选了：" + b.querySelector(".title").textContent; menu.hidden = true;
   });
   function pressed(g, b) { g.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); }
   $("#variant").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; pressed($("#variant"), b); variant = b.dataset.v; if (!menu.hidden) { const r = menu.getBoundingClientRect(); open(r.left, r.top); } else render(); });
   $("#theme").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; pressed($("#theme"), b); document.body.dataset.theme = b.dataset.t; });
   $("#dis").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; pressed($("#dis"), b); disabled = b.dataset.d === "1"; render(); });
+  const preview = $(".cut-preview");
+  const emptyPreview = preview.innerHTML;
+  const samples = {
+    empty: { summary: "0 个片段 · 00:00", content: emptyPreview },
+    picture: { summary: "6 个片段 · 00:32", content: '<img src="../../../web/public/drama-styles/real_city_film.webp" alt="剪辑首个可见镜头的示例封面">' },
+    audio: { summary: "2 个片段 · 00:18", content: '<div class="wave" aria-hidden="true"></div><span>纯音频</span>' }
+  };
+  function showSample(state) {
+    const sample = samples[state];
+    preview.innerHTML = sample.content;
+    if (state === "audio") {
+      const heights = [4,8,16,12,22,30,18,10,20,32,40,35,24,14,20,30,36,28,16,10,16,24,18,10,6];
+      preview.querySelector(".wave").innerHTML = heights.map(h => '<i style="height:' + h + 'px"></i>').join("");
+    }
+    $(".cut-footer span").textContent = sample.summary;
+    pressed($("#samples"), $("#samples [data-state=" + state + "]"));
+  }
+  $("#samples").onclick = e => {
+    const button = e.target.closest("[data-state]");
+    if (button) showSample(button.dataset.state);
+  };
+  showSample("picture");
+  $("#enter").onclick = () => $("#editor").showModal();
+  $("#back").onclick = () => $("#editor").close();
+  document.addEventListener("keydown", e => { if (e.key === "Escape") menu.hidden = true; });
+  window.addEventListener("resize", () => { if (!menu.hidden) open(Number(menu.dataset.x), Number(menu.dataset.y)); });
   render();
 </script>
 </body>

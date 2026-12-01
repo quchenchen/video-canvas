@@ -54,11 +54,10 @@ func TestUpsertBoardCreatesNodeEdgesAndBindsTask(t *testing.T) {
 	if d["taskId"] != "88" || d["status"] != "running" || d["src"] != nil {
 		t.Fatalf("应绑定任务并置为生成中：%s", jsonOf(t, d))
 	}
-	if got := jsonOf(t, d["drama"]); got != `{"board":{"layout":"2x2","segmentId":"s1","shotCount":3,"sourceHash":"h1"},"episodes":[2]}` {
+	if got := jsonOf(t, d["drama"]); got != `{"board":{"layout":"2x2","segmentId":"s1","seq":1,"shotCount":3,"sourceHash":"h1"},"episodes":[2]}` {
 		t.Fatalf("drama 标记不对：%s", got)
 	}
-	// 位置：最右的非故事板节点右边（500+200）再隔 400，第 2 段往右挪一格（576+48），第 2 集往下一行（324+96）
-	if p := n.Position(); p.X != 700+400+624 || p.Y != 40+420 {
+	if p := n.Position(); n.ParentID() == "" || p.X != 48 || p.Y != 72 {
 		t.Fatalf("位置不对：%+v", p)
 	}
 	// 画布上不存在的资产不连；连线和前端画布里的样式一致
@@ -193,11 +192,11 @@ func TestSyncBoardsCreatesEmptyNodesForSegments(t *testing.T) {
 	if d["kind"] != "image" || d["label"] != "故事板 · 第 2 集 · 01" || d["src"] != nil || d["taskId"] != nil || d["status"] != nil {
 		t.Fatalf("应是空节点：%s", jsonOf(t, d))
 	}
-	if got := jsonOf(t, d["drama"]); got != `{"board":{"layout":"2x2","segmentId":"s1","shotCount":3,"sourceHash":"h1"},"episodes":[2]}` {
+	if got := jsonOf(t, d["drama"]); got != `{"board":{"layout":"2x2","segmentId":"s1","seq":0,"shotCount":3,"sourceHash":"h1"},"episodes":[2]}` {
 		t.Fatalf("drama 标记不对：%s", got)
 	}
-	// 位置同点生成时建的节点：第 2 集往下一行，第 2 段往右一格
-	if p1, p2 := n1.Position(), n2.Position(); p1.X != 700+400 || p1.Y != 40+420 || p2.X != p1.X+624 || p2.Y != p1.Y {
+	// 同一集共用组框，每个片段的故事板在左列各占一行
+	if p1, p2 := n1.Position(), n2.Position(); n1.ParentID() == "" || n1.ParentID() != n2.ParentID() || p2.X != p1.X || p2.Y <= p1.Y {
 		t.Fatalf("位置不对：%+v %+v", p1, p2)
 	}
 }
@@ -250,7 +249,7 @@ func TestUpsertBoardReusesEmptyNodeFromSync(t *testing.T) {
 	g := boardGraph(t, "")
 	synced := canvasgraph.SyncBoards(g, 2, segs(canvasgraph.BoardSegment{ID: "s1", Seq: 1, NewID: "b_sync", Label: "故事板 · 第 2 集 · 02", SourceHash: "h0", Layout: "2x2", ShotCount: 2}))
 	res, id := canvasgraph.UpsertBoard(synced.Graph, boardSpec(), "88")
-	if id != "b_sync" || len(res.Graph.Nodes) != 3 {
+	if id != "b_sync" || len(res.Graph.Nodes) != 4 {
 		t.Fatalf("应沿用分镜时建好的空节点：id=%s nodes=%d", id, len(res.Graph.Nodes))
 	}
 	n := res.Graph.Node(id)

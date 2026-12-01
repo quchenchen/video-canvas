@@ -37,7 +37,7 @@ import {
 import { useMarketingBusy } from "@/hooks/use-marketing-busy";
 import { useRecentCanvases } from "@/hooks/use-recent-canvases";
 import { cn } from "@/lib/utils";
-import { useCanEnterAdmin } from "@/pages/canvas/chrome/top-right-bar";
+import { useCanEnterAdmin } from "@/components/canvas-workbench/canvas-account-toolbar";
 
 /** 侧栏里的一项导航 */
 type NavItem = {

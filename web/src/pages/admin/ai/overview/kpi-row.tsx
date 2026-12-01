@@ -107,7 +107,10 @@ export function KpiRow({
         : { tone: "neutral", text: "全部可用" };
 
   return (
-    <section aria-label="关键指标" className="grid grid-cols-2 gap-1 p-2 lg:grid-cols-4">
+    <section
+      aria-label="关键指标"
+      className="grid grid-cols-2 gap-1 p-2 @[43rem]/overview:grid-cols-4"
+    >
       <Reveal index={1}>
         <StatCard className={CELL}>
           {!stats && !statsFailed ? (

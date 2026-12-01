@@ -41,6 +41,18 @@ func TestEpay_ValidateConfig(t *testing.T) {
 	if err := p.ValidateConfig(good); err != nil {
 		t.Fatalf("合法配置不应报错：%v", err)
 	}
+	for _, endpoint := range []string{
+		"https://pay.example.com/xpay/epay",
+		"https://pay.example.com/xpay/epay/submit.php",
+		"https://pay.example.com/xpay/epay/mapi.php",
+	} {
+		t.Run("支持易支付接口地址 "+endpoint, func(t *testing.T) {
+			cfg := payment.Config{"api_base": endpoint, "pid": "1001", "key": "k"}
+			if err := p.ValidateConfig(cfg); err != nil {
+				t.Fatalf("合法配置不应报错：%v", err)
+			}
+		})
+	}
 	tests := []struct {
 		name   string
 		mutate func(c payment.Config)
@@ -94,6 +106,37 @@ func TestEpay_CreateOrder(t *testing.T) {
 		OrderNo: "VC2610160930124821330", Method: payment.MethodAlipay, Subject: "积分充值 10,000 积分", AmountFen: 10000,
 		NotifyURL: "https://site.example.com/api/v1/payment/notify/epay", ReturnURL: "https://site.example.com/pay/return", ClientIP: "1.2.3.4",
 	}
+	t.Run("云熠码 submit.php 地址：生成页面跳转 URL", func(t *testing.T) {
+		p, cfg, srv := newEpayServer(t, func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("页面跳转模式不应由后端请求 submit.php：%s", r.URL)
+		})
+		cfg["api_base"] += "/xpay/epay/submit.php"
+		co, err := p.CreateOrder(context.Background(), cfg, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if co.Mode != payment.CheckoutRedirect {
+			t.Fatalf("收银方式不对：%+v", co)
+		}
+		u, err := url.Parse(co.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u.Scheme != "https" || u.Host != strings.TrimPrefix(srv.URL, "https://") || u.Path != "/xpay/epay/submit.php" {
+			t.Fatalf("页面支付地址不对：%s", co.Value)
+		}
+		q := u.Query()
+		if q.Get("pid") != "1001" || q.Get("type") != "alipay" || q.Get("out_trade_no") != req.OrderNo || q.Get("money") != "100.00" || q.Get("sign_type") != "MD5" {
+			t.Fatalf("页面支付参数不对：%s", co.Value)
+		}
+		vals := map[string]string{}
+		for key := range q {
+			vals[key] = q.Get(key)
+		}
+		if q.Get("sign") != expectedEpaySign(vals, cfg["key"]) {
+			t.Fatalf("页面支付签名不对：%s", q.Get("sign"))
+		}
+	})
 	t.Run("支付宝：返回 payurl 时走跳转；表单参数和 MD5 签名正确", func(t *testing.T) {
 		var got url.Values
 		var path string
@@ -119,6 +162,20 @@ func TestEpay_CreateOrder(t *testing.T) {
 		}
 		if want := expectedEpaySign(vals, cfg["key"]); got.Get("sign") != want {
 			t.Fatalf("签名不对：%s != %s", got.Get("sign"), want)
+		}
+	})
+	t.Run("云熠码完整 mapi.php 地址：请求归一化到接口根地址", func(t *testing.T) {
+		var path string
+		p, cfg, _ := newEpayServer(t, func(w http.ResponseWriter, r *http.Request) {
+			path = r.URL.Path
+			_, _ = w.Write([]byte(`{"code":1,"payurl":"https://pay.example.com/pay/T1"}`))
+		})
+		cfg["api_base"] += "/xpay/epay/mapi.php"
+		if _, err := p.CreateOrder(context.Background(), cfg, req); err != nil {
+			t.Fatal(err)
+		}
+		if path != "/xpay/epay/mapi.php" {
+			t.Fatalf("请求路径不对：%s", path)
 		}
 	})
 	t.Run("微信：优先用 qrcode，前端画成二维码", func(t *testing.T) {
@@ -275,6 +332,13 @@ func TestEpay_QueryOrder(t *testing.T) {
 			t.Fatalf("%+v %v", res, err)
 		}
 	})
+	t.Run("云熠码返回没有找到订单信息：not_exist，不是错误", func(t *testing.T) {
+		p, cfg, _ := newEpayServer(t, serve(`{"code":0,"msg":"没有找到订单信息"}`, nil))
+		res, err := p.QueryOrder(context.Background(), cfg, ref)
+		if err != nil || res.State != payment.StateNotExist {
+			t.Fatalf("%+v %v", res, err)
+		}
+	})
 	t.Run("商户号对不上、订单号对不上、金额无效：都当作错误，不能当作已付", func(t *testing.T) {
 		for name, body := range map[string]string{
 			"pid 不符":   `{"code":1,"trade_no":"T","out_trade_no":"VC2610160930124821330","pid":"9999","money":"100.00","status":1}`,
@@ -379,12 +443,41 @@ func TestEpay_AckAndClose(t *testing.T) {
 }
 
 func TestEpay_Probe(t *testing.T) {
-	t.Run("渠道回答「订单不存在」：凭证可用", func(t *testing.T) {
+	t.Run("云熠码商户查询成功：凭证可用", func(t *testing.T) {
 		p, cfg, _ := newEpayServer(t, func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`{"code":-1,"msg":"订单号不存在"}`))
+			q := r.URL.Query()
+			if r.URL.Path != "/api.php" || q.Get("act") != "query" || q.Get("pid") != "1001" || q.Get("key") != epayVectorKey {
+				t.Errorf("商户查询请求不对：%s", r.URL)
+			}
+			_, _ = w.Write([]byte(`{"code":1,"pid":"1001","active":1}`))
 		})
 		if err := p.Probe(context.Background(), cfg); err != nil {
 			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("旧站点不支持商户查询：回退到不存在订单探测", func(t *testing.T) {
+		p, cfg, _ := newEpayServer(t, func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			if q.Get("act") == "query" {
+				_, _ = w.Write([]byte(`{"code":0,"msg":"不支持该操作"}`))
+				return
+			}
+			if q.Get("act") == "order" && q.Get("out_trade_no") != "" {
+				_, _ = w.Write([]byte(`{"code":-1,"msg":"订单号不存在"}`))
+				return
+			}
+			t.Errorf("不应请求其它接口：%s", r.URL)
+		})
+		if err := p.Probe(context.Background(), cfg); err != nil {
+			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("商户已封禁：不可用", func(t *testing.T) {
+		p, cfg, _ := newEpayServer(t, func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"code":1,"pid":"1001","active":0}`))
+		})
+		if err := p.Probe(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "封禁") {
+			t.Fatalf("应报告商户状态异常：%v", err)
 		}
 	})
 	t.Run("渠道回答商户或密钥错误：不可用，错误里带原因", func(t *testing.T) {

@@ -19,7 +19,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { useDramaStyles } from "@/hooks/use-drama-styles";
 import { cn } from "@/lib/utils";
-import { CreditsPill } from "@/pages/canvas/chrome/top-right-bar";
+import { CreditsPill } from "@/components/canvas-workbench/canvas-account-toolbar";
 import { CUSTOM_STYLE_KEY } from "@/utils/drama/options";
 import type { StageHints, WorkspaceStage } from "@/utils/drama/stages";
 

@@ -26,6 +26,28 @@ func TestDefaultConfig_NoRemovedKeys(t *testing.T) {
 	}
 }
 
+func TestLoad_CanvasCollaborationDefaultsAndEnvOverride(t *testing.T) {
+	const path = "../../../configs/config.yaml"
+	const flag = "APP_CANVAS_COLLABORATION_ENABLED"
+	t.Setenv(flag, "")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Canvas.CollaborationEnabled {
+		t.Fatal("旧配置缺少协作开关时，站点应允许开启画布协作")
+	}
+
+	t.Setenv(flag, "false")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Canvas.CollaborationEnabled {
+		t.Fatal("显式设置为 false 时，站点应禁止开启新的画布协作")
+	}
+}
+
 func TestLoad_AgentServiceTokenFromEnv(t *testing.T) {
 	cfg, err := Load("../../../configs/config.yaml")
 	if err != nil {

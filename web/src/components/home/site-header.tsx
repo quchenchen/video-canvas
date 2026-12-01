@@ -7,7 +7,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAnnouncements } from "@/hooks/use-announcements";
 import { cn } from "@/lib/utils";
-import { CreditsMenu } from "@/pages/canvas/chrome/top-right-bar";
+import { CreditsMenu } from "@/components/canvas-workbench/canvas-account-toolbar";
 
 /**
  * 首页与所有画布页的顶栏：吸顶、半透明，滚动后多一条底边。

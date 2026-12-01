@@ -1,3 +1,8 @@
+import {
+  hasCanvasCapability,
+  useCanvasSession,
+} from "@/components/canvas-workbench/canvas-session";
+
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { AnimatePresence } from "motion/react";
@@ -47,22 +52,38 @@ export function AgentHostProvider({
   canvasId: string;
   children: ReactNode;
 }) {
+  const session = useCanvasSession();
+  const enabled =
+    !session.state.ended && !!session.agent && hasCanvasCapability(session, "open-agent");
   const { getViewport } = useReactFlow();
-  const models = useAgentModels();
   const [open, setOpen] = useState(false);
-  const ctl = useAgentController({ canvasId, models: models ?? [], getViewport });
-  const toggle = useCallback(() => setOpen((current) => !current), []);
+  const models = useAgentModels(enabled);
+  const ctl = useAgentController({
+    canvasId,
+    models: models ?? [],
+    getViewport,
+    prepareSend: session.agent?.prepare,
+    enabled,
+  });
+  const toggle = useCallback(() => {
+    if (!enabled || (!open && models?.length === 0)) return;
+    setOpen((current) => !current);
+  }, [enabled, models, open]);
   useEffect(() => {
+    if (!enabled) return;
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "/") {
         event.preventDefault();
-        setOpen((current) => !current);
+        toggle();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  const value = useMemo(() => ({ models, open, toggle, ctl }), [ctl, models, open, toggle]);
+  }, [enabled, toggle]);
+  const value = useMemo(
+    () => ({ models, open: enabled && open && models?.length !== 0, toggle, ctl }),
+    [ctl, enabled, models, open, toggle],
+  );
   return <AgentHostContext.Provider value={value}>{children}</AgentHostContext.Provider>;
 }
 

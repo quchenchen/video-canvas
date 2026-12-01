@@ -1,27 +1,24 @@
 import { useState } from "react";
-import { PenLine, Search } from "lucide-react";
+import { Plus, Search, Workflow } from "lucide-react";
 
 import { ChromeTooltip } from "@/components/canvas/chrome/chrome";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { Chip } from "@/utils/agent/chips";
 import { filterSkills } from "@/utils/agent/skills";
 
-import { AGENT_ICON_BTN, AGENT_POP } from "./styles";
+import {
+  AGENT_ICON_BTN,
+  AGENT_PICKER_HEADER,
+  AGENT_PICKER_LIST,
+  AGENT_PICKER_PANEL,
+  AGENT_PICKER_ROW,
+} from "./styles";
 import { useSkillCatalog } from "./use-skill-catalog";
 
-const TABS = [
-  { id: "all", label: "全部", enabled: true },
-  { id: "starred", label: "收藏", enabled: false },
-  { id: "mine", label: "我的", enabled: false },
-] as const;
-
-/**
- * 插入技能：只有「全部」（已启用的内置与导入技能）可用，「收藏」「我的」二期开放（置灰并说明）；按名称、技能名、说明搜索。
- * 点一行插入技能 chip 并关闭弹层。
- */
+/** 搜索已启用的技能，选中后插入引用并关闭弹层。 */
 export function SkillPopover({
   onPick,
   disabled,
@@ -36,50 +33,32 @@ export function SkillPopover({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <ChromeTooltip label="插入技能" side="top">
-        <PopoverTrigger
-          aria-label="插入技能"
-          disabled={disabled}
-          className={cn(AGENT_ICON_BTN, "size-8 [&_svg]:size-[17px]")}
-        >
-          <PenLine className="size-4" />
+        <PopoverTrigger aria-label="插入技能" disabled={disabled} className={AGENT_ICON_BTN}>
+          <Workflow aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
         </PopoverTrigger>
       </ChromeTooltip>
       <PopoverContent
         side="top"
         align="start"
         sideOffset={8}
-        className={cn(AGENT_POP, "w-[min(372px,calc(100vw-24px))] origin-bottom-left gap-2 p-2")}
+        className={cn(AGENT_PICKER_PANEL, "max-h-[min(24rem,var(--available-height))]")}
       >
-        <div role="tablist" className="flex gap-1">
-          {TABS.map((t) => (
-            <ChromeTooltip key={t.id} label={t.enabled ? t.label : "二期开放"} side="top">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={t.enabled}
-                aria-disabled={!t.enabled}
-                className={cn(
-                  "rounded-md px-2.5 py-1 text-xs outline-none",
-                  t.enabled
-                    ? "bg-foreground/8 text-foreground"
-                    : "text-muted-foreground/60 cursor-not-allowed",
-                )}
-              >
-                {t.label}
-              </button>
-            </ChromeTooltip>
-          ))}
-        </div>
-        <div className="relative">
-          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索技能"
-            aria-label="搜索技能"
-            className="h-8 pl-8 text-xs"
-          />
-        </div>
+        <header className={cn(AGENT_PICKER_HEADER, "grid gap-2.5")}>
+          <PopoverTitle className="flex items-center gap-2 text-sm font-semibold">
+            <Workflow aria-hidden className="text-muted-foreground size-4 shrink-0" />
+            技能
+          </PopoverTitle>
+          <div className="relative shrink-0">
+            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索技能"
+              aria-label="搜索技能"
+              className="bg-chrome-hover border-chrome-border h-8 rounded-full pl-8 text-xs"
+            />
+          </div>
+        </header>
         {status === "loading" ? (
           <div
             className="flex flex-col gap-1.5 px-2.5 py-2"
@@ -107,7 +86,7 @@ export function SkillPopover({
             {catalog.length === 0 ? "还没有启用的技能" : "没有找到匹配的技能"}
           </p>
         ) : (
-          <ul className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
+          <ul className={AGENT_PICKER_LIST}>
             {skills.map((s) => (
               <li key={s.name}>
                 <button
@@ -117,12 +96,18 @@ export function SkillPopover({
                     setOpen(false);
                     setQuery("");
                   }}
-                  className="hover:bg-chrome-hover focus-visible:ring-node-ring/60 flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left outline-none focus-visible:ring-2"
+                  className={cn(AGENT_PICKER_ROW, "min-h-14")}
+                  title={s.description || undefined}
                 >
-                  <span className="text-[13px] font-medium">{s.title}</span>
-                  <span className="text-muted-foreground text-xs leading-snug">
-                    {s.description}
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] font-medium wrap-anywhere">{s.title}</span>
+                    {s.description && (
+                      <span className="text-muted-foreground line-clamp-2 text-xs leading-snug wrap-anywhere">
+                        {s.description}
+                      </span>
+                    )}
                   </span>
+                  <Plus aria-hidden className="text-muted-foreground size-4 shrink-0" />
                 </button>
               </li>
             ))}

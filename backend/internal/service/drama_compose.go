@@ -313,7 +313,16 @@ func composeTimeout(job *model.DramaJob) time.Duration {
 
 // downloadCompose 从用户素材存储下载到临时目录，沿用素材转存的大小和取消约束；素材种类必须和段的种类一致。
 func (s *DramaService) downloadCompose(ctx context.Context, userID, assetID uint64, media, path string) error {
-	file, err := s.assets.Open(ctx, userID, assetID)
+	return downloadComposeAsset(ctx, s.assets, userID, assetID, media, path)
+}
+
+type composeAssetOpener interface {
+	Open(context.Context, uint64, uint64) (*provider.AssetFile, error)
+}
+
+// downloadComposeAsset 只从素材存储读取按用户和种类校验过的内容。
+func downloadComposeAsset(ctx context.Context, assets composeAssetOpener, userID, assetID uint64, media, path string) error {
+	file, err := assets.Open(ctx, userID, assetID)
 	if err != nil {
 		return err
 	}

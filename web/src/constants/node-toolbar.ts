@@ -125,6 +125,7 @@ export const NODE_TOOLBAR: Record<NodeKind, NodeToolbarConfig> = {
   script: { actions: [], tail: ["copy", "zoom"] },
   // 导演台（设计稿 docs/design/3D导演台）：不出功能区（toolbarGate 里不显示），这里留空
   director: { actions: [], tail: [] },
+  cut: { actions: [], tail: [] },
   // 角色卡在资产页编辑，节点上没有加工类按钮
   character: { actions: [], tail: [] },
   // 分镜表：「编辑分镜」打开表格编辑弹窗；没有素材，不出查看类按钮

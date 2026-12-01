@@ -177,6 +177,7 @@ func (s *DramaService) EstimatePlanning(ctx context.Context, userID, id uint64, 
 
 // publishDrama 提交后通知客户端重新读取阶段和新增分集。
 func (s *DramaService) publishDrama(ctx context.Context, userID, id uint64) {
+	s.refreshScriptCanvas(ctx, userID, id)
 	if s.bc != nil {
 		s.bc.Publish(ctx, ws.UserChannel(userID), ws.Message{Type: ws.TypeDrama, Data: map[string]any{"drama_id": idcodec.ID(id)}})
 	}

@@ -25,6 +25,9 @@ describe("助手统一叫小镜", () => {
 
   test("后台顶栏入口显示小镜", () => {
     const html = renderToStaticMarkup(<AssistantTrigger />);
+    expect(html).toContain('data-slot="logo"');
+    expect(html).toContain('aria-controls="admin-assistant"');
+    expect(html).not.toContain("<kbd");
     expect(html).toContain(">小镜<");
     expect(html).toContain('aria-label="小镜"');
   });

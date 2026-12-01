@@ -1,4 +1,5 @@
 import { useSettingsStore, type CanvasBackground, type CanvasWheelMode } from "@/store";
+import { Switch } from "@/components/ui/switch";
 
 import { Segmented, SettingRow } from "./setting-controls";
 
@@ -15,9 +16,10 @@ const WHEEL_OPTIONS: { value: CanvasWheelMode; label: string }[] = [
 ];
 
 /** 画布设置：底纹与滚轮 */
-export function CanvasPanel() {
+export function CanvasPanel({ showAlignment = false }: { showAlignment?: boolean }) {
   const background = useSettingsStore((state) => state.background);
   const wheelMode = useSettingsStore((state) => state.wheelMode);
+  const alignment = useSettingsStore((state) => state.collaborationAlignment);
   const updateSettings = useSettingsStore((state) => state.updateSettings);
 
   return (
@@ -37,6 +39,16 @@ export function CanvasPanel() {
           onChange={(value) => updateSettings("wheelMode", value)}
         />
       </SettingRow>
+
+      {showAlignment && (
+        <SettingRow title="智能对齐与吸附" hint="协作编辑时拖动节点自动对齐">
+          <Switch
+            aria-label="智能对齐与吸附"
+            checked={alignment}
+            onCheckedChange={(checked) => updateSettings("collaborationAlignment", checked)}
+          />
+        </SettingRow>
+      )}
     </>
   );
 }

@@ -8,7 +8,8 @@ import { TaskGenerationStatus } from "@/components/generation-status";
 import { cn } from "@/lib/utils";
 import { playableTake } from "@/utils/drama/segments";
 
-import { BoardStage, ViewSwitch } from "./board-stage";
+import { segmentVideoId } from "@/utils/drama/segment-video";
+import { BoardStage, CanvasLocationButton, ViewSwitch } from "./board-stage";
 import { TakeCarousel } from "./take-carousel";
 import { usePlaybackContext } from "./use-playback";
 import { useStudio } from "./use-studio";
@@ -71,6 +72,9 @@ export function Preview() {
   const running = !!selected && (selected.status === "running" || submitting.has(selected.id));
   const showBoard = view === "board" && !playback.active;
   const carousel = !showBoard && !playback.active && !!selected && selected.takes.length > 0;
+  const videoNodeId = carousel && selected ? segmentVideoId(selected.id) : null;
+  const canLocate =
+    videoNodeId && (!shared || shared.canvas.graph.nodes.some((node) => node.id === videoNodeId));
   return (
     <section
       aria-label="预览"
@@ -158,6 +162,7 @@ export function Preview() {
           )}
         </div>
       </div>
+      {canLocate && <CanvasLocationButton nodeId={videoNodeId} />}
     </section>
   );
 }

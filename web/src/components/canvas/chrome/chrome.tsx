@@ -178,6 +178,7 @@ export function ChromeSegment<T extends string>({
   size = "default",
   orientation = "horizontal",
   tooltipSide = "top",
+  disabled,
 }: {
   id: string;
   value: T;
@@ -186,6 +187,7 @@ export function ChromeSegment<T extends string>({
   size?: "default" | "lg";
   orientation?: "horizontal" | "vertical";
   tooltipSide?: "top" | "bottom" | "left" | "right";
+  disabled?: boolean;
 }) {
   return (
     <LayoutGroup id={id}>
@@ -205,6 +207,7 @@ export function ChromeSegment<T extends string>({
               <ChromeButton
                 role="radio"
                 aria-checked={active}
+                disabled={disabled}
                 aria-label={item.label}
                 size={size}
                 active={active}

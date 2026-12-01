@@ -165,7 +165,7 @@ const thumbOf = (src: string) => variantUrl(src, "thumb").url;
 export function BoardStage() {
   const shared = useSharedWorkspace();
   const [preview, setPreview] = useState<{ segment: string; version: string } | null>(null);
-  const { selected, boards, openBoardInCanvas } = useStudio();
+  const { selected, boards } = useStudio();
   /** 在大图上按下的位置；抬起时位移够大就换版 */
   const pressX = useRef<number | null>(null);
   if (!selected) return null;
@@ -339,17 +339,7 @@ export function BoardStage() {
             </button>
           </div>
         )}
-        {node && (
-          <div className={PILL}>
-            <button
-              type="button"
-              className={PILL_BUTTON}
-              onClick={() => openBoardInCanvas(node.nodeId)}
-            >
-              进入画布查看
-            </button>
-          </div>
-        )}
+        {node && <CanvasLocationButton nodeId={node.nodeId} />}
       </div>
     </BoardSwipe>
   );
@@ -375,5 +365,17 @@ export function BoardFillButton() {
       批量生成故事板
       {todo > 0 && <span className="tabular-nums opacity-60">· {todo}</span>}
     </Button>
+  );
+}
+
+/** 故事板和视频预览共用的画布定位入口。 */
+export function CanvasLocationButton({ nodeId }: { nodeId: string }) {
+  const { openNodeInCanvas } = useStudio();
+  return (
+    <div className={PILL}>
+      <button type="button" className={PILL_BUTTON} onClick={() => openNodeInCanvas(nodeId)}>
+        进入画布查看
+      </button>
+    </div>
   );
 }

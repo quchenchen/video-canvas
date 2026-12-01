@@ -6,7 +6,8 @@ import type { FlowNode, NodeKind } from "@/types";
 export const DEFAULT_NODE_SIZE = { width: 576, height: 324 } as const;
 
 /** 新节点还没测量时的默认尺寸，所有种类一样大 */
-export function defaultNodeSize(_kind: NodeKind) {
+export function defaultNodeSize(kind: NodeKind) {
+  if (kind === "cut") return { width: 320, height: 236 };
   return { ...DEFAULT_NODE_SIZE };
 }
 

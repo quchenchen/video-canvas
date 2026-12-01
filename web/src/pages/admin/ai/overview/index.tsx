@@ -39,7 +39,7 @@ const RANGES: { days: AdminStatsDays; label: string }[] = [
  * 视觉是后台统一的「清透」风格（admin-ui/glass.tsx）：面板半透明 + 背景模糊，透出外壳的光晕。
  * - 上线引导：没走完时显示三步大卡，三步全绿后不再显示；
  * - 主面板：关键指标（今日任务、成功率、在线模型、可用渠道）+ 近 7 / 30 天任务量面积图；
- * - 下面一排：调用排行、渠道实时负载、待处理；
+ * - 调用排行、渠道实时负载和待处理按正文宽度排列；
  * - 待处理：有事时页头出现“N 项待处理”，点击滚到清单并闪一下描边；
  * 配置类数据（含待处理清单的文案）由后端汇总好（GET /admin/ai/overview），前端只按待处理项的 action.kind 处理；
  * 运行类数据来自 GET /admin/ai/stats。点卡片、去渠道页都进渠道与模型主从页（channelsPagePath）。
@@ -112,7 +112,7 @@ export default function OverviewPage() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="h-full overflow-y-auto">
-        <main className="px-4 py-6 lg:px-6">
+        <main className="@container/overview px-4 py-6 lg:px-6">
           <PageHeader>
             <PageHeaderHeading>
               <PageHeaderTitle>总览</PageHeaderTitle>
@@ -202,7 +202,10 @@ export default function OverviewPage() {
               </section>
             </Reveal>
 
-            <section aria-label="调用与渠道" className="grid gap-4 lg:grid-cols-3">
+            <section
+              aria-label="调用与渠道"
+              className="grid gap-4 @[38rem]/overview:grid-cols-2 @[60rem]/overview:grid-cols-3"
+            >
               <Reveal index={2} className="flex min-w-0 flex-col [&>*]:flex-1">
                 <ShareRanking
                   stats={stats.stats}
@@ -222,7 +225,10 @@ export default function OverviewPage() {
                   onCreateChannel={canWrite ? () => navigate(channelsPagePath()) : null}
                 />
               </Reveal>
-              <Reveal index={4} className="min-w-0">
+              <Reveal
+                index={4}
+                className="min-w-0 @[38rem]/overview:col-span-2 @[60rem]/overview:col-span-1"
+              >
                 <div ref={todoCardRef} className="h-full">
                   <TodoList
                     todos={todos}

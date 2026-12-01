@@ -38,6 +38,8 @@ type DramaTx interface {
 	Episodes(context.Context, uint64, uint64) ([]model.DramaEpisode, error)
 	// SaveEpisode 插入新集或按revision更新已有集。
 	SaveEpisode(context.Context, *model.DramaEpisode, int64) error
+	// ScriptSceneHeadings 批量读场次目录，不加载元素正文。
+	ScriptSceneHeadings(context.Context, uint64, uint64) ([]model.DramaScene, error)
 	// ScriptRows 读取一集的场次和元素。
 	ScriptRows(context.Context, uint64, uint64) ([]model.DramaSceneRows, error)
 	// ReplaceScriptRows 整集替换场次和元素，返回带新 ID 的行；带了不属于这一集的 ID 返回 ErrScriptRowMissing。

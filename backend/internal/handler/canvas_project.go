@@ -3,6 +3,7 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 
+	"video-canvas/internal/agent/canvasgraph"
 	"video-canvas/internal/middleware"
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/response"
@@ -93,4 +94,25 @@ func (h *CanvasProjectHandler) Delete(c *gin.Context) {
 // 获取当前的用户 ID
 func currentUserID(c *gin.Context) uint64 {
 	return uint64(middleware.GetUserID(c))
+}
+
+// DramaLayout 返回用于一次本地撤销记录的分组补丁。
+func (h *CanvasProjectHandler) DramaLayout(c *gin.Context) {
+	id, ok := CanvasPathID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Nodes []canvasgraph.Node `json:"nodes" binding:"required"`
+		Only  []string           `json:"only"`
+	}
+	if !BindJSON(c, &req) {
+		return
+	}
+	changes, err := h.svc.PreviewDramaLayout(c.Request.Context(), currentUserID(c), id, req.Nodes, req.Only)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, gin.H{"changes": changes})
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/idcodec"
@@ -18,8 +19,9 @@ type sharedAsset struct {
 	coverOnly bool
 }
 type shareGraph struct {
-	assets   map[uint64]*sharedAsset
-	segments map[string]string
+	assets    map[uint64]*sharedAsset
+	segments  map[string]string
+	scriptIDs map[string]string
 }
 
 func (g *shareGraph) ref(value any) *sharedAsset {
@@ -33,8 +35,37 @@ func (g *shareGraph) ref(value any) *sharedAsset {
 	return g.assets[id]
 }
 
+// 复制短剧时替换片段视频的固定节点 id 以及引用它的连线端点。
+func (g *shareGraph) rewriteVideoIDs(obj map[string]any) {
+	for _, field := range []string{"id", "source", "target"} {
+		value, _ := obj[field].(string)
+		for _, prefix := range []string{"video_", "board-video_"} {
+			if next := g.segments[strings.TrimPrefix(value, prefix)]; strings.HasPrefix(value, prefix) && next != "" {
+				obj[field] = prefix + next
+				break
+			}
+		}
+	}
+}
+
 func (g *shareGraph) rewriteObject(obj map[string]any) {
-	for _, key := range []string{"pendingTaskIds", "taskId", "errorTaskRef", "voiceTaskId", "voiceAfterImage"} {
+	for _, field := range []string{"id", "source", "target", "key", "scene"} {
+		value, ok := obj[field].(string)
+		if !ok {
+			continue
+		}
+		prefix := ""
+		key := value
+		if strings.HasPrefix(key, "script_") {
+			prefix = "script_"
+			key = strings.TrimPrefix(key, prefix)
+		}
+		if next := g.scriptIDs[key]; next != "" && (prefix != "" || field == "key" || field == "scene") {
+			obj[field] = prefix + next
+		}
+	}
+	g.rewriteVideoIDs(obj)
+	for _, key := range []string{"segmentTaskId", "pendingTaskIds", "taskId", "errorTaskRef", "voiceTaskId", "voiceAfterImage"} {
 		delete(obj, key)
 	}
 	for _, key := range []string{"assetId", "coverAssetId", "activeOutputId"} {

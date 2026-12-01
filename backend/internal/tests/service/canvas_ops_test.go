@@ -3,10 +3,13 @@ package service_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"gorm.io/datatypes"
+
+	"video-canvas/internal/agent/canvasgraph"
 
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
@@ -164,5 +167,40 @@ func TestApplyOps_ModelOpsSourceFailureDoesNotBlock(t *testing.T) {
 	ops := `[{"op":"create_node","tempId":"v","kind":"video","model":"kling","mode":"i2v"}]`
 	if _, err := svc.ApplyOps(context.Background(), 9, 5, &CanvasOpsReq{Revision: 3, Ops: json.RawMessage(ops)}); err != nil {
 		t.Fatalf("模型能力读取失败时应放行：%v", err)
+	}
+}
+
+func TestPreviewDramaLayout(t *testing.T) {
+	drama := uint64(4)
+	for _, tc := range []struct {
+		name    string
+		drama   *uint64
+		user    uint64
+		payload string
+		code    int
+	}{
+		{"短剧预览", &drama, 9, `{"nodes":[{"id":"a","data":{"drama":{"type":"prop"}}}]}`, 0},
+		{"所有权", &drama, 8, `{}`, errcode.ErrCanvasNotFound.Code},
+		{"普通画布", nil, 9, `{}`, errcode.ErrInvalidParams.Code},
+		{"损坏的节点", &drama, 9, `{"nodes":[null]}`, errcode.ErrCanvasPayload.Code},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newOpsCanvasRepo(2, tc.drama)
+			g, err := canvasgraph.Parse([]byte(tc.payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			changes, err := NewCanvasProjectService(repo).PreviewDramaLayout(context.Background(), tc.user, 5, g.Nodes, nil)
+			if tc.code != 0 {
+				var biz *errcode.Error
+				if !errors.As(err, &biz) || biz.Code != tc.code {
+					t.Fatalf("业务错误 %v", err)
+				}
+				return
+			}
+			if err != nil || len(changes) != 2 || repo.updates != 0 {
+				t.Fatalf("预览 %v %v", changes, err)
+			}
+		})
 	}
 }

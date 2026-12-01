@@ -21,17 +21,23 @@ import type {
  * 获取可用的 Agent 模型（后台已发布的 agent 类型模型）
  * @returns 模型列表
  */
-export const getAgentModels = async (): Promise<AgentModelDto[]> =>
-  (await service.get<AgentModelDto[] | null>("/agent/models", undefined)) ?? [];
+export const getAgentModels = async (): Promise<AgentModelDto[]> => {
+  const models = await service.get<AgentModelDto[] | null>("/agent/models", undefined);
+  return Array.isArray(models) ? models : [];
+};
 
 /**
  * 列出画布上的会话，最近更新的在前
  * @param canvasId 画布 ID
  * @returns 会话列表
  */
-export const listAgentSessions = async (canvasId: string): Promise<AgentSessionDto[]> =>
-  (await service.get<AgentSessionDto[] | null>(`/canvas/${canvasId}/agent/sessions`, undefined)) ??
-  [];
+export const listAgentSessions = async (canvasId: string): Promise<AgentSessionDto[]> => {
+  const sessions = await service.get<AgentSessionDto[] | null>(
+    `/canvas/${canvasId}/agent/sessions`,
+    undefined,
+  );
+  return Array.isArray(sessions) ? sessions : [];
+};
 
 /**
  * 新建会话

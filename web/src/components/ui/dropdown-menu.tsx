@@ -22,12 +22,14 @@ function DropdownMenuContent({
   side = "bottom",
   sideOffset = 4,
   collisionAvoidance = FIXED_SIDE_COLLISION,
+  sticky,
+  collisionPadding,
   className,
   ...props
 }: MenuPrimitive.Popup.Props &
   Pick<
     MenuPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset" | "collisionAvoidance"
+    "align" | "alignOffset" | "side" | "sideOffset" | "collisionAvoidance" | "sticky" | "collisionPadding"
   >) {
   return (
     <MenuPrimitive.Portal>
@@ -37,6 +39,8 @@ function DropdownMenuContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
+        sticky={sticky}
+        collisionPadding={collisionPadding}
         collisionAvoidance={collisionAvoidance}
       >
         <MenuPrimitive.Popup

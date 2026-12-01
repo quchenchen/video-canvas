@@ -1,35 +1,28 @@
 import { Background, useStore } from "@xyflow/react";
 
 import {
-  BACKGROUND_DOT_MIN_ZOOM,
+  BACKGROUND_DOT_MIN_GAP,
   BACKGROUND_DOT_SIZE,
   BACKGROUND_VARIANTS,
 } from "@/constants/canvas";
 import { GRID_SIZE, type CanvasBackground } from "@/store";
 
 /**
- * 点阵圆点的直径按缩放反向补偿：xyflow 的圆点会随画布缩放一起放大缩小，
- * 除以缩放比后，屏幕上的点始终是 BACKGROUND_DOT_SIZE 那么大。
- * 缩放低于 BACKGROUND_DOT_MIN_ZOOM 时返回 null：点距缩到几像素，点阵会糊成一片灰。
- * Background 自己就订阅了缩放，这里多订一份只在这个小组件里重渲染，不牵连整张画布。
+ * 点阵圆点的屏幕直径固定。缩小时按倍数拉大网格间距，保留原网格上的一部分圆点。
+ * 偏移抵消 xyflow 按半格居中的变化，让保留下来的点留在原位。
  */
-const useDotSize = () =>
-  useStore((state) => {
-    const zoom = state.transform[2];
-    return zoom < BACKGROUND_DOT_MIN_ZOOM ? null : BACKGROUND_DOT_SIZE / zoom;
-  });
-
-/** 画布底纹：点阵、网格线，"none" 不画 */
 export function CanvasBackgroundLayer({ background }: { background: CanvasBackground }) {
-  const dotSize = useDotSize();
+  const dots = background === "dots";
+  const zoom = useStore((state) => (dots ? state.transform[2] : 1));
   if (background === "none") return null;
-  if (background === "dots" && dotSize === null) return null;
+  const minGapMultiplier = Math.max(1, BACKGROUND_DOT_MIN_GAP / (GRID_SIZE * zoom));
+  const gap = GRID_SIZE * 2 ** Math.ceil(Math.log2(minGapMultiplier));
   return (
     <Background
       variant={BACKGROUND_VARIANTS[background]}
-      gap={GRID_SIZE}
-      // size 只对点阵生效；网格线用默认线宽
-      size={background === "dots" ? (dotSize ?? undefined) : undefined}
+      gap={gap}
+      offset={(GRID_SIZE - gap) / 2}
+      size={dots ? BACKGROUND_DOT_SIZE / zoom : undefined}
     />
   );
 }

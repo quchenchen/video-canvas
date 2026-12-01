@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from "motion/react";
 import { NodeToolbar, Position, useStore } from "@xyflow/react";
 import { toast } from "sonner";
 
-import { addToLibrary } from "@/api/asset-library";
 import { FolderPickerDialog } from "@/components/assets/folder-picker-dialog";
 import { NodeActionBar } from "@/components/canvas/node-action-bar";
 import { DoodleOverlay } from "@/components/canvas/doodle-overlay";
@@ -11,6 +10,7 @@ import { GridSplitOverlay } from "@/components/canvas/grid-split-overlay";
 import { OutpaintOverlay } from "@/components/canvas/outpaint-overlay";
 import { FrameOverlay } from "@/components/canvas/frame-overlay";
 import { TrimOverlay } from "@/components/canvas/trim-overlay";
+import { VocalSeparationDialog } from "@/components/canvas/vocal-separation-dialog";
 import {
   PANEL_OFFSET,
   useMarqueeSelecting,
@@ -31,9 +31,11 @@ import { useOutpaintStore } from "@/store/outpaint";
 import { useStoryboardEditor } from "@/store/storyboard-editor";
 import { useTrimStore } from "@/store/trim";
 import type { CanvasNodeData } from "@/types";
+import { useOptionalCanvasSession } from "@/components/canvas-workbench/canvas-session";
+import { personalCanvasLibrary } from "@/hooks/canvas-library-adapter";
 import { downloadMedia, downloadName } from "@/utils/canvas/download";
 import { canReplaceImage } from "@/utils/canvas/fill-upload";
-import { addNodeToLibrary, canAddToLibrary } from "@/utils/canvas/library-entry";
+import { canAddToLibrary } from "@/utils/canvas/library-entry";
 import { toolbarGate } from "@/utils/canvas/node-toolbar-state";
 import { outpaintModels } from "@/utils/canvas/outpaint-node";
 import { supportsTrim, UNSUPPORTED_TRIM_MESSAGE } from "@/utils/canvas/trim-engine";
@@ -92,6 +94,8 @@ export function NodeOverlays({
   children?: (width: number) => ReactNode;
 }) {
   const previewNode = useNodePreview();
+  const session = useOptionalCanvasSession();
+  const library = session ? session.library : personalCanvasLibrary;
   const { toolbarExtra, toolbarVisible, readOnly } = useNodeExtensions();
   const { width, shift } = usePanelPlacement(id);
   const paneBusy = usePaneBusy();
@@ -112,6 +116,7 @@ export function NodeOverlays({
   const fillActions = useFillUploadActions();
   /** 「加入资产库」的文件夹选择器是否打开 */
   const [pickingFolder, setPickingFolder] = useState(false);
+  const [vocalSource, setVocalSource] = useState<string | null>(null);
   const imageModels = useRemoteModels("image", data.kind === "image");
 
   const config = NODE_TOOLBAR[data.kind];
@@ -181,7 +186,14 @@ export function NodeOverlays({
           }
         : data.kind === "storyboard"
           ? { "edit-storyboard": () => useStoryboardEditor.getState().open(id) }
-          : undefined;
+          : data.kind === "audio"
+            ? {
+                split: () => {
+                  if (data.assetId) setVocalSource(data.assetId);
+                  else toast("音频尚未上传完成");
+                },
+              }
+            : undefined;
 
   const { src, text, label, fileName } = data;
   const onTail: Partial<Record<ToolbarTail, () => void>> = {
@@ -201,14 +213,15 @@ export function NodeOverlays({
           )
       : undefined,
     // 只有素材已存到服务端的图片、视频、音频节点才有这个按钮，不限来源
-    addToLibrary: canAddToLibrary(data) ? () => setPickingFolder(true) : undefined,
+    addToLibrary: library && canAddToLibrary(data) ? () => setPickingFolder(true) : undefined,
     // 只有已有主图、没在生成的图片节点能换；空节点走自己的「素材库」
     replaceFromLibrary:
       fillActions && canReplaceImage(data) ? () => fillActions.pickReplace(id) : undefined,
   };
   /** 选好文件夹后加入资产库；失败（请求层已弹提示）抛出，让选择器保持打开 */
   const confirmAddToLibrary = async (folderId: string | null, name?: string) => {
-    await addNodeToLibrary(data, folderId, { addToLibrary }, name);
+    if (!library) throw new Error("Canvas library is unavailable");
+    await library.add(id, data, folderId, name);
     toast.success("已加入资产库");
   };
 
@@ -258,6 +271,7 @@ export function NodeOverlays({
               gate={gate}
               onAction={onAction}
               onTail={onTail}
+              libraryDisabledReason={library?.disabledReason}
               onGridPick={startGridSplit}
               extra={toolbarExtra?.({ id, data })}
             />
@@ -273,6 +287,14 @@ export function NodeOverlays({
         assetName={data.fileName ?? ""}
         onConfirm={confirmAddToLibrary}
       />
+      {vocalSource && (
+        <VocalSeparationDialog
+          id={id}
+          data={data}
+          source={vocalSource}
+          onClose={() => setVocalSource(null)}
+        />
+      )}
       {/* 扩图出来的节点提示词是固定的，参考图只有合成图，没有可调的东西，不摆生成面板 */}
       {children && !data.uploaded && !data.outpaintFrom && data.kind !== "director" && (
         <NodeToolbar isVisible position={Position.Bottom} offset={PANEL_OFFSET}>

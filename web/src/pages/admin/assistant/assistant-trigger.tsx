@@ -1,8 +1,6 @@
 import { useEffect } from "react";
-import { Sparkles } from "lucide-react";
-
-import { ChromeButton, ChromePill, Kbd } from "@/components/canvas/chrome/chrome";
-import { MOD } from "@/components/canvas-editor/keys";
+import { Logo } from "@/components/brand/logo";
+import { ChromeButton } from "@/components/canvas/chrome/chrome";
 import { ASSISTANT_NAME } from "@/constants/agent";
 import { useAdminStore } from "@/store/admin";
 
@@ -36,23 +34,21 @@ export function useAssistantHotkey(): void {
   }, [toggle]);
 }
 
-/** 后台顶栏的「助手」入口：清透胶囊，带快捷键提示；展开时是按下状态 */
+/** 后台顶栏的小镜入口，展开时高亮。 */
 export function AssistantTrigger() {
   const open = useAdminStore((s) => s.assistantOpen);
   const toggle = useAdminStore((s) => s.toggleAssistant);
   return (
-    <ChromePill>
-      <ChromeButton
-        aria-pressed={open}
-        aria-label={ASSISTANT_NAME}
-        active={open}
-        className={open ? "bg-chrome-hover text-foreground" : undefined}
-        onClick={toggle}
-      >
-        <Sparkles aria-hidden />
-        <span className="text-xs font-medium">{ASSISTANT_NAME}</span>
-        <Kbd>{MOD === "⌘" ? "⌘J" : "Ctrl J"}</Kbd>
-      </ChromeButton>
-    </ChromePill>
+    <ChromeButton
+      aria-expanded={open}
+      aria-controls="admin-assistant"
+      aria-label={ASSISTANT_NAME}
+      active={open}
+      className="bg-chrome ring-chrome-border data-active:bg-chrome-hover h-10 gap-2 px-2.5 ring-1 backdrop-blur-xl backdrop-saturate-150"
+      onClick={toggle}
+    >
+      <Logo size={18} className="text-foreground [&]:size-[18px]" />
+      <span className="text-xs font-semibold">{ASSISTANT_NAME}</span>
+    </ChromeButton>
   );
 }

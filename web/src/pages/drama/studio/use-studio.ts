@@ -123,7 +123,7 @@ export type Studio = {
    */
   canvasSaved: (graph: CanvasGraphDto) => void;
   /** 进入画布查看某个故事板节点：切到画布面，画布里视口过渡着飞到它；就在片场里，不跳工序 */
-  openBoardInCanvas: (nodeId: string) => void;
+  openNodeInCanvas: (nodeId: string) => void;
   /** 中间预览看哪一面：故事板 / 视频；没手动切过时，选中片段有视频看视频，没有看故事板 */
   view: PreviewView;
   setView: (view: PreviewView) => void;
@@ -531,7 +531,11 @@ export function useStudioState(drama: Drama, no: number, refresh: () => Promise<
       const firstError = Object.values(built.errors)[0];
       if (firstError) return { ok: false as const, message: firstError };
       try {
-        await submitSegmentTask(segment.id, { model_id: model.key, input: built.input });
+        await submitSegmentTask(segment.id, {
+          model_id: model.key,
+          input: built.input,
+          editor_prompt: [built.boardLine, segment.prompt].filter(Boolean).join("\n"),
+        });
         return { ok: true as const };
       } catch (e) {
         return { ok: false as const, message: describeSubmitError(e).message };
@@ -848,7 +852,7 @@ export function useStudioState(drama: Drama, no: number, refresh: () => Promise<
   const canvasFocused = useCallback(() => dispatchEntry({ type: "focused" }), []);
   const canvasFailed = useCallback(() => dispatchEntry({ type: "fail" }), []);
   const canvasSaved = useCallback((graph: CanvasGraphDto) => applyGraph(graph.nodes), [applyGraph]);
-  const openBoardInCanvas = useCallback(
+  const openNodeInCanvas = useCallback(
     (nodeId: string) => dispatchEntry({ type: "show", target: nodeId }),
     [],
   );
@@ -891,7 +895,7 @@ export function useStudioState(drama: Drama, no: number, refresh: () => Promise<
     canvasFocused,
     canvasFailed,
     canvasSaved,
-    openBoardInCanvas,
+    openNodeInCanvas,
     view,
     setView,
     prompt,

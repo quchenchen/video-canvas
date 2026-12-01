@@ -1,3 +1,4 @@
+import { DramaLayoutButton } from "./drama-layout";
 import { useSharedWorkspace } from "@/hooks/use-shared-workspace";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -17,9 +18,16 @@ import { Input } from "@/components/ui/input";
 import { EnrollDialog } from "@/components/virtual-human/enroll-dialog";
 import { useRemoteModels } from "@/hooks/use-models";
 import { useVirtualHumans } from "@/hooks/use-virtual-humans";
-import { BottomToolbar } from "@/pages/canvas/chrome/bottom-toolbar";
-import { ViewControls } from "@/pages/canvas/chrome/view-controls";
+import { BottomToolbar } from "@/components/canvas-workbench/bottom-toolbar";
+import {
+  CanvasDialogHost,
+  useCanvasTaskHistory,
+} from "@/components/canvas-workbench/canvas-dialog-host";
+import { hasCanvasCapability } from "@/components/canvas-workbench/canvas-session";
+import { createPersonalCanvasSession } from "@/hooks/canvas-session-factories";
+import { ViewControls } from "@/components/canvas-workbench/view-controls";
 import { openShortcuts } from "@/pages/canvas/shortcuts-state";
+import { usePersonalTaskAdapter } from "@/hooks/use-canvas-task-adapters";
 import { DURATION, EASE_OUT } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { useCharacterDetail } from "@/store/character-detail";
@@ -530,24 +538,40 @@ function useApplyModelSwitch(dramaId: string, items: AssetItem[]) {
 /** 画布视图的底部工具：居中横排工具条、左下视图控件；资产管理和故事板共用 */
 export function CanvasTools() {
   const editor = useCanvasEditor();
+  const { taskHistory, openTaskHistory } = useCanvasTaskHistory(
+    usePersonalTaskAdapter(editor.getNodes),
+  );
+  const session = createPersonalCanvasSession(editor, {
+    tasks: taskHistory.adapter,
+    openTaskHistory,
+    embedded: true,
+    dispose: () => {},
+  });
+  const canEdit = hasCanvasCapability(session, "edit-graph");
   return (
     <>
-      <ChromeZone position="bottom-center">
-        <BottomToolbar
-          orientation="horizontal"
-          tool={editor.tool}
-          onToolChange={editor.setTool}
-          onAdd={editor.addAtCenter}
-          onUpload={editor.uploadAtCenter}
-          onOpenAssets={editor.openAssetPicker}
-          canUndo={editor.history.canUndo}
-          canRedo={editor.history.canRedo}
-          onUndo={editor.history.undo}
-          onRedo={editor.history.redo}
-        />
+      <ChromeZone position="top-right">
+        <DramaLayoutButton />
       </ChromeZone>
+      {canEdit && (
+        <ChromeZone position="bottom-center">
+          <BottomToolbar orientation="horizontal" editor={editor} session={session} />
+        </ChromeZone>
+      )}
+      <CanvasDialogHost
+        taskHistory={
+          session.tasks
+            ? {
+                open: taskHistory.open,
+                onOpenChange: taskHistory.onOpenChange,
+                adapter: session.tasks,
+              }
+            : undefined
+        }
+      />
       <ChromeZone position="bottom-left" className="max-md:hidden">
         <ViewControls
+          state={session.state}
           minimap={editor.minimap}
           onMinimapChange={editor.setMinimap}
           onOpenShortcuts={openShortcuts}

@@ -40,7 +40,8 @@ export interface ShortcutActions {
 }
 
 /** 在这些元素里按键不触发快捷键 */
-const IGNORE = "input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]";
+const IGNORE =
+  "input, textarea, select, [contenteditable=true], [role=dialog]:not([data-cut-editor]), [role=menu]";
 
 /**
  * 时间线快捷键：空格播放，S 拆分，Q/W 裁到播放头，Delete 删除，N 吸附，⌘Z / ⇧⌘Z 撤销重做，Esc 取消选中。

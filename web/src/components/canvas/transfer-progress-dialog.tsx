@@ -7,6 +7,7 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { GLASS_POPUP } from "@/components/admin-ui/glass";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -35,17 +36,20 @@ const COPY: Record<TransferKind, { title: string; hint: string }> = {
  * @param kind 导出（画布 → 文件）或导入（文件 → 画布）
  * @param cancelling 已点取消、正在等请求收尾：按钮变「正在取消…」并禁用
  * @param onCancel 点「取消」
+ * @param chrome 是否沿用画布工作台的清透材质
  */
 export function TransferProgressDialog({
   open,
   kind,
   cancelling,
   onCancel,
+  chrome = false,
 }: {
   open: boolean;
   kind: TransferKind;
   cancelling: boolean;
   onCancel: () => void;
+  chrome?: boolean;
 }) {
   const [nudging, setNudging] = useState(false);
   const nudgeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -74,6 +78,8 @@ export function TransferProgressDialog({
       <AlertDialogContent
         className={cn(
           "w-[min(calc(100%-2rem),22rem)] items-stretch gap-0 p-5 text-center",
+          chrome && GLASS_POPUP,
+          chrome && "rounded-2xl [corner-shape:squircle]",
           nudging && "transfer-nudge",
         )}
       >

@@ -644,6 +644,8 @@ export interface AddSegmentInput {
 
 /** generate 请求体：input 与 POST /generation-tasks 的 input 同构 */
 export interface SegmentGenerateBody {
+  /** 保留节点引用的可编辑提示词，独立于模型输入。 */
+  editor_prompt?: string;
   model_id: string;
   input: Record<string, unknown>;
 }

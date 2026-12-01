@@ -353,3 +353,28 @@ func (r *Repo) TimelineAssets(_ context.Context, userID uint64, ids []uint64) ([
 	}
 	return out, nil
 }
+
+// VideoSegments 按真实仓储的归属返回片段和任务。
+func (r *Repo) VideoSegments(ctx context.Context, user, drama, canvas, sid uint64) ([]repository.VideoSegmentRow, []model.GenerationTask, error) {
+	if _, err := r.Project(ctx, user, drama, false); err != nil {
+		return nil, nil, err
+	}
+	var rows []repository.VideoSegmentRow
+	var tasks []model.GenerationTask
+	for _, v := range r.Rows {
+		if v.DeletedAt.Valid || v.UserID != user || (sid != 0 && v.ID != sid) {
+			continue
+		}
+		rows = append(rows, repository.VideoSegmentRow{Prompt: v.Prompt, ID: v.ID, Seq: v.Seq, EpisodeNo: 1, Revision: v.Revision, ChosenTaskID: v.ChosenTaskID})
+		versions, err := r.SegmentTasks(ctx, user, canvas, "seg:"+idcodec.Encode(v.ID))
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, version := range versions {
+			if version.Kind == model.KindVideo {
+				tasks = append(tasks, version)
+			}
+		}
+	}
+	return rows, tasks, nil
+}

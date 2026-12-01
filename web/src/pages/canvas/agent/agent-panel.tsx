@@ -18,6 +18,7 @@ import {
 } from "motion/react";
 
 import type { AgentModelDto } from "@/api/agent/type";
+import { GLASS_POPUP } from "@/components/admin-ui/glass";
 import { ASSISTANT_NAME } from "@/constants/agent";
 import type { AgentController } from "@/hooks/use-agent-controller";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -79,6 +80,7 @@ export function AgentPanel({
   refNodes,
   onClose,
   variant = "floating",
+  branded = variant === "floating",
   label = ASSISTANT_NAME,
   emptyCopy,
   features,
@@ -103,6 +105,8 @@ export function AgentPanel({
    * embedded 填满父容器的一栏（短剧工作台右栏），不能拖动、不能停靠，没有进出场动画
    */
   variant?: "floating" | "embedded";
+  /** 在标题栏和欢迎区显示连镜品牌。 */
+  branded?: boolean;
   /** 无障碍名称 */
   label?: string;
   /** 空会话的文案，默认是画布 Agent 的 */
@@ -211,7 +215,8 @@ export function AgentPanel({
 
   /** Esc 停止本轮：焦点在浮窗里、输入框为空、没有在等你决定（弹层在浮窗外，按 Esc 只关弹层） */
   const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (e.key !== "Escape" || !ctl.busy || ctl.pending || text.trim()) return;
+    if (e.key !== "Escape" || !ctl.busy || ctl.pending || text.trim() || attachments.items.length)
+      return;
     if (!scope.current?.contains(e.target as Node)) return;
     e.preventDefault();
     void ctl.stop();
@@ -248,6 +253,7 @@ export function AgentPanel({
         docked={docked}
         canDock={mobile || embedded ? null : canDock}
         scrolled={!empty && !loading && scrolled}
+        branded={branded}
         onToggleDock={() => useAgentSettings.getState().patch({ docked: !docked })}
         onClose={onClose}
         closeShortcut={closeShortcut}
@@ -260,6 +266,7 @@ export function AgentPanel({
       ) : empty ? (
         <AgentEmpty
           copy={emptyCopy}
+          branded={branded}
           onStarter={(t) => {
             editor.current?.setText(t);
             editor.current?.focus();
@@ -351,7 +358,8 @@ export function AgentPanel({
         transition={{ duration: DURATION.base, ease: EASE_OUT }}
         className={cn(
           shell,
-          "agent-panel pointer-events-auto fixed inset-x-0 bottom-0 z-30 h-[82%] rounded-t-3xl backdrop-blur-xl",
+          GLASS_POPUP,
+          "pointer-events-auto fixed inset-x-0 bottom-0 z-30 h-[82%] rounded-t-2xl [corner-shape:squircle]",
         )}
       >
         {body}
@@ -426,6 +434,7 @@ export function AgentPanel({
           ref={scope}
           role="dialog"
           aria-label={label}
+          data-agent-docked={docked || undefined}
           onKeyDown={onKeyDown}
           initial={reveal ? false : enter}
           animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
@@ -436,8 +445,9 @@ export function AgentPanel({
           }}
           className={cn(
             shell,
+            GLASS_POPUP,
             "h-full w-full",
-            docked ? "agent-docked" : "agent-panel rounded-3xl backdrop-blur-xl",
+            !docked && "rounded-2xl [corner-shape:squircle]",
           )}
         >
           {body}

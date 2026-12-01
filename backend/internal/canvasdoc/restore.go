@@ -177,6 +177,7 @@ func (r *restorer) restoreNode(id string, node map[string]any) {
 	r.restoreScene(data)
 	r.restoreCharacter(data)
 	r.restoreStoryboard(data)
+	r.restoreCutMedia(data)
 	// 角色卡下线前导出的旧文件里节点带 characterRef，已没有对应的角色字典，只丢弃这个引用
 	delete(data, "characterRef")
 }

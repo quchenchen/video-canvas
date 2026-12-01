@@ -139,6 +139,7 @@ func dramaMeta(n Node) (DramaAsset, bool) {
 // 没有短剧元数据或集数不是数组的节点原样保留，入参不变。
 func RemoveDramaEpisode(g *Graph, no int) *Result {
 	after := g.Clone()
+	shiftProductionGroups(after, no)
 	for _, n := range after.Nodes {
 		d, _ := n["data"].(map[string]any)
 		meta, ok := d["drama"].(map[string]any)

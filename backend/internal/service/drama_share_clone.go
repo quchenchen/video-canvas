@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"video-canvas/internal/model"
+	"video-canvas/internal/pkg/idcodec"
 	"video-canvas/internal/repository"
 )
 
@@ -32,6 +33,7 @@ func (c *shareClone) write(ctx context.Context, tx *repository.DramaShareReposit
 			return err
 		}
 	}
+	c.graph.scriptIDs = map[string]string{}
 	for _, episode := range s.Episodes {
 		original := episode.ID
 		episode.BaseModel = model.BaseModel{}
@@ -41,6 +43,7 @@ func (c *shareClone) write(ctx context.Context, tx *repository.DramaShareReposit
 			return err
 		}
 		c.episodeIDs[original] = episode.ID
+		c.graph.scriptIDs[idcodec.Encode(original)] = idcodec.Encode(episode.ID)
 	}
 	if err := c.writeScript(ctx, tx, s); err != nil {
 		return err
@@ -160,6 +163,7 @@ func (c *shareClone) writeScript(ctx context.Context, tx *repository.DramaShareR
 			return err
 		}
 		scenes[original] = row.ID
+		c.graph.scriptIDs["scene_"+idcodec.Encode(original)] = "scene_" + idcodec.Encode(row.ID)
 	}
 	for _, row := range s.Elements {
 		row.ID, row.UserID, row.DramaID, row.CreatedAt, row.UpdatedAt = 0, c.user, c.drama, time.Time{}, time.Time{}

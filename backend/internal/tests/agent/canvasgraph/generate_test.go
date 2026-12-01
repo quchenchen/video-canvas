@@ -109,3 +109,15 @@ func TestImageRefs(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerationUsesCutOutputAsVideo(t *testing.T) {
+	g := mustParse(t, `{"nodes":[{"id":"cut","type":"canvas","data":{"kind":"cut","assetId":"42"}},{"id":"video","type":"canvas","data":{"kind":"video"}}],"edges":[{"id":"e","source":"cut","target":"video"}]}`)
+	src, err := canvasgraph.Generation(g, "video")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := src.RefIDs([]string{"video"}, func(string) int { return 1 })
+	if len(refs["video"]) != 1 || refs["video"][0] != 42 {
+		t.Fatalf("视频参考: %v", refs)
+	}
+}

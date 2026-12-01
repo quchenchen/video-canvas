@@ -100,7 +100,7 @@ function studio(over: {
     selected: segments[0],
     segments,
     submitting: new Set<string>(),
-    openBoardInCanvas: (nodeId: string) => void calls.canvas.push(nodeId),
+    openNodeInCanvas: (nodeId: string) => void calls.canvas.push(nodeId),
     canvasEntry: over.canvasEntry ?? { view: "list", mounted: true, target: null },
     showCanvas: () => void (calls.showCanvas += 1),
     showList: () => void (calls.showList += 1),

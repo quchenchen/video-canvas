@@ -105,6 +105,7 @@ func (s *DramaService) UpdateEpisode(ctx context.Context, userID, id uint64, no 
 	if err != nil {
 		return nil, dramaError(err)
 	}
+	s.refreshScriptCanvas(ctx, userID, id)
 	return s.dramaEpisodeView(ctx, result)
 }
 
@@ -118,7 +119,11 @@ func (s *DramaService) DeleteEpisode(ctx context.Context, userID, id uint64, no 
 	if p.Phase == "running" {
 		return errcode.ErrDramaPhase
 	}
-	return s.canvas.DeleteEpisode(ctx, userID, id, p.CanvasID, no)
+	if err := s.canvas.DeleteEpisode(ctx, userID, id, p.CanvasID, no); err != nil {
+		return err
+	}
+	s.refreshScriptCanvas(ctx, userID, id)
+	return nil
 }
 
 // applyDramaEpisodePatch 校验revision与拆解锁，再应用实际出现的字段。

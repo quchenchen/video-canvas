@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
+  Scissors,
   Clapperboard,
   GalleryHorizontalEnd,
   Image,
@@ -97,6 +98,14 @@ export const NODE_LIBRARY = [
     icon: GalleryHorizontalEnd,
     placeholderIcon: StoryboardPlaceholderIcon,
   },
+  {
+    kind: "cut",
+    label: "剪辑",
+    description: "多轨剪辑工作台",
+    placeholder: "连接图片、视频或音频，进入剪辑台。",
+    icon: Scissors,
+    placeholderIcon: Scissors,
+  },
 ] as const satisfies readonly NodeKindEntry[];
 
 /** 节点种类，从 NODE_LIBRARY 推导，不手写以免和清单漂移 */
@@ -119,4 +128,5 @@ export const ADD_NODE_MENU: { kind: NodeKind; title: string; description: string
   { kind: "director", title: "导演台", description: "3D 摆位与运镜预演" },
   { kind: "character", title: "角色卡", description: "人物形象与声音，只属于当前画布" },
   { kind: "storyboard", title: "分镜表", description: "把剧本拆成镜头，逐镜出图出视频" },
+  { kind: "cut", title: "剪辑", description: "打开多轨剪辑工作台" },
 ];

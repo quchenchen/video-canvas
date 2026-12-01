@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Logo } from "@/components/brand/logo";
 import { FocusLoader } from "@/components/focus-loader";
 
@@ -27,5 +28,44 @@ export function CanvasLoader({
       onOpen={onOpen}
       onDone={onDone}
     />
+  );
+}
+
+/** 入场结束后移除标记，后续新建节点直接显示。 */
+const ENTERING_MS = 1200;
+
+/** 画布首次打开时，让加载层退场与画布入场共用同一个时机。 */
+export function CanvasEntrance({
+  title,
+  ready,
+  cancelled = false,
+  children,
+}: {
+  title?: string;
+  ready: boolean;
+  /** 会话结束时立即让出遮罩。 */
+  cancelled?: boolean;
+  children: ReactNode;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const entryTimer = useRef<number>(undefined);
+  const [revealed, setRevealed] = useState(false);
+  const onOpen = useCallback(() => {
+    const root = host.current?.querySelector<HTMLElement>("[data-canvas-root]");
+    if (!root) return;
+    root.dataset.entering = "";
+    window.clearTimeout(entryTimer.current);
+    entryTimer.current = window.setTimeout(() => delete root.dataset.entering, ENTERING_MS);
+  }, []);
+  const onDone = useCallback(() => setRevealed(true), []);
+  useEffect(() => () => window.clearTimeout(entryTimer.current), []);
+
+  return (
+    <div ref={host} className="contents">
+      {children}
+      {!revealed && !cancelled && (
+        <CanvasLoader title={title} ready={ready} onOpen={onOpen} onDone={onDone} />
+      )}
+    </div>
   );
 }

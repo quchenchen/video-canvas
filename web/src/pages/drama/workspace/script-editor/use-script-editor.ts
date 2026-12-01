@@ -121,6 +121,7 @@ export function useScriptEditor(
   onStatus: (status: AutosaveStatus) => void,
   onSaved: (revision: number, hasContent: boolean) => void,
   enabled = true,
+  revision?: number,
 ): ScriptEditorApi {
   const [phase, setPhase] = useState<ScriptEditorApi["phase"]>("loading");
   const [scenes, setScenes] = useState<EditorScene[]>([]);
@@ -209,6 +210,27 @@ export function useScriptEditor(
     };
   }, [enabled, fetchAll, applyLoaded]);
 
+  // 另一处剧本编辑器保存后的新版本：仅刷新干净的稿纸，本地草稿仍走原有冲突处理。
+  useEffect(() => {
+    if (
+      !enabled ||
+      phase !== "ready" ||
+      revision === undefined ||
+      revision <= saver.getRevision() ||
+      saver.getStatus() !== "saved"
+    )
+      return;
+    let active = true;
+    void fetchAll()
+      .then((all) => {
+        if (active && saver.getStatus() === "saved" && all[0].revision > saver.getRevision())
+          applyLoaded(all);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [revision, enabled, phase, saver, fetchAll, applyLoaded]);
   // 离开页面或切集时立即保存，不丢改动
   useEffect(() => {
     const flush = () => void saver.flush();

@@ -38,6 +38,7 @@ export const MODEL_LIBRARY = {
   character: [],
   // 分镜表手动编辑，迭代 1 不调模型
   storyboard: [],
+  cut: [],
 } as const satisfies Record<NodeKind, readonly ModelOption[]>;
 
 /**

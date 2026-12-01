@@ -114,7 +114,7 @@ func (e *exporter) resolveValue(v any) (string, bool) {
 func (e *exporter) rewriteData(data map[string]any) {
 	// 1. 只在原环境有意义的字段：任务、文件地址，以及旧版角色卡节点遗留的 characterId / labelCache
 	//    （角色卡已下线，这两个字段不再有任何含义）；activeOutputId 在 rewriteOutputs 里处理
-	for _, key := range []string{"src", "taskId", "pendingTaskIds", "voiceTaskId", "errorTaskRef", "characterId", "labelCache", "finalAssetId", "finalFingerprint", "finalDurationMs", "finalSegmentCount"} {
+	for _, key := range []string{"src", "taskId", "pendingTaskIds", "voiceTaskId", "errorTaskRef", "characterId", "labelCache", "finalAssetId", "finalFingerprint", "finalDurationMs", "finalSegmentCount", "characterImageTaskId", "storyboardSplitRunning", "generationInput", "generationRevision", "voiceAfterImage"} {
 		delete(data, key)
 	}
 	// 2. 任务不会跟过来，生成中的节点导出为空闲
@@ -134,6 +134,7 @@ func (e *exporter) rewriteData(data map[string]any) {
 	e.rewriteScene(data)
 	e.rewriteCharacter(data)
 	e.rewriteStoryboard(data)
+	e.rewriteCutMedia(data)
 }
 
 // rewriteOutputs 只保留选中的那一版产物，改成 {assetHash, mediaType, model?, createdAt}；
@@ -285,6 +286,7 @@ var leakKeys = map[string]bool{
 	"errorTaskRef": true, "characterId": true, "activeOutputId": true, "labelCache": true,
 	// 成片三件套：成片是原环境的产物，导出后不存在，带上会指向别的账号的素材
 	"finalAssetId": true, "finalFingerprint": true, "finalDurationMs": true, "finalSegmentCount": true,
+	"characterImageTaskId": true, "storyboardSplitRunning": true,
 }
 
 // checkNoLeak 递归扫描改写后的节点和连线，发现 leakKeys 里的字段就返回错误。

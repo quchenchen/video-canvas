@@ -51,6 +51,7 @@ func (s *DramaService) PutScript(ctx context.Context, userID, id uint64, no int,
 	if err != nil {
 		return nil, dramaError(err)
 	}
+	s.publishScriptEpisodes(ctx, userID, id, []int{no})
 	return view, nil
 }
 
@@ -316,6 +317,7 @@ func scriptInvalid(v *script.ValidationError) error {
 
 // publishScriptEpisodes 通知前端这些集的内容变了（改名重渲染后），不在数据库事务内发送。
 func (s *DramaService) publishScriptEpisodes(ctx context.Context, userID, dramaID uint64, nos []int) {
+	s.refreshScriptCanvas(ctx, userID, dramaID)
 	if s.bc == nil {
 		return
 	}

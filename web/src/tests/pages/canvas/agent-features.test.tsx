@@ -16,10 +16,29 @@ import type { AgentComposer as AgentComposerType } from "@/pages/canvas/agent/ag
 describe("AgentEmpty：副标题可选", () => {
   const starters = [{ icon: (() => null) as never, text: "核对价格" }];
 
-  test("画布默认文案有副标题和键位提示", () => {
+  test("画布欢迎区显示品牌标识与三个创作入口", () => {
     const html = renderToStaticMarkup(<AgentEmpty onStarter={() => {}} />);
-    expect(html).toContain("读懂画布、搭建节点、整理布局");
-    expect(html).toContain("引用节点");
+    expect(html).toContain('data-slot="logo"');
+    expect(html).toContain("小镜助手");
+    expect(html).toContain("剧本拆分镜");
+    expect(html).toContain("人物资产清单");
+    expect(html).toContain("按场景整理画布");
+  });
+
+  test("后台助手可以复用品牌欢迎区和自己的快捷入口", () => {
+    const html = renderToStaticMarkup(
+      <AgentEmpty
+        onStarter={() => {}}
+        branded
+        copy={{
+          title: "小镜助手",
+          starters: [{ ...starters[0], label: "查看配置" }],
+          hint: null,
+        }}
+      />,
+    );
+    expect(html).toContain('data-slot="logo"');
+    expect(html).toContain("查看配置");
   });
 
   test("subtitle 为 null、hint 为 null：只有标题和起步建议", () => {
@@ -181,8 +200,83 @@ describe("AgentComposer：画布能力开关", () => {
     await mount();
     expect(has(container, "添加附件")).toBe(true);
     expect(has(container, "插入模型")).toBe(true);
-    expect(has(container, "插入技能")).toBe(true);
+    const tools = container.querySelector('[role="group"][aria-label="插入工具"]');
+    expect(tools?.querySelector('[aria-label="插入模型"] svg')).not.toBeNull();
+    expect(tools?.querySelector('[aria-label="插入技能"] svg')).not.toBeNull();
     expect(container.textContent).toContain("描述你的想法，@ 引用节点，/ 插入技能");
+  });
+
+  test("输入框底栏保留完整的当前 Agent 模型名", async () => {
+    const name = "gpt-6-sol-long-context";
+    await mount({ models: [{ ...models[0], name }] });
+    const trigger = container.querySelector('[aria-label="Agent 模型"]');
+    const modelName = [...(trigger?.querySelectorAll("span") ?? [])].find(
+      (part) => part.textContent === name,
+    );
+    expect(modelName?.className).toContain("wrap-anywhere");
+    expect(modelName?.className).not.toContain("truncate");
+    expect(modelName?.className).not.toContain("hidden");
+  });
+
+  test("后台只提供图片选择，粘贴截图后可以单独发送", async () => {
+    const files: File[] = [];
+    let sent = 0;
+    const screenshot = new File(["png"], "截图.png", { type: "image/png" });
+    await mount({
+      features: { attachments: "images", mentions: false, models: false, skills: false },
+      onSend: () => sent++,
+      attachments: {
+        items: [
+          {
+            id: "screenshot",
+            name: screenshot.name,
+            status: "done",
+            previewUrl: "/files/screenshot.png",
+            progress: 100,
+          },
+        ],
+        add: (images) => {
+          files.push(...Array.from(images ?? []));
+        },
+        addDocuments: () => {},
+        retry: () => {},
+        remove: () => {},
+        clear: () => {},
+      },
+    });
+    const picker = container.querySelector<HTMLInputElement>(
+      'input[type="file"][accept="image/*"]',
+    );
+    expect(picker).not.toBeNull();
+    expect(container.querySelectorAll('input[type="file"]')).toHaveLength(1);
+    let opened = false;
+    picker!.addEventListener("click", () => {
+      opened = true;
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="添加图片"]')?.click();
+    });
+    expect(opened).toBe(true);
+    const editor = container.querySelector('[role="textbox"]') as HTMLElement;
+    const paste = new win.Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", {
+      value: {
+        files: [],
+        items: [{ kind: "file", getAsFile: () => screenshot }],
+        getData: () => "",
+      },
+    });
+    await act(async () => {
+      editor.dispatchEvent(paste);
+    });
+    expect(files).toEqual([screenshot]);
+    expect(paste.defaultPrevented).toBe(true);
+    const send = container.querySelector<HTMLButtonElement>('[aria-label="发送"]');
+    expect(send?.disabled).toBe(false);
+    await act(async () => {
+      send?.click();
+    });
+    expect(sent).toBe(1);
   });
 
   test("features 全关：没有附件、插入模型、插入技能；占位文字、页面上下文引用换成后台的", async () => {

@@ -1,4 +1,5 @@
 import {
+  cloneElement,
   memo,
   useCallback,
   useEffect,
@@ -7,6 +8,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type ReactElement,
   type Ref,
 } from "react";
 import {
@@ -32,9 +34,10 @@ import {
 import { AlignGuidesLayer } from "@/components/canvas/align-guides-layer";
 import { NodeHistoryDialog } from "@/components/canvas/history-dialog";
 import { MediaLightbox, type LightboxTarget } from "@/components/canvas/media-lightbox";
-import { SettingsDialog, type SettingModelGroup } from "@/components/setting";
+import type { SettingModelGroup } from "@/components/setting";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
+  ANIMATED_EDGE_OPTIONS,
   NODE_LIBRARY,
   REMOTE_KIND_OF_NODE,
   UPLOAD_ACCEPT,
@@ -67,7 +70,6 @@ import type {
   UploadNotice,
 } from "@/types";
 import { getModelOptions, pruneRemoteDefaults } from "@/utils/canvas/canvas";
-import { createCanvas } from "@/api/canvas";
 import type { CanvasDetailDto, CanvasGraphDto } from "@/api/canvas/type";
 import { canLinkFrom, canLinkNodes } from "@/utils/canvas/link-rule";
 import { planFileDrop } from "@/utils/canvas/fill-upload";
@@ -75,11 +77,13 @@ import { TEXT_BODY_MAX, clipFileName, clipText, type ClipboardContent } from "@/
 import { DEFAULT_NODE_SIZE } from "@/utils/canvas/placement";
 import {
   deserializeGraph,
+  deserializeNode,
   hasVolatileRunning,
   serializeGraph,
 } from "@/utils/canvas/canvas-persistence";
 import { useAgentCanvasSync } from "@/hooks/use-agent-canvas-sync";
-import { useCanvasPersistence } from "@/hooks/use-canvas-persistence";
+import type { CanvasGraphAdapter } from "./graph-adapter";
+import type { CollaborationGesture } from "@/utils/canvas/collaboration-session";
 import {
   createViewportWriter,
   loadViewport,
@@ -95,11 +99,21 @@ import type { TakeoverState } from "@/hooks/use-canvas-lock";
 import { releaseObjectUrl } from "@/utils/canvas/media";
 import { trimRunner } from "@/utils/canvas/trim-runner";
 import { uploadRunner } from "@/utils/canvas/upload-runner";
+import { isUploadFailed, isUploading } from "@/utils/canvas/upload-state";
 import { collectPreviewItems, type PreviewItem } from "@/utils/canvas/preview-items";
 import { groupMembers, isGroupNode } from "@/utils/canvas/group";
+import { preserveOutpaintPreparation } from "@/utils/canvas/outpaint-node";
+import {
+  CanvasSessionRegistrationProvider,
+  type CanvasSession,
+} from "@/components/canvas-workbench/canvas-session";
 
 import { AssetPickerDialog } from "@/components/assets/asset-picker-dialog";
 import { CanvasFlowSurface, CanvasWorkspace } from "./canvas-workspace";
+import {
+  CanvasWorkbenchOverlay,
+  CanvasWorkbenchSidePanel,
+} from "@/components/canvas-workbench/workbench-extension";
 import { GroupDeleteDialog } from "./group-delete-dialog";
 import { GroupFanOutProvider, GroupUiProvider, useGroupUiState } from "./group-ui";
 import { useAlignGuides } from "./use-align-guides";
@@ -113,9 +127,11 @@ import {
   type CanvasEditorCommands,
 } from "./editor-api";
 import { applyNodeDefaults, NodeExtensionsProvider, type NodeExtensions } from "./extensions";
+import { canvasEditingPolicy } from "./editing-policy";
 import { OverlayGateProvider, useOverlayGate } from "./overlay-gate";
 import { NodePreviewProvider } from "./preview-context";
 import { ReadOnlyBanner } from "./readonly-banner";
+import { SharedCanvasScene, type SharedSceneProps } from "./shared-scene";
 import { MultiSelectProvider, SelectionToolbar } from "./selection-toolbar";
 import { useCanvasShortcuts } from "./use-canvas-shortcuts";
 
@@ -141,8 +157,44 @@ const taskIdsOf = (nodes: FlowNode[]) =>
       : [...(node.data.taskId ? [node.data.taskId] : []), ...(node.data.pendingTaskIds ?? [])],
   );
 
+const ignoreVersion = () => {};
+const noUnsaved = () => false;
+
+function projectCollaborationEdges(
+  edges: CanvasGraphDto["edges"],
+  previous: CanvasGraphDto["edges"],
+  projected: CanvasEdge[],
+  current: CanvasEdge[],
+  confirmedIds: Set<string>,
+  localUploads: FlowNode[],
+): CanvasEdge[] {
+  if (edges === previous && current === projected && current.length === edges.length)
+    return current;
+  const previousById = new Map(previous.map((edge) => [edge.id, edge]));
+  const projectedById = new Map(projected.map((edge) => [edge.id, edge]));
+  const currentById = new Map(current.map((edge) => [edge.id, edge]));
+  const next = edges.map((edge) => {
+    const shown = currentById.get(edge.id);
+    if (shown && shown === projectedById.get(edge.id) && previousById.get(edge.id) === edge)
+      return shown;
+    return { ...edge, ...ANIMATED_EDGE_OPTIONS, selected: shown?.selected };
+  });
+  if (!localUploads.length) return next;
+  const localIds = new Set(localUploads.map((node) => node.id));
+  return next.concat(
+    current.filter(
+      (edge) =>
+        (localIds.has(edge.source) || localIds.has(edge.target)) &&
+        (confirmedIds.has(edge.source) || localIds.has(edge.source)) &&
+        (confirmedIds.has(edge.target) || localIds.has(edge.target)),
+    ),
+  );
+}
+
 export type CanvasEditorProps = {
   canvas: CanvasDetailDto;
+  graphAdapter: CanvasGraphAdapter;
+  view?: { onLocalViewChange: () => void; isFollowing: () => boolean };
   /** 打开时本地草稿的对账结果：restored 是已用草稿恢复，conflict 是草稿基于的版本已过期 */
   recovery: Recovery | null;
   onConflict: (canvas: CanvasDetailDto) => void;
@@ -180,22 +232,23 @@ export type CanvasEditorProps = {
   overlay?: ReactNode;
   /** 外壳插槽：与画布根并排的兄弟（停靠的侧栏），同样可以用 useCanvasEditor() */
   aside?: ReactNode;
+  /** 会话宿主包住整个编辑器内容，使节点、覆盖层和工作台共享同一 CanvasSession。 */
+  sessionHost?: ReactElement<{ children?: ReactNode }>;
   /** 对外命令（定位节点 / 选中节点 / 读取节点列表）；编辑器之外的代码经它操作画布 */
   commandsRef?: Ref<CanvasEditorCommands>;
   /** 立即保存的出口：页面在「被要求让位」时要先存盘，再交锁 */
   saveRef?: Ref<() => Promise<boolean>>;
-  /** 一次保存成功后交出存下的图谱：页面上别的视图（片场的故事板）据此同步，不用再读一次 */
-  onSaved?: (graph: CanvasGraphDto) => void;
-  /**
-   * 只读预览：同一张画布已在另一个标签页打开时，这里只能看。
-   * 不看按钮、看入口——保存与草稿整条链路不启动，节点/连线变更、快捷键、拖放、删除全部掐掉，
-   * 只留平移缩放和预览。对方关闭后页面会切回可编辑并重挂编辑器，不需要刷新。
-   */
-  readOnly?: boolean;
   /** 只读时提示条上的「接管编辑」进度（见 useCanvasLock） */
   takeoverState?: TakeoverState;
   /** 请求接管编辑权 */
   onTakeover?: () => void;
+};
+
+type CanvasProjectionProps = {
+  /** 已授权的共享图谱。 */
+  graphAdapter: CanvasGraphAdapter;
+  /** 只读场景中的工作台布局。 */
+  projectionOverlay: SharedSceneProps["overlay"];
 };
 
 /**
@@ -207,8 +260,20 @@ export type CanvasEditorProps = {
  * 加载层退场时外面会在根节点（data-canvas-root）挂 data-entering 播入场，样式见 index.css；
  * 用 memo 包住，免得页面上的加载状态变化把整张画布重渲染一遍。
  */
-export const CanvasEditor = memo(function CanvasEditor({
+export const CanvasEditor = memo(function CanvasEditor(
+  props: CanvasEditorProps | CanvasProjectionProps,
+) {
+  if ("projectionOverlay" in props) {
+    const graph = props.graphAdapter.read();
+    return graph && <SharedCanvasScene graph={graph} overlay={props.projectionOverlay} />;
+  }
+  return <EditableCanvasEditor {...props} />;
+});
+
+const EditableCanvasEditor = memo(function EditableCanvasEditor({
   canvas,
+  graphAdapter,
+  view,
   recovery,
   onConflict,
   menuItems: buildMenuItems,
@@ -221,13 +286,19 @@ export const CanvasEditor = memo(function CanvasEditor({
   containerClassName,
   overlay,
   aside,
+  sessionHost,
   commandsRef,
   saveRef,
-  onSaved,
-  readOnly = false,
   takeoverState = "idle",
   onTakeover,
 }: CanvasEditorProps) {
+  const { connect, gestureVersion } = graphAdapter;
+  const policy = canvasEditingPolicy(graphAdapter.policy);
+  const { editable } = policy;
+  const sessionRef = useRef<CanvasSession | null>(null);
+  const registerSession = useCallback((session: CanvasSession | null) => {
+    sessionRef.current = session;
+  }, []);
   const initial = useMemo(() => deserializeGraph(canvas.graph), [canvas.graph]);
   const [nodes, setNodes, applyNodesChange] = useNodesState<FlowNode>(initial.nodes);
   const [edges, setEdges, applyEdgesChange] = useEdgesState<CanvasEdge>(initial.edges);
@@ -275,62 +346,149 @@ export const CanvasEditor = memo(function CanvasEditor({
   // 保存发请求的那一刻才取图谱，视口也在这时读，所以平移缩放本身不用触发保存
   /** Agent 改画布的同步（见 useAgentCanvasSync）；保存的回调经它转给同步 */
   const agentSyncRef = useRef<ReturnType<typeof useAgentCanvasSync> | null>(null);
-  // 编辑器用 memo 包着，页面传进来的回调放进 ref，换了身份也不牵动编辑器
-  const onSavedRef = useRef(onSaved);
-  useEffect(() => {
-    onSavedRef.current = onSaved;
-  }, [onSaved]);
+  const previousCollaborationGraph = useRef(canvas.graph);
+  const tracksGestures = gestureVersion !== undefined;
   const getGraph = useCallback(
     () =>
       hydratedRef.current
-        ? serializeGraph(nodesRef.current, edgesRef.current, getViewport())
+        ? serializeGraph(
+            nodesRef.current,
+            edgesRef.current,
+            getViewport(),
+            tracksGestures
+              ? (id) => previousCollaborationGraph.current.nodes.some((node) => node.id === id)
+              : undefined,
+          )
         : null,
-    [getViewport],
+    [getViewport, tracksGestures],
   );
-  const {
-    status: saveStatus,
-    conflict,
-    changed,
-    flush,
-    rename,
-    dismissConflict,
-    getVersion,
-    mergeVersion,
-    hasUnsaved,
-  } = useCanvasPersistence({
-    canvasId: canvas.id,
-    initialVersion: canvas.version,
-    getGraph,
-    onConflict,
-    // 只读预览：保存与草稿整条链路不启动
-    readOnly,
-    // 同步要等撤销栈建好才能创建，这里先经 ref 转一道
-    autoMerge: () => agentSyncRef.current?.autoMerge() ?? Promise.resolve(null),
-    onSaved: (graph, version) => {
-      agentSyncRef.current?.saved(graph, version);
-      onSavedRef.current?.(graph);
+  const renderedNodes = useRef(nodes);
+  const renderedEdges = useRef(edges);
+  const collaborationGestures = useRef(new Map<string, CollaborationGesture>());
+  const readCollaborationGraph = useCallback(() => {
+    const graph = getGraph();
+    if (!graph || !collaborationGestures.current.size) return graph;
+    const positions = new Map(
+      previousCollaborationGraph.current.nodes.map((node) => [node.id, node.position]),
+    );
+    return {
+      ...graph,
+      nodes: graph.nodes.map((node) => {
+        const gesture = collaborationGestures.current.get(node.id);
+        return gesture?.active
+          ? { ...node, position: positions.get(node.id) ?? gesture.position }
+          : node;
+      }),
+    };
+  }, [getGraph]);
+  const takeFinishedGestures = useCallback(() => {
+    const finished = new Map<string, CollaborationGesture>();
+    for (const [id, gesture] of collaborationGestures.current) {
+      if (gesture.active) continue;
+      finished.set(id, gesture);
+      collaborationGestures.current.delete(id);
+    }
+    return finished;
+  }, []);
+  const renderCollaborationGraph = useCallback(
+    (graph: CanvasGraphDto) => {
+      const previous = previousCollaborationGraph.current;
+      const previousNodes = new Map(previous.nodes.map((node) => [node.id, node]));
+      const projectedNodes = new Map(renderedNodes.current.map((node) => [node.id, node]));
+      const currentNodes = new Map(nodesRef.current.map((node) => [node.id, node]));
+      const nextNodes = graph.nodes.map((node) => {
+        const current = currentNodes.get(node.id);
+        if (
+          current &&
+          current === projectedNodes.get(node.id) &&
+          previousNodes.get(node.id) === node
+        )
+          return current;
+        const next = deserializeNode(node);
+        if (current && !isGroupNode(current) && !isGroupNode(next)) {
+          next.data = preserveOutpaintPreparation(next.data, current.data);
+        }
+        return {
+          ...next,
+          measured: current?.measured,
+          selected: current?.selected,
+          dragging: current?.dragging,
+          ...(current?.dragging ? { position: current.position } : {}),
+        };
+      });
+      const confirmedIds = new Set(nextNodes.map((node) => node.id));
+      const localUploads = nodesRef.current.filter(
+        (node) =>
+          !confirmedIds.has(node.id) &&
+          !previousNodes.has(node.id) &&
+          !isGroupNode(node) &&
+          (isUploading(node.data) || isUploadFailed(node.data)),
+      );
+      nextNodes.push(...localUploads);
+      const currentEdges = edgesRef.current;
+      const nextEdges = projectCollaborationEdges(
+        graph.edges,
+        previous.edges,
+        renderedEdges.current,
+        currentEdges,
+        confirmedIds,
+        localUploads,
+      );
+      previousCollaborationGraph.current = graph;
+      renderedNodes.current = nextNodes;
+      renderedEdges.current = nextEdges;
+      changeSaveRef.current = false;
+      nodesRef.current = nextNodes;
+      edgesRef.current = nextEdges;
+      setNodes(nextNodes);
+      if (nextEdges !== currentEdges) setEdges(nextEdges);
     },
-  });
+    [setNodes, setEdges],
+  );
+  useEffect(
+    () =>
+      connect?.({
+        read: readCollaborationGraph,
+        render: renderCollaborationGraph,
+        takeFinishedGestures,
+        autoMerge: () => agentSyncRef.current?.autoMerge() ?? Promise.resolve(null),
+        saved: (graph, version) => agentSyncRef.current?.saved(graph, version),
+      }),
+    [connect, readCollaborationGraph, renderCollaborationGraph, takeFinishedGestures],
+  );
+  const { rename, localSync, status: saveStatus, changed, flush, getVersion } = graphAdapter;
+  const conflict = localSync?.conflict ?? null;
   const overlayGate = useOverlayGate(getNodes);
   const {
     adjustChanges,
     onNodeDragStart: alignDragStart,
     onNodeDragStop: alignDragStop,
-  } = useAlignGuides();
+  } = useAlignGuides(graphAdapter.alignWhileDragging);
   const { pruneOnChange, onNodeClick: onGateNodeClick } = overlayGate;
+  const collaborationVersion = gestureVersion;
   const onNodesChange = useCallback(
     (incoming: NodeChange<FlowNode>[]) => {
-      // 只读预览：节点变更里只放行选中与测量尺寸，拖动、删除、就地改数据（updateNodeData 发的是 replace）全丢掉。
-      // 这是只读的兜底——节点里的按钮就算漏了一个，也改不动画布
-      const allowed = readOnly
-        ? incoming.filter((change) => change.type === "select" || change.type === "dimensions")
-        : incoming;
+      const allowed = policy.nodes(incoming);
       if (allowed.length === 0) return;
       // 拖动单个节点时先做对齐吸附，改写完的变更再往下走（保存判定、applyNodesChange）
       const changes = adjustChanges(allowed);
       pruneOnChange(changes);
       for (const change of changes) {
+        if (collaborationVersion && change.type === "position" && change.dragging !== undefined) {
+          const gesture = collaborationGestures.current.get(change.id);
+          if (gesture) gesture.active = change.dragging;
+          else if (change.dragging) {
+            const node = nodesRef.current.find((candidate) => candidate.id === change.id);
+            if (node)
+              collaborationGestures.current.set(change.id, {
+                revision: collaborationVersion(),
+                position: node.position,
+                active: true,
+              });
+          }
+        }
         if (change.type === "remove") {
+          collaborationGestures.current.delete(change.id);
           // 删掉还在上传的节点就是取消上传
           uploadRunner.cancel(change.id);
           // 删掉正在修剪的源节点：编码结果没处挂，中止并清掉会话
@@ -347,19 +505,17 @@ export const CanvasEditor = memo(function CanvasEditor({
         }
       }
       // 测量产生的尺寸变化不算内容改动；缩放组框（NodeResizer）发出的带 setAttributes，要存
-      const persistent = readOnly
-        ? []
-        : changes.filter(
-            (change) =>
-              change.type !== "select" && (change.type !== "dimensions" || change.setAttributes),
-          );
+      const persistent = changes.filter(
+        (change) =>
+          change.type !== "select" && (change.type !== "dimensions" || change.setAttributes),
+      );
       // 只有选中、测量尺寸，或者还在拖动的过程中，都不算内容改动
       changeSaveRef.current =
         persistent.length > 0 &&
         !persistent.every((change) => change.type === "position" && change.dragging);
       applyNodesChange(changes);
     },
-    [adjustChanges, applyNodesChange, pruneOnChange, readOnly],
+    [adjustChanges, applyNodesChange, collaborationVersion, policy, pruneOnChange],
   );
   useEffect(() => {
     nodesRef.current = nodes;
@@ -371,35 +527,39 @@ export const CanvasEditor = memo(function CanvasEditor({
    */
   const writeContentNodes = useCallback<React.Dispatch<React.SetStateAction<CanvasNode[]>>>(
     (action) => {
-      if (readOnly) return;
+      if (!editable) return;
       setContentNodes(action);
     },
-    [readOnly, setContentNodes],
+    [editable, setContentNodes],
   );
   // 任务结果回填节点；打开画布时对账还在 running 的节点
-  useTaskBackfill(contentNodes, writeContentNodes, canvas.id);
+  useTaskBackfill(contentNodes, writeContentNodes, canvas.id, graphAdapter.trackTaskUpdates);
   // 保存撞上冲突要弹「画布已在别处修改」：先关掉导演台，弹窗显示在画布上（设计稿 3D导演台 §7）。
   // 场景早已写进节点，跟着弹窗里「另存为新画布 / 加载最新」走，和画布上其他本地改动一样
   useEffect(() => {
     if (conflict !== null || draftConflict !== null) useDirectorStore.getState().reset();
   }, [conflict, draftConflict]);
+  const [localTitle, setLocalTitle] = useState(canvas.title);
+  const confirmedTitle = graphAdapter.title ?? canvas.title;
+  const title = graphAdapter.title ?? localTitle;
   useEffect(() => {
-    rememberCanvasTitle(canvas.id, canvas.title);
-  }, [canvas.id, canvas.title]);
-  const [title, setTitle] = useState(canvas.title);
+    rememberCanvasTitle(canvas.id, confirmedTitle);
+  }, [canvas.id, confirmedTitle]);
   const onRename = useCallback(
-    (next: string) => {
+    async (next: string) => {
+      if (!rename || !editable) return false;
+      if (graphAdapter.title !== undefined) return rename(next);
       const previous = title;
-      setTitle(next);
-      void rename(next).then((ok) => {
-        if (ok) rememberCanvasTitle(canvas.id, next);
-        else {
-          setTitle(previous);
-          canvasNotice("error", "改名没保存上，请稍后再试", { id: "rename-failed" });
-        }
-      });
+      setLocalTitle(next);
+      const ok = await rename(next);
+      if (ok) rememberCanvasTitle(canvas.id, next);
+      else {
+        setLocalTitle(previous);
+        canvasNotice("error", "改名没保存上，请稍后再试", { id: "rename-failed" });
+      }
+      return ok;
     },
-    [canvas.id, rename, title],
+    [canvas.id, editable, graphAdapter.title, rename, title],
   );
   useEffect(
     () => () => {
@@ -419,15 +579,15 @@ export const CanvasEditor = memo(function CanvasEditor({
   const onEdgesChange = useCallback(
     (changes: EdgeChange<CanvasEdge>[]) => {
       // 只读预览：连线只能有选中态，增删都丢掉
-      const allowed = readOnly ? changes.filter((change) => change.type === "select") : changes;
+      const allowed = policy.edges(changes);
       if (allowed.length === 0) return;
       changeSaveRef.current = allowed.some((change) => change.type !== "select");
       applyEdgesChange(allowed);
     },
-    [applyEdgesChange, readOnly],
+    [applyEdgesChange, policy],
   );
   useEffect(() => {
-    if (!hydratedRef.current) return;
+    if (!hydratedRef.current || !editable) return;
     const save = changeSaveRef.current;
     changeSaveRef.current = null;
     // 本地演示的生成中状态存不下来，等它收尾再存
@@ -438,14 +598,30 @@ export const CanvasEditor = memo(function CanvasEditor({
     const fresh = taskIds.some((taskId) => !knownTaskIdsRef.current.has(taskId));
     knownTaskIdsRef.current = new Set(taskIds);
     if (fresh) void flush();
-  }, [nodes, edges, changed, flush]);
+  }, [nodes, edges, changed, flush, editable]);
   const { tool, activeTool, setTool } = useCanvasTool();
-  const history = useCanvasHistory({ nodes, edges, setNodes, setEdges });
+  const localHistory = useCanvasHistory({
+    nodes,
+    edges,
+    setNodes,
+    setEdges,
+    enabled: graphAdapter.supportsLocalHistory,
+  });
+  const remoteHistory = graphAdapter.historyCommands;
+  const history = remoteHistory
+    ? {
+        ...localHistory,
+        undo: remoteHistory.undo,
+        redo: remoteHistory.redo,
+        canUndo: remoteHistory.historyAvailable,
+        canRedo: remoteHistory.historyAvailable,
+      }
+    : localHistory;
   const agentSync = useAgentCanvasSync({
     canvas,
     getVersion,
-    mergeVersion,
-    hasUnsaved,
+    mergeVersion: localSync?.mergeVersion ?? ignoreVersion,
+    hasUnsaved: localSync?.hasUnsaved ?? noUnsaved,
     nodesRef,
     edgesRef,
     setNodes,
@@ -457,7 +633,7 @@ export const CanvasEditor = memo(function CanvasEditor({
       for (const id of ids) knownTaskIdsRef.current.add(id);
     },
     resetHistory: history.reset,
-    readOnly,
+    readOnly: !graphAdapter.supportsLocalWrites,
   });
   useEffect(() => {
     agentSyncRef.current = agentSync;
@@ -532,7 +708,7 @@ export const CanvasEditor = memo(function CanvasEditor({
   const onBeforeDelete = useCallback<OnBeforeDelete<FlowNode, CanvasEdge>>(
     async ({ nodes: doomed, edges: doomedEdges }) => {
       // 只读预览：Delete / Backspace 也不能删
-      if (readOnly) return false;
+      if (!editable) return false;
       if (confirmedDelete.current) return { nodes: doomed, edges: doomedEdges };
       const groups = doomed.filter(isGroupNode);
       if (groups.length > 0) {
@@ -545,7 +721,7 @@ export const CanvasEditor = memo(function CanvasEditor({
       if (confirmDeleteRef.current && !(await confirmDeleteRef.current(doomed))) return false;
       return { nodes: doomed, edges: doomedEdges };
     },
-    [askDeleteGroup, readOnly],
+    [askDeleteGroup, editable],
   );
   const deleteTarget = useMemo(() => {
     if (!pendingDelete) return null;
@@ -608,7 +784,6 @@ export const CanvasEditor = memo(function CanvasEditor({
     () => pruneRemoteDefaults(settings.defaultModels, remoteModels),
     [remoteModels, settings.defaultModels],
   );
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   /**
    * 双击节点预览（设计稿 6.9）：弹层状态留在这里，不进 store，免得整张画布跟着重渲染。
@@ -655,7 +830,7 @@ export const CanvasEditor = memo(function CanvasEditor({
       // 视频控制条、按钮、输入框上的双击是它们自己的事
       if ((event.target as Element).closest("button, input, textarea, a, .nodrag")) return;
       // 只读预览：只放大看，导演台 / 角色详情 / 分镜表这些能改数据的弹窗不打开
-      if (!readOnly) {
+      if (editable) {
         // 导演台双击打开编辑器，不进灯箱
         if (node.data.kind === "director") {
           openDirector(node.id, node.data);
@@ -675,7 +850,7 @@ export const CanvasEditor = memo(function CanvasEditor({
       if (collectPreviewItems([node]).length === 0) return;
       startPreview(node.id, event.currentTarget.getBoundingClientRect());
     },
-    [readOnly, startPreview],
+    [editable, startPreview],
   );
   /** 功能区的「放大」：和双击一样的效果，弹层从节点中心长出来 */
   const previewNode = useCallback(
@@ -795,7 +970,7 @@ export const CanvasEditor = memo(function CanvasEditor({
     (event: React.DragEvent) => {
       if (!isCanvasFileDrag(event)) return;
       // 只读预览：别摆出「可以放进来」的样子
-      if (readOnly) {
+      if (!editable) {
         event.dataTransfer.dropEffect = "none";
         return;
       }
@@ -803,7 +978,7 @@ export const CanvasEditor = memo(function CanvasEditor({
       event.dataTransfer.dropEffect = "copy";
       setFileOver(true);
     },
-    [readOnly],
+    [editable],
   );
   const onFileDragLeave = useCallback((event: React.DragEvent) => {
     // 只在真正离开画布时收起提示，经过子元素时的 dragleave 不算
@@ -813,7 +988,7 @@ export const CanvasEditor = memo(function CanvasEditor({
   const onFileDrop = useCallback(
     (event: React.DragEvent) => {
       setFileOver(false);
-      if (readOnly) {
+      if (!editable) {
         // 只读预览：拖进来的文件不落成节点，给一句说明，免得看着像卡了
         if (isCanvasFileDrag(event)) {
           event.preventDefault();
@@ -839,7 +1014,7 @@ export const CanvasEditor = memo(function CanvasEditor({
       beginUploadAt({ x: at.x - NEW_NODE_SIZE.width / 2, y: at.y - NEW_NODE_SIZE.height / 2 });
       void addUploadedNodes(files).then(showUploadNotice);
     },
-    [addUploadedNodes, beginUploadAt, fill, getNode, readOnly, screenToFlowPosition],
+    [addUploadedNodes, beginUploadAt, editable, fill, getNode, screenToFlowPosition],
   );
   /**
    * 粘贴来的外部内容落到画布：文件走和「上传素材」一样的流程（本地预览、上传、换正式地址），
@@ -865,14 +1040,15 @@ export const CanvasEditor = memo(function CanvasEditor({
     [addNodeAt, addUploadedNodes, beginUploadAt, viewportCenter],
   );
   useCanvasShortcuts({
-    undo: history.undo,
-    redo: history.redo,
+    undo: useCallback(() => (sessionRef.current?.commands.undo ?? history.undo)(), [history.undo]),
+    redo: useCallback(() => (sessionRef.current?.commands.redo ?? history.redo)(), [history.redo]),
     setTool,
     openShortcuts,
-    save: saveNow,
+    save: useCallback(() => (sessionRef.current?.commands.saveNow ?? saveNow)(), [saveNow]),
     group: groupShortcuts,
     paste: pasteContent,
-    readOnly,
+    onLocalViewChange: view?.onLocalViewChange,
+    readOnly: !editable,
   });
 
   // 设置里要列的模型清单：每种节点一行，内置清单后面接上自定义模型
@@ -929,11 +1105,11 @@ export const CanvasEditor = memo(function CanvasEditor({
     [getNode],
   );
 
+  const { beginTextEdit, beginSceneEdit } = graphAdapter;
   const extensions = useMemo<NodeExtensions>(
-    () => ({ toolbarExtra, toolbarVisible, readOnly }),
-    [toolbarExtra, toolbarVisible, readOnly],
+    () => ({ toolbarExtra, toolbarVisible, readOnly: !editable, beginTextEdit, beginSceneEdit }),
+    [toolbarExtra, editable, toolbarVisible, beginTextEdit, beginSceneEdit],
   );
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
   const openAssetPicker = openAssetPickerAtCenter;
   /** 对外命令：引用稳定，读的都是最新数据（getNodes 直接取 xyflow 的当前节点表） */
   const commands = useMemo<CanvasEditorCommands>(
@@ -944,8 +1120,12 @@ export const CanvasEditor = memo(function CanvasEditor({
   const api: CanvasEditorApi = {
     ...commands,
     canvasId: canvas.id,
+    graphAdapter,
+    get session() {
+      return sessionRef.current;
+    },
     title,
-    readOnly,
+    readOnly: !editable,
     rename: onRename,
     saveStatus,
     getVersion,
@@ -959,284 +1139,306 @@ export const CanvasEditor = memo(function CanvasEditor({
     addAtCenter,
     uploadAtCenter,
     openAssetPicker,
-    openSettings,
+    modelGroups,
     fill,
   };
 
   return (
     // data-tool 驱动 index.css 里的光标与命中规则
-    <CanvasReadOnlyProvider value={readOnly}>
+    <CanvasReadOnlyProvider value={!editable}>
       <CanvasIdContext.Provider value={canvas.id}>
         <CanvasEditorApiProvider value={api}>
-          <NodeExtensionsProvider value={extensions}>
-            <CanvasHistoryProvider value={history}>
-              <FillUploadProvider value={fill}>
-                <MultiSelectProvider value={multiSelected}>
-                  <OverlayGateProvider value={overlayGate.dragSelected}>
-                    <GroupUiProvider value={groupUi}>
-                      <GroupFanOutProvider value={openGroupMenu}>
-                        <NodePreviewProvider value={previewNode}>
-                          <TooltipProvider delay={400}>
-                            {/* 画布和页面停靠的侧栏（aside 插槽）并排；侧栏浮窗时盖在画布上 */}
-                            <CanvasWorkspace
-                              containerClassName={containerClassName}
-                              tool={activeTool}
-                              aside={aside}
-                              onDragOver={onFileDragOver}
-                              onDragLeave={onFileDragLeave}
-                              onDrop={onFileDrop}
-                              onPointerDownCapture={overlayGate.onPointerDownCapture}
-                            >
-                              <CanvasFlowSurface
-                                minimap={minimap}
-                                nodes={nodes}
-                                edges={edges}
-                                onNodesChange={onNodesChange}
-                                onEdgesChange={onEdgesChange}
-                                onInit={() => {
-                                  // 本机视口优先于云端视口：刷新后停在移动之后的位置
-                                  const local = userId ? loadViewport(userId, canvas.id) : null;
-                                  appliedViewportRef.current = local ?? initial.viewport;
-                                  void setViewport(appliedViewportRef.current);
-                                  hydratedRef.current = true;
-                                  if (recovery?.kind === "restored") {
-                                    // 内容来自本地草稿，云端还没有：标脏让它排上传
-                                    changed();
-                                    canvasNotice("info", "已恢复上次未同步的改动", {
-                                      id: "draft-restored",
-                                    });
-                                  }
-                                }}
-                                onMoveEnd={(_event, viewport) => {
-                                  // 恢复视口那一下不算用户移动，别把云端视口写成本机视口
-                                  if (
-                                    !hydratedRef.current ||
-                                    sameViewport(appliedViewportRef.current, viewport)
-                                  )
-                                    return;
-                                  appliedViewportRef.current = viewport;
-                                  // 只读预览不写本机视口：视口按 user + canvas 存一份，
-                                  // 在这里挪两下就把正在编辑那个标签页的位置改掉了
-                                  if (!readOnly) viewportWriter.schedule(viewport);
-                                }}
-                                onNodeDragStart={
-                                  readOnly
-                                    ? undefined
-                                    : (event, node, dragged) => {
-                                        overlayGate.onNodeDragStart(event, node, dragged);
-                                        groupDrag.onNodeDragStart(event, node, dragged);
-                                        alignDragStart(event, node, dragged);
+          <CanvasSessionRegistrationProvider value={registerSession}>
+            <CanvasSessionHost host={sessionHost}>
+              <NodeExtensionsProvider value={extensions}>
+                <CanvasHistoryProvider value={history}>
+                  <FillUploadProvider value={fill}>
+                    <MultiSelectProvider value={multiSelected}>
+                      <OverlayGateProvider value={overlayGate.dragSelected}>
+                        <GroupUiProvider value={groupUi}>
+                          <GroupFanOutProvider value={openGroupMenu}>
+                            <NodePreviewProvider value={previewNode}>
+                              <TooltipProvider delay={400}>
+                                {/* 画布和页面停靠的侧栏（aside 插槽）并排；侧栏浮窗时盖在画布上 */}
+                                <CanvasWorkspace
+                                  containerClassName={containerClassName}
+                                  tool={activeTool}
+                                  aside={aside ?? <CanvasWorkbenchSidePanel />}
+                                  onDragOver={onFileDragOver}
+                                  onDragLeave={onFileDragLeave}
+                                  onDrop={onFileDrop}
+                                  onPointerDownCapture={overlayGate.onPointerDownCapture}
+                                >
+                                  <CanvasFlowSurface
+                                    minimap={minimap}
+                                    onMiniMapInteraction={view?.onLocalViewChange}
+                                    nodes={nodes}
+                                    edges={edges}
+                                    onlyRenderVisibleElements={
+                                      graphAdapter.virtualizeLargeGraph && nodes.length >= 200
+                                    }
+                                    onNodesChange={onNodesChange}
+                                    onEdgesChange={onEdgesChange}
+                                    onInit={() => {
+                                      // 本机视口优先于云端视口：刷新后停在移动之后的位置
+                                      const local = userId ? loadViewport(userId, canvas.id) : null;
+                                      appliedViewportRef.current = local ?? initial.viewport;
+                                      void setViewport(appliedViewportRef.current);
+                                      hydratedRef.current = true;
+                                      if (recovery?.kind === "restored") {
+                                        // 内容来自本地草稿，云端还没有：标脏让它排上传
+                                        changed();
+                                        canvasNotice("info", "已恢复上次未同步的改动", {
+                                          id: "draft-restored",
+                                        });
                                       }
-                                }
-                                onNodeDrag={readOnly ? undefined : groupDrag.onNodeDrag}
-                                onNodeDragStop={readOnly ? undefined : onNodeDragStop}
-                                onNodeClick={onNodeClick}
-                                onBeforeDelete={onBeforeDelete}
-                                onConnect={readOnly ? undefined : onConnect}
-                                isValidConnection={isValidConnection}
-                                onConnectEnd={readOnly ? undefined : onConnectEnd}
-                                // 抓手模式下双击也只是拖画布的一部分，别在松手后冒出添加菜单
-                                onMouseDown={isPanning || readOnly ? undefined : onPaneMouseDown}
-                                onDoubleClick={isPanning || readOnly ? undefined : onDoubleClick}
-                                onNodeDoubleClick={isPanning ? undefined : onNodeDoubleClick}
-                                // 只读预览里没有能删的东西，Delete / Backspace 直接不接管
-                                deleteKeyCode={readOnly ? null : undefined}
-                                // 箭头：左键框选，画布只让中键拖；抓手：左键即拖画布，节点不可拖。
-                                // 只读预览没有框选，左键直接拖画布，看长图更顺手
-                                panOnDrag={readOnly || isPanning ? true : [1]}
-                                selectionOnDrag={!isPanning && !readOnly}
-                                // 框选相交即选中，不要求完整包住
-                                selectionMode={SelectionMode.Partial}
-                                // 抓手是纯粹的画布模式：节点不能拖、不能选，也拉不出连线；只读同理
-                                nodesDraggable={!isPanning && !readOnly}
-                                nodesConnectable={!isPanning && !readOnly}
-                                elementsSelectable={!isPanning && !readOnly}
-                              >
-                                <AlignGuidesLayer />
-                                {/* 多选工具条上的打组 / 引用生成都要写画布 */}
-                                {!readOnly && (
-                                  <SelectionToolbar
-                                    onFanOut={openGroupMenu}
-                                    onGroup={groupSelected}
+                                    }}
+                                    onMoveStart={(event) => {
+                                      if (event) view?.onLocalViewChange();
+                                    }}
+                                    onMoveEnd={(_event, viewport) => {
+                                      // 恢复视口那一下不算用户移动，别把云端视口写成本机视口
+                                      if (
+                                        !hydratedRef.current ||
+                                        sameViewport(appliedViewportRef.current, viewport)
+                                      )
+                                        return;
+                                      appliedViewportRef.current = viewport;
+                                      // 只读预览不写本机视口：视口按 user + canvas 存一份，
+                                      // 在这里挪两下就把正在编辑那个标签页的位置改掉了
+                                      if (editable && !view?.isFollowing())
+                                        viewportWriter.schedule(viewport);
+                                    }}
+                                    onNodeDragStart={
+                                      !editable
+                                        ? undefined
+                                        : (event, node, dragged) => {
+                                            overlayGate.onNodeDragStart(event, node, dragged);
+                                            groupDrag.onNodeDragStart(event, node, dragged);
+                                            alignDragStart(event, node, dragged);
+                                          }
+                                    }
+                                    onNodeDrag={editable ? groupDrag.onNodeDrag : undefined}
+                                    onNodeDragStop={editable ? onNodeDragStop : undefined}
+                                    onNodeClick={onNodeClick}
+                                    onBeforeDelete={onBeforeDelete}
+                                    onConnect={editable ? onConnect : undefined}
+                                    isValidConnection={isValidConnection}
+                                    onConnectEnd={editable ? onConnectEnd : undefined}
+                                    // 抓手模式下双击也只是拖画布的一部分，别在松手后冒出添加菜单
+                                    onMouseDown={
+                                      isPanning || !editable ? undefined : onPaneMouseDown
+                                    }
+                                    onDoubleClick={
+                                      isPanning || !editable ? undefined : onDoubleClick
+                                    }
+                                    onNodeDoubleClick={isPanning ? undefined : onNodeDoubleClick}
+                                    // 只读预览里没有能删的东西，Delete / Backspace 直接不接管
+                                    deleteKeyCode={!editable ? null : undefined}
+                                    // 箭头：左键框选，画布只让中键拖；抓手：左键即拖画布，节点不可拖。
+                                    // 只读预览没有框选，左键直接拖画布，看长图更顺手
+                                    panOnDrag={!editable || isPanning ? true : [1]}
+                                    selectionOnDrag={!isPanning && editable}
+                                    // 框选相交即选中，不要求完整包住
+                                    selectionMode={SelectionMode.Partial}
+                                    // 抓手是纯粹的画布模式：节点不能拖、不能选，也拉不出连线；只读同理
+                                    nodesDraggable={!isPanning && editable}
+                                    nodesConnectable={!isPanning && editable}
+                                    elementsSelectable={!isPanning && editable}
+                                  >
+                                    <AlignGuidesLayer />
+                                    {/* 多选工具条上的打组 / 引用生成都要写画布 */}
+                                    {editable && (
+                                      <SelectionToolbar
+                                        onFanOut={openGroupMenu}
+                                        onGroup={groupSelected}
+                                      />
+                                    )}
+                                  </CanvasFlowSurface>
+
+                                  {!isPanning && pending && menu && (
+                                    <PendingConnectionLine
+                                      from={pending.fromScreen}
+                                      fromPosition={pending.fromPosition}
+                                      to={menu.screen}
+                                    />
+                                  )}
+                                  {!isPanning && pendingGroup && menu && (
+                                    <PendingFanLines froms={pendingGroup.froms} to={menu.screen} />
+                                  )}
+
+                                  <input
+                                    ref={uploadInputRef}
+                                    type="file"
+                                    accept={UPLOAD_ACCEPT}
+                                    multiple
+                                    className="sr-only"
+                                    aria-hidden
+                                    tabIndex={-1}
+                                    onChange={(event) => {
+                                      const files = Array.from(event.target.files ?? []);
+                                      // 同一批文件连着选两次也得有反应，所以选完就把值清掉
+                                      event.target.value = "";
+                                      if (files.length)
+                                        void addUploadedNodes(files).then(showUploadNotice);
+                                    }}
                                   />
-                                )}
-                              </CanvasFlowSurface>
 
-                              {!isPanning && pending && menu && (
-                                <PendingConnectionLine
-                                  from={pending.fromScreen}
-                                  fromPosition={pending.fromPosition}
-                                  to={menu.screen}
-                                />
-                              )}
-                              {!isPanning && pendingGroup && menu && (
-                                <PendingFanLines froms={pendingGroup.froms} to={menu.screen} />
-                              )}
+                                  {fileOver && (
+                                    <div
+                                      aria-hidden
+                                      className="ring-primary/70 bg-primary/5 pointer-events-none absolute inset-2 z-40 rounded-3xl ring-2 ring-inset"
+                                    />
+                                  )}
+                                  {overlay}
+                                  <CanvasWorkbenchOverlay />
+                                  {!editable && onTakeover && (
+                                    <ReadOnlyBanner
+                                      takeoverState={takeoverState}
+                                      onTakeover={onTakeover}
+                                    />
+                                  )}
+                                  <NodeHistoryDialog />
+                                  <DirectorHost />
+                                  <StoryboardSplitSync />
+                                  <MediaLightbox
+                                    items={liveItems ?? lastItems}
+                                    target={preview}
+                                    onActiveChange={changePreview}
+                                    onLocate={locatePreview}
+                                    onClose={closePreview}
+                                  />
+                                  <GroupDeleteDialog
+                                    target={deleteTarget}
+                                    onConfirm={confirmDeleteGroup}
+                                    onCancel={() => setPendingDelete(null)}
+                                  />
+                                  <ConflictDialog
+                                    open={conflict !== null || draftConflict !== null}
+                                    onLoadLatest={() => {
+                                      if (draftConflict) {
+                                        // 打开时的冲突：当前编辑器本来就是云端最新，丢掉草稿即可
+                                        discardDraft();
+                                        setDraftConflict(null);
+                                        return;
+                                      }
+                                      if (!conflict) return;
+                                      localSync?.dismissConflict();
+                                      onConflict(conflict);
+                                    }}
+                                    onSaveAsCopy={async () => {
+                                      if (!localSync || (!conflict && !draftConflict)) return;
+                                      const graph = draftConflict ?? getGraph();
+                                      if (!graph) return;
+                                      try {
+                                        const copy = await localSync.saveCopy(
+                                          `${title} 副本`,
+                                          graph,
+                                        );
+                                        const openPath = copyOpenPath
+                                          ? copyOpenPath(copy.id)
+                                          : `/canvas/${copy.id}`;
+                                        canvasNotice("success", `已另存为「${copy.title}」`, {
+                                          id: "save-as-copy",
+                                          action: openPath
+                                            ? { label: "打开", onClick: () => navigate(openPath) }
+                                            : undefined,
+                                        });
+                                      } catch {
+                                        canvasNotice("error", "另存失败，请稍后重试", {
+                                          id: "save-as-failed",
+                                        });
+                                        return;
+                                      }
+                                      if (draftConflict) {
+                                        discardDraft();
+                                        setDraftConflict(null);
+                                        return;
+                                      }
+                                      if (!conflict) return;
+                                      localSync?.dismissConflict();
+                                      onConflict(conflict);
+                                    }}
+                                  />
 
-                              <input
-                                ref={uploadInputRef}
-                                type="file"
-                                accept={UPLOAD_ACCEPT}
-                                multiple
-                                className="sr-only"
-                                aria-hidden
-                                tabIndex={-1}
-                                onChange={(event) => {
-                                  const files = Array.from(event.target.files ?? []);
-                                  // 同一批文件连着选两次也得有反应，所以选完就把值清掉
-                                  event.target.value = "";
-                                  if (files.length)
-                                    void addUploadedNodes(files).then(showUploadNotice);
-                                }}
-                              />
+                                  <AddNodeMenu
+                                    position={isPanning ? null : (menu?.screen ?? null)}
+                                    label={
+                                      pendingGroup
+                                        ? `引用选中的 ${pendingGroup.nodeIds.length} 个节点生成`
+                                        : pending
+                                          ? "引用该节点生成"
+                                          : "添加节点"
+                                    }
+                                    items={menuItems}
+                                    onClose={closeMenu}
+                                    onSelect={(value) => {
+                                      // 上传得先知道文件是什么才知道建哪种节点，落点先记下，节点等选完再建
+                                      if (value === UPLOAD_ACTION) {
+                                        beginUpload();
+                                        uploadInputRef.current?.click();
+                                        return;
+                                      }
 
-                              {fileOver && (
-                                <div
-                                  aria-hidden
-                                  className="ring-primary/70 bg-primary/5 pointer-events-none absolute inset-2 z-40 rounded-3xl ring-2 ring-inset"
-                                />
-                              )}
-                              {overlay}
-                              {readOnly && onTakeover && (
-                                <ReadOnlyBanner
-                                  takeoverState={takeoverState}
-                                  onTakeover={onTakeover}
-                                />
-                              )}
-                              <SettingsDialog
-                                open={settingsOpen}
-                                onOpenChange={setSettingsOpen}
-                                modelGroups={modelGroups}
-                              />
-                              <NodeHistoryDialog />
-                              <DirectorHost />
-                              <StoryboardSplitSync />
-                              <MediaLightbox
-                                items={liveItems ?? lastItems}
-                                target={preview}
-                                onActiveChange={changePreview}
-                                onLocate={locatePreview}
-                                onClose={closePreview}
-                              />
-                              <GroupDeleteDialog
-                                target={deleteTarget}
-                                onConfirm={confirmDeleteGroup}
-                                onCancel={() => setPendingDelete(null)}
-                              />
-                              <ConflictDialog
-                                open={conflict !== null || draftConflict !== null}
-                                onLoadLatest={() => {
-                                  if (draftConflict) {
-                                    // 打开时的冲突：当前编辑器本来就是云端最新，丢掉草稿即可
-                                    discardDraft();
-                                    setDraftConflict(null);
-                                    return;
-                                  }
-                                  if (!conflict) return;
-                                  dismissConflict();
-                                  onConflict(conflict);
-                                }}
-                                onSaveAsCopy={async () => {
-                                  if (!conflict && !draftConflict) return;
-                                  const graph = draftConflict ?? getGraph();
-                                  if (!graph) return;
-                                  try {
-                                    const copy = await createCanvas({
-                                      title: `${title} 副本`,
-                                      graph,
-                                    });
-                                    const openPath = copyOpenPath
-                                      ? copyOpenPath(copy.id)
-                                      : `/canvas/${copy.id}`;
-                                    canvasNotice("success", `已另存为「${copy.title}」`, {
-                                      id: "save-as-copy",
-                                      action: openPath
-                                        ? { label: "打开", onClick: () => navigate(openPath) }
-                                        : undefined,
-                                    });
-                                  } catch {
-                                    canvasNotice("error", "另存失败，请稍后重试", {
-                                      id: "save-as-failed",
-                                    });
-                                    return;
-                                  }
-                                  if (draftConflict) {
-                                    discardDraft();
-                                    setDraftConflict(null);
-                                    return;
-                                  }
-                                  if (!conflict) return;
-                                  dismissConflict();
-                                  onConflict(conflict);
-                                }}
-                              />
+                                      // 从资产库添加：落点是菜单位置；不连线，只建节点
+                                      if (value === ASSET_LIBRARY_ACTION) {
+                                        if (menu) setAssetPicker({ origin: menu.flow });
+                                        closeMenu();
+                                        return;
+                                      }
 
-                              <AddNodeMenu
-                                position={isPanning ? null : (menu?.screen ?? null)}
-                                label={
-                                  pendingGroup
-                                    ? `引用选中的 ${pendingGroup.nodeIds.length} 个节点生成`
-                                    : pending
-                                      ? "引用该节点生成"
-                                      : "添加节点"
-                                }
-                                items={menuItems}
-                                onClose={closeMenu}
-                                onSelect={(value) => {
-                                  // 上传得先知道文件是什么才知道建哪种节点，落点先记下，节点等选完再建
-                                  if (value === UPLOAD_ACTION) {
-                                    beginUpload();
-                                    uploadInputRef.current?.click();
-                                    return;
-                                  }
-
-                                  // 从资产库添加：落点是菜单位置；不连线，只建节点
-                                  if (value === ASSET_LIBRARY_ACTION) {
-                                    if (menu) setAssetPicker({ origin: menu.flow });
-                                    closeMenu();
-                                    return;
-                                  }
-
-                                  addNode(value as NodeKind);
-                                }}
-                              />
-                              <AssetPickerDialog
-                                open={assetPicker !== null}
-                                onOpenChange={(open) => !open && setAssetPicker(null)}
-                                withOfficialVoices
-                                onConfirm={(assets) => {
-                                  if (assetPicker) addAssetNodes(assets, assetPicker.origin);
-                                }}
-                              />
-                              <AssetPickerDialog
-                                open={fillPicker.open}
-                                onOpenChange={(open) =>
-                                  !open && setFillPicker((state) => ({ ...state, open: false }))
-                                }
-                                kind={fillPicker.kind}
-                                limit={1}
-                                withHumans={fillPicker.character && fillPicker.kind === "image"}
-                                withOfficialVoices={fillPicker.kind === "audio"}
-                                confirmLabel={fillPicker.replace ? "替换主图" : "放进节点"}
-                                onConfirm={(assets) => {
-                                  if (!assets[0]) return;
-                                  if (fillPicker.replace)
-                                    fill.replaceAsset(fillPicker.id, assets[0]);
-                                  else fill.fillAsset(fillPicker.id, assets[0]);
-                                }}
-                              />
-                            </CanvasWorkspace>
-                          </TooltipProvider>
-                        </NodePreviewProvider>
-                      </GroupFanOutProvider>
-                    </GroupUiProvider>
-                  </OverlayGateProvider>
-                </MultiSelectProvider>
-              </FillUploadProvider>
-            </CanvasHistoryProvider>
-          </NodeExtensionsProvider>
+                                      addNode(value as NodeKind);
+                                    }}
+                                  />
+                                  <AssetPickerDialog
+                                    open={assetPicker !== null}
+                                    onOpenChange={(open) => !open && setAssetPicker(null)}
+                                    withOfficialVoices
+                                    onConfirm={(assets) => {
+                                      if (assetPicker) addAssetNodes(assets, assetPicker.origin);
+                                    }}
+                                  />
+                                  <AssetPickerDialog
+                                    open={fillPicker.open}
+                                    onOpenChange={(open) =>
+                                      !open && setFillPicker((state) => ({ ...state, open: false }))
+                                    }
+                                    kind={fillPicker.kind}
+                                    limit={1}
+                                    withHumans={fillPicker.character && fillPicker.kind === "image"}
+                                    withOfficialVoices={fillPicker.kind === "audio"}
+                                    confirmLabel={fillPicker.replace ? "替换主图" : "放进节点"}
+                                    onConfirm={(assets) => {
+                                      if (!assets[0]) return;
+                                      if (fillPicker.replace)
+                                        fill.replaceAsset(fillPicker.id, assets[0]);
+                                      else fill.fillAsset(fillPicker.id, assets[0]);
+                                    }}
+                                  />
+                                </CanvasWorkspace>
+                              </TooltipProvider>
+                            </NodePreviewProvider>
+                          </GroupFanOutProvider>
+                        </GroupUiProvider>
+                      </OverlayGateProvider>
+                    </MultiSelectProvider>
+                  </FillUploadProvider>
+                </CanvasHistoryProvider>
+              </NodeExtensionsProvider>
+            </CanvasSessionHost>
+          </CanvasSessionRegistrationProvider>
         </CanvasEditorApiProvider>
       </CanvasIdContext.Provider>
     </CanvasReadOnlyProvider>
   );
 });
+
+function CanvasSessionHost({
+  host,
+  children,
+}: {
+  host?: ReactElement<{ children?: ReactNode }>;
+  children: ReactNode;
+}) {
+  return host ? cloneElement(host, { children }) : children;
+}

@@ -1,5 +1,6 @@
 import { useSharedWorkspace } from "@/hooks/use-shared-workspace";
 import { useEffect, useRef, useState } from "react";
+import { ScriptCanvas } from "./script-canvas";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { BookOpen, Loader2, Lock } from "lucide-react";
 import { toast } from "sonner";
@@ -60,7 +61,15 @@ function TocItem({
  * 一集的剧本：读单集（含正文）、锁定只读、自动保存。
  * 还没有剧本（规划只出目录）时显示空状态：「这一集还没有剧本」+「生成剧本」，以及梗概、钩子、悬念。
  */
-function EpisodeDoc({ no, onGenerate }: { no: number; onGenerate: (no: number) => void }) {
+export function EpisodeDoc({
+  no,
+  onGenerate,
+  sceneId,
+}: {
+  no: number;
+  onGenerate?: (no: number) => void;
+  sceneId?: string;
+}) {
   const shared = useSharedWorkspace();
   const { drama, applyEpisode, reportSave } = useWorkspace();
   const summary = drama.episodes.find((ep) => ep.no === no);
@@ -90,6 +99,7 @@ function EpisodeDoc({ no, onGenerate }: { no: number; onGenerate: (no: number) =
       applyEpisode(no, { revision: saved, scriptStatus: hasContent ? "ready" : "empty" });
     },
     !shared,
+    revision,
   );
 
   /** 点场次目录：滚到对应的场次（减弱动态时直接跳） */
@@ -118,6 +128,10 @@ function EpisodeDoc({ no, onGenerate }: { no: number; onGenerate: (no: number) =
     };
   }, [drama.id, no, revision, scriptStatus, shared]);
 
+  const initialScene = editor.scenes.find((sc) => sceneId && sc.id === sceneId)?.key;
+  useEffect(() => {
+    if (initialScene) jumpTo(initialScene);
+  }, [initialScene]);
   if (!summary) return null;
   const empty = showEmptyScript(summary, episode?.scriptMd ?? "");
   /**
@@ -269,7 +283,7 @@ function EpisodeDoc({ no, onGenerate }: { no: number; onGenerate: (no: number) =
         ) : empty ? (
           <EmptyScript
             episode={summary}
-            onGenerate={() => onGenerate(no)}
+            onGenerate={() => onGenerate?.(no)}
             onSaveMeta={shared ? undefined : saveMeta}
           />
         ) : shared ? (
@@ -464,11 +478,13 @@ export function ScriptArea({
   onBreakdownOpen: () => void;
 }) {
   const shared = useSharedWorkspace();
-  const { drama } = useWorkspace();
+  const { drama, save } = useWorkspace();
   const { analyzing, showAnalyzing } = useAnalyzing();
   /** 写剧本弹窗：从浮条打开用默认选择，从某一集的空状态打开预选这一集 */
   const [scripts, setScripts] = useState<{ open: boolean; initial?: number[] }>({ open: false });
 
+  const [canvas, setCanvas] = useState(false);
+  if (canvas) return <ScriptCanvas ep={ep} doc={doc} onBack={() => setCanvas(false)} />;
   return (
     <div className="flex h-full min-h-0">
       <ScriptsDialog
@@ -476,7 +492,17 @@ export function ScriptArea({
         initial={scripts.initial}
         onOpenChange={(open) => setScripts((prev) => ({ ...prev, open }))}
       />
-      <div className="relative min-w-0 flex-1">
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        <div className="border-border flex justify-end border-b px-4 py-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={save === "saving" || save === "conflict" || save === "error"}
+            onClick={() => setCanvas(true)}
+          >
+            在画布中查看
+          </Button>
+        </div>
         {/* 纵向排开：剧本编辑器占满剩余高度自己滚，其他页面照常整页滚 */}
         <div className="flex h-full flex-col overflow-y-auto">
           {drama.status === "failed" && !analyzing && (

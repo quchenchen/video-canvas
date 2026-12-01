@@ -1,3 +1,17 @@
+import { GLASS_POPUP } from "@/components/admin-ui/glass";
+
+/** 模型和技能选择面板共用材质，筛选控件固定在列表上方。 */
+export const AGENT_PICKER_PANEL =
+  GLASS_POPUP +
+  " w-[min(352px,calc(100vw-24px))] gap-0 overflow-hidden rounded-2xl p-0 [corner-shape:squircle]";
+
+export const AGENT_PICKER_HEADER = "border-chrome-border shrink-0 border-b px-3.5 py-3";
+
+export const AGENT_PICKER_LIST = "agent-scroll min-h-0 flex-1 space-y-0.5 px-2 py-2";
+
+export const AGENT_PICKER_ROW =
+  "hover:bg-chrome-hover focus-visible:ring-node-ring/60 flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset";
+
 /**
  * 浮窗里弹层的统一外观（设计稿 6.8「视觉精修」）：大圆角、chrome 描边、顶部 1px 内高光、柔和投影。
  * 用 Tailwind 可组合的 ring / shadow / inset-shadow，不和 PopoverContent 自带的 ring 打架。

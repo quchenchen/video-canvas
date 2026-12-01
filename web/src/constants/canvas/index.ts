@@ -15,12 +15,13 @@ export const DOWNSTREAM_KINDS: Record<NodeKind, NodeKind[]> = {
   // 文本节点是手写内容，没有输入口：不接上游，也就没有哪种节点能连进它
   script: ["image", "video", "audio", "storyboard"],
   // 图片接音频节点：音频模型在后台开了图片参考时才真正连得上，由 canLinkNodes 按模型能力把关
-  image: ["image", "video", "audio"],
-  // 视频能再生视频
-  video: ["video"],
-  audio: ["video"],
+  image: ["image", "video", "audio", "cut"],
+  // 视频能再生视频，也能连进剪辑节点
+  video: ["video", "cut"],
+  audio: ["video", "cut"],
   // 导演台不接上游、也不能直接当参考：要先导出成视频 / 图片节点
   director: [],
+  cut: ["video", "cut"],
   // 角色卡把形象当参考图、声音当参考音频：只能往生图 / 生视频连，不接音频、文本、导演台
   character: ["image", "video"],
   // 分镜表只接剧本（文本）；能连到图片、视频：按行生成时由程序建线，也允许手动拉线。
@@ -61,8 +62,8 @@ export const BACKGROUND_VARIANTS: Record<Exclude<CanvasBackground, "none">, Back
  */
 export const BACKGROUND_DOT_SIZE = 2;
 
-/** 缩放低于这个值就不画点阵：点距太小，点会挨成一片灰 */
-export const BACKGROUND_DOT_MIN_ZOOM = 0.5;
+/** 点阵的最小屏幕点距（像素），缩小时逐级抽稀以免点阵糊成一片。 */
+export const BACKGROUND_DOT_MIN_GAP = 10;
 
 /** 演示用的出图耗时，同时交给 GridReveal 当进度爬升的预估时长 */
 export const IMAGE_ESTIMATED_DURATION = 3200;

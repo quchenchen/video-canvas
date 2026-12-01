@@ -115,6 +115,7 @@ const SAFE = new Set([
   "admin_plugin_check",
   "admin_request_secret",
   "admin_test_run",
+  "admin_preview_test_run",
   "admin_list_models",
   "admin_get_model",
   "admin_list_channels",

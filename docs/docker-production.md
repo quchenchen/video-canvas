@@ -78,6 +78,12 @@ docker compose --profile updater up -d    # 启动 updater
 - 升级时 updater 自己不会被重建；要升级 updater 本身，在部署目录再执行一次 `docker compose --profile updater up -d`。
 - 停用：`docker compose --profile updater rm -sf updater`。
 
+### 画布实时协作（内测）
+
+站点默认允许开启实时协作。后台一键升级到支持此默认值的版本后，画布所有者可以从画布菜单逐张开启。
+
+在部署目录的 `.env` 设置 `APP_CANVAS_COLLABORATION_ENABLED=false` 并执行 `docker compose up -d backend`，可停止开启更多画布。已开启的画布仍可协同编辑。要结束某张画布的协作，由所有者选择「关闭协作」，系统按最后确认版本恢复个人编辑，已有共享成员仍可查看。
+
 ### Agent 服务
 
 画布 Agent 是独立的常驻服务（`agent` 容器，镜像 `video-canvas-agent`，Pi Durable + SQLite），**默认随 Compose 一起启动**：

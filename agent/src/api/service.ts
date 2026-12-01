@@ -6,6 +6,7 @@
  * 所有 id 参数都是十进制字符串；路径里的编码串由 HTTP 层先解码。
  */
 import type { AttachmentCheck } from "../attachments.ts";
+import type { CollaborationEpoch } from "../collaboration-epoch.ts";
 import type { AgentEngine, ApprovalView, WatchBatchView } from "../engine/engine.ts";
 import { fromPlatform } from "../engine/engine.ts";
 import { AgentError, Err } from "../engine/errors.ts";
@@ -64,6 +65,7 @@ export interface StartRunRequest {
   selection?: string[];
   viewport?: unknown;
   budget_credits?: number | null;
+  collaboration_epoch?: CollaborationEpoch;
   agent_model_key?: string;
   /** 图片附件：只带素材 id，归属、格式、大小由 Go 校验 */
   attachments?: Array<{ asset_id: string }>;
@@ -196,9 +198,8 @@ export class AgentApiService {
 
   /** 删除会话（软删除）。这个会话正占着画布时不允许，免得 Agent 往一个看不见的会话里继续写 */
   async deleteSession(userId: string, sessionId: string): Promise<void> {
-    const sess = this.#session(userId, sessionId);
-    const active = this.#o.store.activeRun(sess.canvasId, userId);
-    if (active && active.sessionId === sessionId) throw Err.runActive();
+    this.#session(userId, sessionId);
+    if (this.#o.store.hasActiveSessionRun(sessionId)) throw Err.runActive();
     await this.#o.engine.cancelWatches(userId, sessionId).catch(() => {}); // 后台等待的监听任务一并收掉
     this.#o.store.deleteSession(userId, sessionId);
   }
@@ -306,8 +307,12 @@ export class AgentApiService {
             this.#o.platform.checkMessage(userId, sess.canvasId, message, req.selection ?? []),
           );
     const modelKey = await this.#pickModel(req.agent_model_key || sess.modelKey);
-    const attachments =
-      sess.mode === "admin" ? [] : await this.#checkAttachments(userId, req.attachments, modelKey);
+    const attachments = await this.#checkAttachments(
+      userId,
+      req.attachments,
+      modelKey,
+      sess.mode === "admin",
+    );
     const run = await this.#o.engine.startRun({
       userId,
       sessionId,
@@ -317,6 +322,7 @@ export class AgentApiService {
       selection,
       attachments,
       budgetCredits: req.budget_credits ?? 0,
+      collaborationEpoch: req.collaboration_epoch,
       pageContext: sess.mode === "admin" ? req.page_context : undefined,
     });
     return runView(this.#o.codec, run);
@@ -331,17 +337,15 @@ export class AgentApiService {
     const run = this.#run(userId, runId);
     const msg = message.trim();
     if (!msg) throw Err.invalidParams("消息不能为空");
-    if (run.status !== "running") throw Err.state();
+    if (run.status !== "running" && run.status !== "waiting_approval") throw Err.state();
     if (run.mode !== "admin")
       await this.#platform(() => this.#o.platform.checkMessage(userId, run.canvasId, msg, []));
-    const checked =
-      run.mode === "admin"
-        ? []
-        : await this.#checkAttachments(
-            userId,
-            attachments,
-            this.#session(userId, run.sessionId).modelKey,
-          );
+    const checked = await this.#checkAttachments(
+      userId,
+      attachments,
+      this.#session(userId, run.sessionId).modelKey,
+      run.mode === "admin",
+    );
     await this.#o.engine.interject(userId, runId, msg, checked);
   }
 
@@ -376,6 +380,7 @@ export class AgentApiService {
         canvas_id: run.canvasId,
         mode: run.mode,
         model_key: sess.modelKey,
+        ...(run.collaborationEpoch && { collaboration_epoch: run.collaborationEpoch }),
       }),
     );
     if (res.revision !== 0) {
@@ -502,10 +507,13 @@ export class AgentApiService {
     userId: string,
     raw: unknown,
     modelKey: string,
+    imagesOnly: boolean,
   ): Promise<AttachmentCheck[]> {
     if (raw === undefined || raw === null) return [];
     if (!Array.isArray(raw)) throw Err.invalidParams("附件格式不对");
     if (raw.length === 0) return [];
+    if (imagesOnly && raw.length > MAX_ATTACHMENTS)
+      throw Err.invalidParams(`一条消息最多 ${MAX_ATTACHMENTS} 张图片`);
     if (raw.length > MAX_ATTACHMENTS + MAX_DOCUMENTS)
       throw Err.invalidParams(
         `一条消息最多 ${MAX_ATTACHMENTS} 张图片和 ${MAX_DOCUMENTS} 个文本文件`,
@@ -517,6 +525,8 @@ export class AgentApiService {
     );
     if (ids.some((id) => !id || id.length > 32)) throw Err.invalidParams("附件格式不对");
     const checked = await this.#platform(() => this.#o.platform.checkAttachments(userId, ids));
+    if (imagesOnly && checked.some((a) => a.kind === "document"))
+      throw Err.invalidParams("后台助手只支持图片附件");
     if (checked.some((a) => a.kind !== "document")) {
       const model = (await this.models()).find((m) => m.key === modelKey);
       if (!model?.vision) throw Err.invalidParams("当前模型不能看图，换一个能看图的模型或移除图片");

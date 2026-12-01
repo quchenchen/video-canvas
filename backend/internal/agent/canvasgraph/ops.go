@@ -27,6 +27,7 @@ const (
 	KindImage     = "image"     // 图片
 	KindVideo     = "video"     // 视频
 	KindAudio     = "audio"     // 音频
+	KindCut       = "cut"       // 剪辑节点：最近一次导出提供视频参考
 	KindCharacter = "character" // 角色卡（数据内嵌在 data.character）：生成、参考、连线按图片节点处理；短剧里的由拆解创建
 	// KindDirector 是导演台（3D 摆位与运镜预演）：只在画布上手动建，Agent 能读到但不能建、不能改、不能连线。
 	KindDirector = "director"

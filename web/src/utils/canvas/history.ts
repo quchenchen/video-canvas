@@ -81,6 +81,7 @@ export function contentKey({ nodes }: HistorySnapshot) {
             node.data.paramAssets,
             node.data.character,
             node.data.storyboard,
+            node.data.timeline,
           ],
     ),
   );

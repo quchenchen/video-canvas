@@ -1,10 +1,15 @@
+import type { CanvasVersion } from "@/utils/canvas/collaboration-version";
+
 import { createContext, useContext } from "react";
 
 import type { CanvasTool } from "@/components/canvas";
-import type { SaveStatus } from "@/hooks/use-canvas-persistence";
+import type { SaveStatus } from "@/utils/canvas/save-status";
 import type { CanvasHistory } from "@/hooks/use-canvas-history";
 import type { FillUploadActions } from "@/hooks/use-fill-upload";
 import type { FlowNode, NodeKind } from "@/types";
+import type { SettingModelGroup } from "@/components/setting";
+import type { CanvasGraphAdapter } from "./graph-adapter";
+import type { CanvasSession } from "@/components/canvas-workbench/canvas-session";
 
 /**
  * 编辑器对外的命令。引用稳定，读的永远是画布当前的数据，不另存一份。
@@ -29,6 +34,9 @@ export type CanvasEditorCommands = {
  */
 export type CanvasEditorApi = CanvasEditorCommands & {
   canvasId: string;
+  graphAdapter: CanvasGraphAdapter;
+  /** 当前工作台会话，由 CanvasEditor 的会话宿主注册；嵌入式编辑器可以为空。 */
+  session?: CanvasSession | null;
   title: string;
   /**
    * 只能看、不能改。另一标签页正拿着编辑锁时是这个状态：
@@ -36,9 +44,9 @@ export type CanvasEditorApi = CanvasEditorCommands & {
    */
   readOnly: boolean;
   /** 改名并保存；失败会自己回滚并提示 */
-  rename: (next: string) => void;
+  rename: (next: string) => Promise<boolean>;
   saveStatus: SaveStatus;
-  getVersion: () => number;
+  getVersion: () => CanvasVersion;
   /** 立刻保存；返回是否保存成功 */
   saveNow: () => Promise<boolean>;
   /** 当前的全部节点（含组）；拖动时每帧都是新数组 */
@@ -54,8 +62,7 @@ export type CanvasEditorApi = CanvasEditorCommands & {
   uploadAtCenter: () => void;
   /** 打开资产库弹框，引入的素材落在视口中心 */
   openAssetPicker: () => void;
-  /** 打开设置弹窗（里面按节点种类列出模型清单） */
-  openSettings: () => void;
+  modelGroups: readonly SettingModelGroup[];
   /** 往空节点里放素材（上传 / 素材库）、按文件新建并放好的节点 */
   fill: FillUploadActions;
 };

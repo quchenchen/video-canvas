@@ -1,3 +1,6 @@
+import type { EditorTimeline } from "@/components/timeline-editor/types";
+import type { CanvasVersion } from "@/utils/canvas/collaboration-version";
+
 import type { HandleType, Node, Position, XYPosition } from "@xyflow/react";
 
 import type { AnimatedSvgEdge, MediaType, NodeMediaType, NodeStatus } from "@/components/canvas";
@@ -46,6 +49,8 @@ export type CanvasNodeData = {
   errorTaskRef?: string | null;
   /** 视频生成任务 id（后端 id 是数字，这里统一存字符串）；status 为 running 时靠它对账回填 */
   taskId?: string;
+  /** 协作房间使用任务启动时的版本匹配公开进度。 */
+  generationRevision?: CanvasVersion | null;
   /**
    * 本节点进行中的任务 id 集合：一次提交了 ≥2 个任务（生成数量 N）才有，都绑在这个节点上。
    * 任务到达终态时回填把它移出，空了就删掉这个字段；taskId 是其中第一个，保持原语义。
@@ -56,6 +61,9 @@ export type CanvasNodeData = {
    * 任务 node_id 是 voice:{节点id}；成功时回填把音频绑成角色的声音并删掉这个字段，失败时留着让详情页显示原因和重试。
    */
   voiceTaskId?: string;
+  voiceError?: string;
+  storyboardSplitRunning?: boolean;
+  characterImageTaskId?: string;
   /**
    * 角色卡点「生成（含音色）」后记下的这次形象任务 id：这些任务出图后，用新主图接着生成音色，然后删掉这个字段；
    * 形象失败或被取消时同样删掉，不拿旧图生成。只有 kind 为 character 时才有。
@@ -77,12 +85,8 @@ export type CanvasNodeData = {
   character?: NodeCharacter;
   /** 分镜表节点的镜头，只有 kind 为 storyboard 时才有；镜号按行序现算，不存 */
   storyboard?: NodeStoryboard;
-  /**
-   * 成片合成节点的段落顺序：上游节点 id 的数组，只有 kind 为 compose 时才有。
-   * 不存也算得出（按画布位置从上到下），存下来只记「用户手动调过的那部分」——
-   * 没在数组里的上游接在最后，仍按位置排，所以新连进来的视频不需要重排一遍。
-   */
-  composeOrder?: string[];
+  /** 剪辑节点独立保存的多轨时间线 */
+  timeline?: EditorTimeline;
   /** @deprecated 旧版角色卡节点引用的全局角色卡 ID。角色卡已改为画布内嵌，打开画布时由 normalizeLegacyCharacters 规整掉，不再写回 */
   characterId?: string;
   /** @deprecated 旧版角色卡节点缓存的名称和主图，同上，规整时只取名字 */
@@ -101,6 +105,8 @@ export type CanvasNodeData = {
   finalDurationMs?: number;
   /** 成片包含的片段数 */
   finalSegmentCount?: number;
+  /** 上次自动分组的组 ID，用于尊重手动解组。 */
+  dramaLayoutGroup?: string;
 };
 
 /** 角色卡节点上的一份素材引用（补充图、音频音色）：只存素材 id 和地址，不复制文件 */
@@ -155,6 +161,10 @@ export type NodeCharacter = {
  * 其余未知字段（如别名）原样保留，改集数时不能丢。
  */
 export type NodeDrama = {
+  /** 绑定短剧里的原始文稿。 */
+  scriptDocument?: import("@/utils/drama/script-document").ScriptDocumentBinding;
+  /** 片场视频绑定的片段及其乐观锁版本，用于切换采用。 */
+  video?: { segmentId: string; revision: number };
   /** 资产类型；文本 / 图片 / 视频 / 音频这类普通节点可以没有 */
   type?: "character" | "scene" | "prop";
   /** 资产名，合并与 @ 候选用 */
@@ -168,6 +178,9 @@ export type NodeDrama = {
 
 /** 节点的一版生成产物 */
 export type NodeOutput = {
+  stem?: "vocals" | "accompaniment";
+  /** 采用片场版本时提交的对外任务 ID。 */
+  segmentTaskId?: string;
   /** 版本 id，取素材 id，同一素材不会重复入列 */
   id: string;
   src: string;
@@ -196,6 +209,8 @@ export type GroupHue = "red" | "orange" | "yellow" | "green" | "cyan" | "blue" |
 
 /** 组节点携带的数据：名字和两种颜色，成员关系靠成员的 parentId */
 export type CanvasGroupData = {
+  /** 短剧工作室自动组的业务归属，独立于可修改的组名。 */
+  dramaGroup?: string;
   /** 组名 */
   label: string;
   /** 背景色，缺省为中性 */

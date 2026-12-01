@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
+import * as timelineApi from "@/api/drama/timeline";
 import type { DramaClipHost, Segment, Timeline, TimelineView } from "@/api/drama/type";
 import {
   emptyTimeline,
@@ -8,6 +9,7 @@ import {
   updateTrack,
 } from "@/components/timeline-editor/model";
 import type { EditorClip } from "@/components/timeline-editor/types";
+import { useDramaTimelineStore } from "@/store/drama-timeline";
 import { ApiError } from "@/utils/requests/request";
 
 const clip = (id: string, taskId = "t1", outMs = 15000, segmentId = "s1"): EditorClip => ({
@@ -60,30 +62,34 @@ const calls = { get: 0, saves: [] as Array<{ timeline: Timeline; revision: numbe
 let getImpl: () => Promise<TimelineView>;
 let saveImpl: (timeline: Timeline, revision: number) => Promise<TimelineView>;
 
-mock.module("@/api/drama/timeline", () => ({
-  getTimeline: () => {
-    calls.get++;
-    return getImpl();
-  },
-  saveTimeline: (_id: string, _no: number, timeline: Timeline, revision: number) => {
-    calls.saves.push({ timeline, revision });
-    return saveImpl(timeline, revision);
-  },
-}));
-
-const { useDramaTimelineStore } = await import("@/store/drama-timeline");
 const store = () => useDramaTimelineStore.getState();
 const mainMuted = () => mainTrack({ tracks: store().timeline.tracks }).muted;
 const mainIds = () => mainTrack({ tracks: store().timeline.tracks }).clips.map((c) => c.id);
 
+let restoreTimelineApi = () => {};
 beforeEach(async () => {
   calls.get = 0;
   calls.saves = [];
   getImpl = async () => view();
   saveImpl = async (timeline, revision) => view({ ...timeline, revision: revision + 1 });
+  const get = spyOn(timelineApi, "getTimeline").mockImplementation(() => {
+    calls.get++;
+    return getImpl();
+  });
+  const save = spyOn(timelineApi, "saveTimeline").mockImplementation(
+    (_id, _no, timeline, revision) => {
+      calls.saves.push({ timeline, revision });
+      return saveImpl(timeline, revision);
+    },
+  );
+  restoreTimelineApi = () => {
+    get.mockRestore();
+    save.mockRestore();
+  };
   useDramaTimelineStore.setState({ key: null });
   await store().open("d1", 1);
 });
+afterEach(() => restoreTimelineApi());
 
 describe("时间线编辑器", () => {
   test("打开后编辑、撤销、重做，保存带上版本", async () => {

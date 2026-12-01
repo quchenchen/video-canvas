@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import type { AgentSessionDto } from "@/api/agent/type";
+import { Logo } from "@/components/brand/logo";
 import { ChromeTooltip } from "@/components/canvas/chrome/chrome";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -176,6 +177,7 @@ export function AgentHeader({
   docked,
   canDock,
   scrolled,
+  branded,
   onToggleDock,
   onClose,
   closeShortcut = "⌘/",
@@ -189,6 +191,8 @@ export function AgentHeader({
   canDock: boolean | null;
   /** 消息流已滚离顶部 */
   scrolled: boolean;
+  /** 显示连镜标识。 */
+  branded?: boolean;
   onToggleDock: () => void;
   /** 收起；嵌在页面里的助手（短剧工作台右栏）没有「收起」，不传 */
   onClose?: () => void;
@@ -208,10 +212,14 @@ export function AgentHeader({
         if (onDragStart && !(e.target as HTMLElement).closest("button, input")) onDragStart(e);
       }}
     >
-      <span
-        aria-hidden
-        className="agent-orb mr-2 size-5 shrink-0 rounded-[7px] shadow-[inset_0_1px_0_var(--sheen),0_0_0_1px_var(--chrome-border),0_2px_8px_color-mix(in_oklab,var(--beam)_35%,transparent)]"
-      />
+      {branded ? (
+        <Logo size={24} className="mr-2" />
+      ) : (
+        <span
+          aria-hidden
+          className="agent-orb mr-2 size-5 shrink-0 rounded-[7px] shadow-[inset_0_1px_0_var(--sheen),0_0_0_1px_var(--chrome-border),0_2px_8px_color-mix(in_oklab,var(--beam)_35%,transparent)]"
+        />
+      )}
       <div className="flex min-w-0 flex-1">
         <TitleHistory ctl={ctl} title={title} />
       </div>

@@ -989,7 +989,7 @@ html:has([data-shell="home"]) {
    不加颜色 token：层次靠 1px 顶部内高光（--sheen）、近 + 远两层投影（--elevation-*）、极淡的品牌渐变。
    这几样组合写成工具类，各组件复用，不在组件里拼长串 shadow-[…]。 */
 
-/* 品牌光球的渐变（设计稿 6.12）：「连镜」的琥珀光，空状态光球、顶栏标识、状态行小圆点共用 */
+/* 品牌光球的渐变（设计稿 6.12）：「连镜」的琥珀光，加载占位、嵌入式助手和状态行小圆点共用 */
 @utility agent-orb {
   background: radial-gradient(
     circle at 35% 30%,
@@ -997,22 +997,6 @@ html:has([data-shell="home"]) {
     var(--beam) 60%,
     color-mix(in oklab, var(--beam) 40%, black)
   );
-}
-/* 浮窗本体：黑白克制，不铺彩色渐变（设计稿 6.12） */
-@utility agent-panel {
-  background: color-mix(in oklab, var(--popover) 94%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--sheen),
-    0 0 0 1px var(--chrome-border),
-    0 2px 6px var(--elevation-near),
-    0 28px 64px -16px var(--elevation-far);
-}
-/* 停靠侧栏：不透明，左边缘一道向左的软影 */
-@utility agent-docked {
-  background: var(--popover);
-  box-shadow:
-    -1px 0 0 var(--chrome-border),
-    -16px 0 48px -24px var(--elevation-far);
 }
 /* 浮起的小面：弹层、计划条、回到底部按钮 */
 @utility agent-raised {
@@ -1214,5 +1198,20 @@ html:has([data-shell="home"]) {
 @media (prefers-reduced-motion: reduce) {
   .marketing-shimmer {
     animation: none;
+  }
+}
+
+/** 极矮窗口把添加菜单分为双列，使所有常用项保持可见。 */
+@media (max-height: 466px) {
+  .canvas-add-menu {
+    width: min(400px, calc(100vw - 16px));
+  }
+  .canvas-add-menu [role="group"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .canvas-add-menu [data-slot="dropdown-menu-label"],
+  .canvas-add-menu [role="separator"] {
+    grid-column: 1/-1;
   }
 }

@@ -127,6 +127,7 @@ func (s *DramaService) saveDramaScript(ctx context.Context, j *model.DramaJob, n
 
 // publishEpisode 通知当前用户重新读取该集状态，不在数据库事务内发送。
 func (s *DramaService) publishEpisode(ctx context.Context, j *model.DramaJob, no int) {
+	s.refreshScriptCanvas(ctx, j.UserID, j.DramaID)
 	if s.bc != nil {
 		s.bc.Publish(ctx, ws.UserChannel(j.UserID), ws.Message{Type: ws.TypeDramaEpisode, Data: struct {
 			DramaID   idcodec.ID `json:"drama_id"`

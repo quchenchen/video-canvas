@@ -62,6 +62,10 @@ func TestDramaSegmentRepository_IsolationTakesAndRevision(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[0].ID != 101 || rows[1].ID != 100 {
 		t.Fatalf("任务归属与排序：%+v %v", rows, err)
 	}
+	videos, versions, err := r.VideoSegments(ctx, 1, p.ID, canvas, 0)
+	if err != nil || len(videos) != 1 || videos[0].ID != seg.ID || videos[0].EpisodeNo != ep.No || len(versions) != 2 || versions[0].ID != 101 {
+		t.Fatalf("画布投影的集号、片段与版本不对：%+v %+v %v", videos, versions, err)
+	}
 	if has, err := r.HasSegmentTakes(ctx, 1, ep.ID); err != nil || !has {
 		t.Fatalf("本集已有任务应阻止重做分镜：%v %v", has, err)
 	}

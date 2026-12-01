@@ -8,7 +8,8 @@ export type RefNode = { id: string; label: string; kind: NodeOption["kind"] | "g
  * 这种节点能不能被引用（@ 候选、选中后的浅色占位）：导演台 Agent 读不懂，不引用；
  * 文本、图片、视频、音频、角色卡和分镜表都可以（后端按节点 id 校验，目录和详情对种类是通用的）。
  */
-export const isReferableKind = (kind: NodeKind): kind is NodeOption["kind"] => kind !== "director";
+export const isReferableKind = (kind: NodeKind): kind is NodeOption["kind"] =>
+  kind !== "director" && kind !== "cut";
 
 /** 一条消息最多直接显示几个引用的节点，超过的折成「+N」 */
 export const SELECTION_SHOWN = 3;

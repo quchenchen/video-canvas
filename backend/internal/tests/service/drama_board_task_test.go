@@ -132,7 +132,7 @@ func TestDramaBoardGenerateWritesNodeAndBindsTask(t *testing.T) {
 	if _, err := s.GenerateBoard(ctx, 1, sid, "k2", boardReq()); err != nil {
 		t.Fatal(err)
 	}
-	if r.Created.NodeID != n.ID() || len(c.graph(t).Nodes) != 2 {
+	if r.Created.NodeID != n.ID() || len(c.graph(t).Nodes) != 3 {
 		t.Fatalf("应沿用已有节点：%s", r.Created.NodeID)
 	}
 }
@@ -281,7 +281,7 @@ func TestDramaBoardGenerateReusesSyncedNode(t *testing.T) {
 	}
 	after := c.graph(t)
 	n := canvasgraph.FindBoard(after, segID)
-	if r.Created.NodeID != "b_sync" || n.ID() != "b_sync" || n.Position() != before || len(after.Nodes) != 2 {
+	if r.Created.NodeID != "b_sync" || n.ID() != "b_sync" || n.Position() != before || len(after.Nodes) != 3 {
 		t.Fatalf("应沿用空节点：task node=%s nodes=%d", r.Created.NodeID, len(after.Nodes))
 	}
 	if d := n.Data(); d["taskId"] != "101" || d["status"] != "running" {

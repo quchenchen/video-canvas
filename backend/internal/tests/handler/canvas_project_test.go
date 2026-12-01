@@ -97,6 +97,7 @@ func newCanvasRouter() (*gin.Engine, *fakeCanvasRepo) {
 	g.POST("", h.Create)
 	g.GET("", h.List)
 	g.GET("/:id", h.Get)
+	g.POST("/:id/drama-layout", h.DramaLayout)
 	g.PUT("/:id", h.Update)
 	g.DELETE("/:id", h.Delete)
 	return r, repo
@@ -277,5 +278,28 @@ func TestCanvasList_CoverURL(t *testing.T) {
 	}
 	if v, ok := byTitle["没封面"]; !ok || v != "" {
 		t.Fatalf("没有封面应返回空串：%+v", byTitle)
+	}
+}
+
+func TestCanvasDramaLayoutPreview(t *testing.T) {
+	r, repo := newCanvasRouter()
+	drama := uint64(4)
+	repo.items[1] = &model.CanvasProject{BaseModel: model.BaseModel{ID: 1}, UserID: 1, DramaID: &drama}
+	url := "/api/v1/canvas/" + idcodec.Encode(1) + "/drama-layout"
+	for _, tc := range []struct {
+		url, body string
+		code      int
+	}{
+		{url, `{"nodes":[{"id":"a","data":{"drama":{"type":"prop"}}}]}`, 200},
+		{url, `{}`, 400},
+		{"/api/v1/canvas/" + idcodec.Encode(2) + "/drama-layout", `{"nodes":[]}`, 404},
+	} {
+		status, resp := canvasCall(t, r, http.MethodPost, tc.url, tc.body)
+		if status != tc.code {
+			t.Fatalf("%d %v", status, resp)
+		}
+		if status == 400 && resp["code"] != float64(errcode.ErrInvalidParams.Code) {
+			t.Fatal(resp)
+		}
 	}
 }

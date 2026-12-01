@@ -26,14 +26,19 @@ export const getGenerationTask = (id: string | number) =>
  * @param ids 十进制或编码任务 ID 列表
  * @returns 任务视图列表
  */
-export const getGenerationTasksByIds = async (ids: Array<string | number>): Promise<TaskView[]> => {
+export const getGenerationTasksByIds = async (
+  ids: Array<string | number>,
+  signal?: AbortSignal,
+): Promise<TaskView[]> => {
   if (ids.length === 0) return [];
   const result: TaskView[] = [];
   for (let i = 0; i < ids.length; i += 100) {
     const chunk = ids.slice(i, i + 100);
-    const list = await service.get<TaskView[] | null>("/generation-tasks", {
-      ids: chunk.join(","),
-    });
+    const list = await service.get<TaskView[] | null>(
+      "/generation-tasks",
+      { ids: chunk.join(",") },
+      { signal },
+    );
     result.push(...(list ?? []));
   }
   return result;

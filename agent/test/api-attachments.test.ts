@@ -4,6 +4,7 @@ import { AgentApiService } from "../src/api/service.ts";
 import { AgentError } from "../src/engine/errors.ts";
 import { codec, withEngine, type Env } from "./engine-helpers.ts";
 import type { FakeGoOptions } from "./fake-go.ts";
+import { withHttp } from "./http-helpers.ts";
 
 async function withApi(go: FakeGoOptions, fn: (api: AgentApiService, e: Env) => Promise<void>) {
   await withEngine(go, async (e) =>
@@ -25,6 +26,75 @@ const MODELS = [
   { key: "deepseek", name: "DeepSeek", vision: false, context_window: 64000 },
   { key: "claude", name: "Claude", vision: true, context_window: 200000 },
 ];
+
+test("后台会话从 HTTP 接收截图，历史有缩略图，模型请求包含图像", () =>
+  withHttp({ turns: [{ text: "看到了" }], models: MODELS }, async (http, e) => {
+    const headers = { "x-agent-role": "admin" };
+    const created = await http.call(
+      "POST",
+      "/admin/sessions",
+      {
+        model_key: "claude",
+        title: "排查截图",
+      },
+      headers,
+    );
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const started = await http.call(
+      "POST",
+      `/agent/sessions/${created.body.data.id}/runs`,
+      {
+        message: "看这张截图",
+        attachments: [{ asset_id: "11" }],
+      },
+      headers,
+    );
+    assert.equal(started.status, 202, JSON.stringify(started.body));
+    await e.engine.idle();
+    assert.deepEqual(e.go.seen.find((s) => s.path.endsWith("/attachments/check"))?.body, {
+      user_id: "1",
+      asset_ids: ["11"],
+    });
+    const events = e.store.listEvents(codec.decodeDecimal(created.body.data.id)!, 0, 100);
+    const message = events.find((event) => event.type === "message.user");
+    assert.match(JSON.stringify(message), /"asset_id":"11"/);
+    assert.match(
+      JSON.stringify(e.go.modelRequests[0].body.messages),
+      /data:image\/png;base64,QUJD/,
+    );
+  }));
+
+test("后台不接收文档附件，画布仍可发送该文档", () =>
+  withApi(
+    {
+      turns: [{ text: "读完了" }],
+      models: MODELS,
+      checkAttachments: () => ({
+        attachments: [
+          {
+            asset_id: "7",
+            kind: "document",
+            name: "剧本.md",
+            mime_type: "text/markdown",
+            url: "/files/u1/7.md",
+            text: "第一场 雨夜",
+          },
+        ],
+      }),
+    },
+    async (api, e) => {
+      const admin = await api.createAdminSession("1", { model_key: "claude" });
+      const message = { message: "查看附件", attachments: [{ asset_id: "7" }] };
+      await assert.rejects(
+        api.startRun("1", codec.decodeDecimal(admin.id)!, message),
+        invalid(/后台助手只支持图片附件/),
+      );
+      assert.equal(e.go.modelRequests.length, 0);
+      await api.startRun("1", e.sessionId, message);
+      await e.engine.idle();
+      assert.match(JSON.stringify(e.go.modelRequests[0].body.messages), /第一场 雨夜/);
+    },
+  ));
 
 test("发起运行带附件：先问 Go 校验素材，通过的附件写进消息事件，图片交给模型", () =>
   withApi({ turns: [{ text: "看到了" }], models: MODELS }, async (api, e) => {

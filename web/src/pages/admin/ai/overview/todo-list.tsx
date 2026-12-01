@@ -111,8 +111,11 @@ export function TodoList({
             : "去插件页";
 
   return (
-    <Card data-slot="todo-list" className={cn(GLASS_PANEL, "relative h-full gap-0 py-0")}>
-      <CardHeader className="border-chrome-border flex-row items-center gap-2 border-b px-5 py-4">
+    <Card
+      data-slot="todo-list"
+      className={cn(GLASS_PANEL, "@container/todo relative h-full gap-0 py-0")}
+    >
+      <CardHeader className="border-chrome-border flex flex-row items-center gap-2 border-b px-5 py-4">
         <CardTitle>待处理</CardTitle>
         {ready && <Tag className="tabular-nums">{todos.length}</Tag>}
       </CardHeader>
@@ -144,7 +147,7 @@ export function TodoList({
                     x: 8,
                     transition: { duration: DURATION.exit, ease: EASE_OUT },
                   }}
-                  className="border-chrome-border flex items-center gap-3 border-b px-5 py-3 last:border-b-0"
+                  className="border-chrome-border grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b px-5 py-3 last:border-b-0 @[18rem]/todo:grid-cols-[auto_minmax(0,1fr)_auto] @[18rem]/todo:items-center"
                 >
                   <span
                     className={cn(
@@ -154,11 +157,13 @@ export function TodoList({
                   >
                     <Icon className="size-4" />
                   </span>
-                  <span className="min-w-0 flex-1 text-sm leading-snug">{todo.text}</span>
+                  <span className="min-w-0 self-center text-sm leading-snug wrap-anywhere">
+                    {todo.text}
+                  </span>
                   <Button
                     size="sm"
                     variant="outline"
-                    className="shrink-0 rounded-full"
+                    className="col-start-2 row-start-2 justify-self-start rounded-full whitespace-nowrap @[18rem]/todo:col-start-3 @[18rem]/todo:row-start-1"
                     onClick={() => void run(todo)}
                   >
                     {label(todo)}

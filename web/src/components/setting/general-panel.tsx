@@ -12,7 +12,7 @@ const THEME_OPTIONS: { value: ThemeSetting; label: string }[] = [
 ];
 
 /** 通用设置：外观与提示 */
-export function GeneralPanel() {
+export function GeneralPanel({ showHintsSetting }: { showHintsSetting: boolean }) {
   const theme = useSettingsStore((state) => state.theme);
   const showHints = useSettingsStore((state) => state.showHints);
   const updateSettings = useSettingsStore((state) => state.updateSettings);
@@ -27,12 +27,15 @@ export function GeneralPanel() {
         />
       </SettingRow>
 
-      <SettingRow title="操作提示" hint="空画布时顶部那条快捷键提示">
-        <Switch
-          checked={showHints}
-          onCheckedChange={(checked) => updateSettings("showHints", checked)}
-        />
-      </SettingRow>
+      {showHintsSetting && (
+        <SettingRow title="操作提示" hint="空画布时顶部那条快捷键提示">
+          <Switch
+            aria-label="操作提示"
+            checked={showHints}
+            onCheckedChange={(checked) => updateSettings("showHints", checked)}
+          />
+        </SettingRow>
+      )}
     </>
   );
 }
