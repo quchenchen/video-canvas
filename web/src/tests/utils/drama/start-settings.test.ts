@@ -487,6 +487,35 @@ describe("资产图片参数", () => {
     });
   });
 
+  test("没手动选时人物比例跟随剧集画幅：竖屏 9:16、横屏 16:9/4:3；场景物品仍按类型默认，手动选优先", () => {
+    const wide = caps(["1:1", "9:16", "16:9", "4:3", "21:9"], ["1K", "2K"]);
+    const empty = { ratio: "", resolution: "" };
+    expect(settleAssetParams(wide, "character", empty, "9:16")).toEqual({
+      aspect_ratio: "9:16",
+      resolution: "1K",
+    });
+    expect(settleAssetParams(wide, "character", empty, "4:3")).toEqual({
+      aspect_ratio: "4:3",
+      resolution: "1K",
+    });
+    expect(settleAssetParams(wide, "character", empty, "16:9")).toEqual({
+      aspect_ratio: "16:9",
+      resolution: "1K",
+    });
+    expect(settleAssetParams(wide, "scene", empty, "9:16")).toEqual({
+      aspect_ratio: "21:9",
+      resolution: "1K",
+    });
+    expect(settleAssetParams(wide, "prop", empty, "9:16")).toEqual({
+      aspect_ratio: "16:9",
+      resolution: "1K",
+    });
+    expect(settleAssetParams(wide, "character", { ratio: "4:3", resolution: "" }, "9:16")).toEqual({
+      aspect_ratio: "4:3",
+      resolution: "1K",
+    });
+  });
+
   test("手动选过：模型有就用，没有比例取最近、分辨率回到模型默认；比例认不出用模型默认", () => {
     const model = caps(["1:1", "16:9", "9:16"], ["2K", "4K"]);
     expect(settleAssetParams(model, "character", { ratio: "9:16", resolution: "4K" })).toEqual({

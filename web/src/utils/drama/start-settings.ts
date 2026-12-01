@@ -60,7 +60,7 @@ export const emptyImageParams = (): StartImageParams => ({
   prop: { ratio: "", resolution: "" },
 });
 
-/** 没手动选比例时各类资产想要的比例：人物三视图、场景宽银幕、物品横图 */
+/** 没手动选比例时各类资产想要的比例：场景宽银幕、物品横图；人物跟随剧集画幅 */
 export const ASSET_DEFAULT_RATIOS: Record<AssetSlot, string> = {
   character: "16:9",
   scene: "21:9",
@@ -108,18 +108,21 @@ export function closestRatio(options: readonly unknown[], want: string): string 
 /**
  * 按模型把一类资产的比例、分辨率落到下拉里能选中的值：比例取手动选的（没选取类型默认）最接近的一项，
  * 认不出时用模型默认；分辨率手动选的模型有就用，否则用模型默认。只在读取时推导，不回写。
+ * @param dramaRatio 剧集画幅；人物资产没手动选比例时跟随它，避免竖屏剧用横版四视图
  * @returns 参数名 → 取值，如 { aspect_ratio: "16:9", resolution: "2K" }；模型没有的参数不出现
  */
 export function settleAssetParams(
   caps: Capabilities | undefined,
   slot: AssetSlot,
   picks: AssetParamPicks,
+  dramaRatio?: StartRatio,
 ): Record<string, string> {
   const { ratio, resolution } = assetParamFields(caps);
   const out: Record<string, string> = {};
   if (ratio) {
+    const want = picks.ratio || (slot === "character" && dramaRatio) || ASSET_DEFAULT_RATIOS[slot];
     const value =
-      closestRatio(ratio.options ?? [], picks.ratio || ASSET_DEFAULT_RATIOS[slot]) ??
+      closestRatio(ratio.options ?? [], want) ??
       (ratio.default === undefined ? undefined : String(ratio.default));
     if (value !== undefined) out[ratio.name] = value;
   }

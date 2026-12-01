@@ -774,7 +774,7 @@ describe("开拍设置：资产图片的比例与分辨率", () => {
   const paramChip = (container: HTMLElement, index: number) =>
     buttons(container).filter((b) => b.getAttribute("aria-label") === "图片参数")[index];
 
-  test("跟随默认模型：比例按类型默认、分辨率用模型默认，开始时一起提交", async () => {
+  test("跟随默认模型：人物比例跟随剧集画幅（默认竖屏 9:16 落到模型最接近的 1:1），场景物品按类型默认", async () => {
     dom.win.localStorage.setItem(
       "drama-start-prefs",
       JSON.stringify({ styleKey: "real_city_film" }),
@@ -783,16 +783,32 @@ describe("开拍设置：资产图片的比例与分辨率", () => {
     const m = await mountBody(pre(), async (input) => {
       calls.push(input);
     });
-    expect(paramChip(m.container, 0).textContent).toContain("16:9 · 1K");
+    expect(paramChip(m.container, 0).textContent).toContain("1:1 · 1K");
     expect(paramChip(m.container, 1).textContent).toContain("21:9 · 1K");
     expect(paramChip(m.container, 2).textContent).toContain("16:9 · 1K");
     await dom.click(startButton(m.container));
     await dom.flush();
     expect(calls[0].imageParams).toEqual({
-      character: { aspect_ratio: "16:9", resolution: "1K" },
+      character: { aspect_ratio: "1:1", resolution: "1K" },
       scene: { aspect_ratio: "21:9", resolution: "1K" },
       prop: { aspect_ratio: "16:9", resolution: "1K" },
     });
+    await m.unmount();
+  });
+
+  test("横屏剧跟随默认模型：人物比例取 16:9", async () => {
+    dom.win.localStorage.setItem(
+      "drama-start-prefs",
+      JSON.stringify({ styleKey: "real_city_film", ratio: "16:9" }),
+    );
+    const calls: CreateDramaInput[] = [];
+    const m = await mountBody(pre(), async (input) => {
+      calls.push(input);
+    });
+    expect(paramChip(m.container, 0).textContent).toContain("16:9 · 1K");
+    await dom.click(startButton(m.container));
+    await dom.flush();
+    expect(calls[0].imageParams?.character).toEqual({ aspect_ratio: "16:9", resolution: "1K" });
     await m.unmount();
   });
 
@@ -812,7 +828,7 @@ describe("开拍设置：资产图片的比例与分辨率", () => {
     await dom.flush();
     const radios = [...dom.win.document.body.querySelectorAll("[role='radio']")] as HTMLElement[];
     const ratio21 = radios.find((r) => r.textContent === "21:9");
-    expect(radios.find((r) => r.textContent === "16:9")?.getAttribute("aria-checked")).toBe("true");
+    expect(radios.find((r) => r.textContent === "1:1")?.getAttribute("aria-checked")).toBe("true");
     await dom.click(ratio21);
     await dom.click(radios.find((r) => r.textContent === "4K"));
     await dom.flush();

@@ -354,6 +354,7 @@ export function StartBody({
       imageModelInfo(key)?.capabilities,
       key,
       form.imageParams[key],
+      form.ratio,
     );
   }
   const modelsLoading = (remote: { status: string }) =>

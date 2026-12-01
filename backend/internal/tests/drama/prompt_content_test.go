@@ -51,6 +51,23 @@ func TestPromptContentRequirements(t *testing.T) {
 	}
 }
 
+// TestAssetPromptFourViewAdaptsRatio 角色四视图构图必须按剧集画幅分支：
+// 横屏沿用不对称分栏，竖屏改成 2x2 四宫格，避免竖屏剧把横版四视图硬塞进窄画幅。
+func TestAssetPromptFourViewAdaptsRatio(t *testing.T) {
+	prompt, err := Prompt("asset_prompts", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{
+		"宽大于高", "高大于宽", "横屏剧", "竖屏剧", "2x2 四宫格", "四画面不对称分栏",
+		"左上", "右上", "左下", "右下", "严格90度侧面", "背面",
+	} {
+		if !strings.Contains(prompt, w) {
+			t.Errorf("资产图提示词的四视图构图缺少画幅分支关键要求 %q", w)
+		}
+	}
+}
+
 // 拆解、资产图提示词、分镜的输入说明里要讲清人物设定和地点描述怎么用。
 func TestPromptsMentionCharacterAndLocationSettings(t *testing.T) {
 	for _, step := range []string{"breakdown", "asset_prompts", "storyboard"} {

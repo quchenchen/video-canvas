@@ -800,6 +800,15 @@ export const TEMPLATE_PRESETS: readonly TemplatePreset[] = [
     icon: "user",
   },
   {
+    id: "character_four_view_portrait_generation",
+    name: "角色四视图（竖版）",
+    group: "设定图",
+    usage: "竖屏 2x2 四宫图：左上正面特写，右上正面、左下90°侧面、右下背面全身",
+    prompt:
+      "Generate a clean character four-view reference sheet from the source image in a portrait 2x2 grid.\n\nOutput requirements:\n- Use a portrait-oriented 2x2 grid: upper-left shows a large chest-up front close-up at eye level with the complete face and expression clearly visible; upper-right shows a full-body front view; lower-left shows a strict 90-degree side full-body view; lower-right shows a full-body back view.\n- Keep the three full-body views at the same scale and the same size, fully visible from head to toe, with even spacing and no cropping; align the feet of figures within the same row.\n- Preserve facial identity, age, body proportions, hairstyle, costume, accessories, and style consistently across all four views; show only the current outfit.\n- Keep facial features and clothing details clear; the back view must show the rear hairstyle and the back structure of the clothing.\n- Use a clean light-gray or pure white background with soft, even, consistent lighting and no harsh shadows, scenery, or ground clutter.\n- Final output must be one four-view character sheet with no labels, text, UI, or watermark.",
+    icon: "user",
+  },
+  {
     id: "product_three_view",
     name: "产品三视图",
     group: "设定图",

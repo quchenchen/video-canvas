@@ -21,7 +21,7 @@ describe("预设目录", () => {
   test("三类预设的条数和 id 都不重复", () => {
     expect(STYLE_PRESETS).toHaveLength(45);
     expect(MOTION_PRESETS).toHaveLength(33);
-    expect(TEMPLATE_PRESETS).toHaveLength(10);
+    expect(TEMPLATE_PRESETS).toHaveLength(11);
     for (const list of [STYLE_PRESETS, MOTION_PRESETS, TEMPLATE_PRESETS]) {
       expect(new Set(list.map((item) => item.id)).size).toBe(list.length);
     }
@@ -77,11 +77,27 @@ describe("预设目录", () => {
       "角色脸部三视图",
       "角色三视图",
       "角色四视图",
+      "角色四视图（竖版）",
       "产品三视图",
     ]);
     expect(findPreset("tpl", "character_four_view_generation")).toEqual(
       sheets.find((item) => item.name === "角色四视图"),
     );
+  });
+
+  test("设定图分组提供竖版角色四视图，构图为 2x2 且强调整体一致性", () => {
+    const sheets = TEMPLATE_PRESETS.filter((item) => item.group === "设定图");
+    expect(sheets.map((item) => item.name)).toContain("角色四视图（竖版）");
+    const portrait = findPreset("tpl", "character_four_view_portrait_generation");
+    expect(portrait?.name).toBe("角色四视图（竖版）");
+    const prompt = portrait?.prompt ?? "";
+    expect(prompt).toContain("four-view");
+    expect(prompt).toMatch(/2x2|two.by.two|quadrant/i);
+    expect(prompt).toMatch(/portrait|vertical/i);
+    expect(prompt).toMatch(/front.*side.*back/i);
+    expect(prompt).toMatch(/same scale.*same size/i);
+    expect(prompt).toMatch(/facial identity.*body proportions/i);
+    expect(prompt).toMatch(/no.*text.*watermark/i);
   });
 
   test("角色四视图提示词遵循内置角色资产图的构图与一致性要求", () => {
