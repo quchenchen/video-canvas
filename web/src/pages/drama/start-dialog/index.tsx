@@ -68,7 +68,6 @@ import {
   type AssetSlot,
   type StartForm,
   type StartKind,
-  type StartLanguage,
 } from "@/utils/drama/start-settings";
 import { pickVideoModel } from "@/utils/drama/video-models";
 import { isCurrentPreset, PROMPT_STEPS } from "@/utils/drama/prompts";
@@ -99,6 +98,9 @@ function initialForm(pre: SourcePreflight): StartForm {
     prompts: prefs?.prompts ?? builtinPrompts(),
   };
 }
+
+/** 目录还没就绪时的空目录：用常量保持引用稳定，免得每帧都重算提示词选择 */
+const NO_PRESETS: PromptLibrary["presets"] = {};
 
 /** 资产图片的三行：键对应请求里的 image_models / image_params，前缀是模型胶囊上的字样 */
 const IMAGE_MODEL_SLOTS = [
@@ -296,30 +298,21 @@ export function StartBody({
   const [error, setError] = useState<string | null>(null);
   // 自定义题材 / 画风的填写弹窗：null 表示关闭
   const [customizing, setCustomizing] = useState<"genre" | "style" | null>(null);
-  /**
-   * 目录快照：开窗时定一次，切完成片语言再定一次。
-   * 中途运营换版本不跟着换——默认项和正文不能在使用者不知情时被改走；换语言则是另一套目录，必须跟着换。
-   */
-  const [catalog, setCatalog] = useState<{
-    language: StartLanguage;
-    presets: PromptLibrary["presets"];
-  } | null>(null);
-  if (library.ready && library.presetStatus === "ready" && catalog?.language !== library.language) {
-    setCatalog({ language: library.language, presets: library.presets });
-  }
+  /** 目录换了语言还没到：这一段的选择一律按内置走，不拿旧语言的正文去估价或建剧 */
+  const switching = library.presetStatus !== "ready" || library.language !== form.language;
   const patch = useCallback((change: Partial<StartForm>) => {
     setForm((prev) => ({ ...prev, ...change }));
   }, []);
 
   /**
-   * 提示词选择：按当前成片语言的目录校正——被删的「我的提示词」、停用的技能、切语言前选的预设
+   * 提示词选择：按**当前显示的那份目录**校正——被删的「我的提示词」、停用的技能、切语言前选的预设
    * 都回落到本语言的默认项（读取时推导，不回写表单）。
-   * 新语言的目录还没到就先按内置走，不拿旧语言的正文去估价或建剧。
+   *
+   * 必须与下拉列表用同一个来源（library.presets）：列表里看得到、选得上的条目，提交时不能被判成
+   * 「另一种语言」再悄悄换掉——那正是「选英文 Standard 仍报语言不符」的成因。
+   * 换语言后新目录还没到（switching）时一律按内置走，不拿旧语言的正文去估价或建剧。
    */
-  const presetGroup = useMemo(
-    () => (catalog?.language === form.language ? catalog.presets : {}),
-    [catalog, form.language],
-  );
+  const presetGroup = switching ? NO_PRESETS : library.presets;
   const prompts = useMemo(
     () => reconcilePrompts(form.prompts, library.mine, library.skills, presetGroup),
     [form.prompts, library.mine, library.skills, presetGroup],

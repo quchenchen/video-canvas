@@ -261,9 +261,77 @@ describe("开拍设置：文本模型", () => {
   });
 });
 
-test("规划估算发现模板已更新时刷新目录，保留表单和其他仍可用的选择", async () => {
+test("切到 English：目录还没到时按内置，目录到了就提交英文那套", async () => {
+  const zhPlan = { id: "zh-plan", revision: 1, name: "标准版", description: "" };
+  const enPlan = { id: "en-plan", revision: 1, name: "Standard", description: "" };
+  const group = (item: typeof zhPlan, step: string) => ({
+    step,
+    default_id: item.id,
+    items: [item],
+  });
+  const submitted: CreateDramaInput[] = [];
+  const Example = () => {
+    const [lang, setLang] = useState<"zh" | "en">("zh");
+    const [presets, setPresets] = useState<PromptLibrary["presets"]>({
+      plan: group(zhPlan, "plan"),
+    });
+    const [status, setStatus] = useState<PromptLibrary["presetStatus"]>("ready");
+    return (
+      <StartBody
+        pre={pre()}
+        library={{
+          ...library,
+          language: lang,
+          presets,
+          presetStatus: status,
+          setLanguage: (next) => {
+            setLang(next);
+            // 切语言这一刻旧语言的目录立刻作废：模拟真实 hook 的清空 + 重新拉取
+            setPresets({});
+            setStatus("loading");
+            setTimeout(() => {
+              setPresets({ plan: group(next === "en" ? enPlan : zhPlan, "plan") });
+              setStatus("ready");
+            }, 0);
+          },
+        }}
+        onCancel={() => {}}
+        onSubmit={async (input) => {
+          submitted.push(input);
+        }}
+      />
+    );
+  };
+  const mounted = await dom.mount(<Example />);
+  await dom.flush();
+
+  await dom.click(byText(mounted.container, "中文"));
+  await dom.click(byText(dom.win.document.body, "English"));
+  // 新目录还没到：不能拿中文那套凑数，先按内置走
+  expect(mounted.container.textContent).not.toContain("标准版");
+  await dom.flush(50);
+  const start = startButton(mounted.container);
+  await dom.click(start);
+  await dom.flush();
+
+  // 目录到了以后提交的必须是英文那条：列表里选得上的，提交时不能被换成另一种语言
+  expect(submitted[0]?.language).toBe("en");
+  expect(submitted[0]?.prompts?.plan).toEqual({ source: "preset", id: "en-plan", revision: 1 });
+  await mounted.unmount();
+});
+
+test("规划估算发现模板已更新时刷新目录，跟着新版本重估并保留其他选择", async () => {
   const { ApiError } = await import("@/utils/requests/request");
-  const post = spyOn(service, "post").mockRejectedValue(new ApiError("规划模板已更新", 67031, 409));
+  // 第一次估价用旧修订号被服务端拒绝，刷新目录后重估通过：真实流程就是这样走一遍
+  const post = spyOn(service, "post")
+    .mockRejectedValueOnce(new ApiError("规划模板已更新", 67031, 409))
+    .mockResolvedValue({
+      episodes_min: 900,
+      episodes_max: 1400,
+      episodes_exact: false,
+      credits: 3200,
+      minutes: 40,
+    } as never);
   const assetA = { id: "asset-a", revision: 1, name: "原资产模板", description: "" };
   const assetB = { ...assetA, id: "asset-b", name: "新默认资产模板" };
   const plan = { id: "plan-a", revision: 1, name: "规划模板", description: "" };
@@ -301,9 +369,11 @@ test("规划估算发现模板已更新时刷新目录，保留表单和其他�
   try {
     await dom.click(byText(mounted.container, "16:9"));
     await dom.flush(400);
-    expect(mounted.container.textContent).toContain("分集规划的内置提示词已变更，请重新选择");
-    expect(startButton(mounted.container).disabled).toBe(true);
-    expect(display("资产拆解")).toBe("原资产模板");
+    // 没手动选过的环节等于「跟默认走」：目录换了版本跟上去，不拦着让用户重选
+    expect(mounted.container.textContent).not.toContain("已变更，请重新选择");
+    expect(startButton(mounted.container).disabled).toBe(false);
+    expect(display("分集规划")).toBe("规划模板 · 默认");
+    expect(display("资产拆解")).toBe("新默认资产模板 · 默认");
     expect(byText(mounted.container, "16:9")?.getAttribute("aria-pressed")).toBe("true");
   } finally {
     post.mockRestore();

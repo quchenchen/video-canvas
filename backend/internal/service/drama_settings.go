@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"go.uber.org/zap"
+
 	"video-canvas/internal/drama"
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
 	"video-canvas/internal/pkg/idcodec"
+	"video-canvas/internal/pkg/logger"
 	"video-canvas/internal/repository"
 )
 
@@ -274,7 +278,17 @@ func (s *DramaService) snapshotPrompt(ctx context.Context, userID uint64, step s
 		}
 		// 语言不符就是另一条提示词：静默用中文正文跑英文项目，只会得到中英夹生的一集
 		if drama.NormalizeLanguage(row.Language) != lang {
-			return nil, errcode.ErrDramaPromptNotFound.WithMsg("这条提示词属于另一种语言，请选择语言一致的提示词")
+			logger.Ctx(ctx).Warn("我的提示词与成片语言不一致",
+				logger.Event(logger.EventRunStep),
+				zap.String("step", step),
+				zap.Uint64("prompt_id", row.ID),
+				zap.String("prompt_language", row.Language),
+				zap.String("project_language", lang),
+			)
+			return nil, errcode.ErrDramaPromptNotFound.WithMsg(fmt.Sprintf(
+				"%s：选中的「我的 · %s」是%s提示词，成片语言是%s，请换成%s的提示词",
+				DramaPromptStepLabel(step), row.Name, dramaLanguageName(row.Language), dramaLanguageName(lang), dramaLanguageName(lang),
+			))
 		}
 		for page, body := range promptView(*row).Bodies {
 			setting.Bodies[page] = body
@@ -325,7 +339,18 @@ func (s *DramaService) snapshotPreset(ctx context.Context, step string, choice m
 	}
 	// 中文预设不能给英文项目用：正文里写着「写出完整的中文剧本」，混用出来的集是中英夹生的
 	if drama.NormalizeLanguage(row.Language) != lang {
-		return nil, errcode.ErrDramaPresetChanged.WithMsg(DramaPromptStepLabel(step) + "：这条提示词是另一种语言的，请换成与成片语言一致的提示词")
+		// 提示词必须说清是哪一边不符：只说「另一种语言」，用户与排查的人都只能猜
+		logger.Ctx(ctx).Warn("提示词语言与成片语言不一致",
+			logger.Event(logger.EventRunStep),
+			zap.String("step", step),
+			zap.Uint64("preset_id", row.ID),
+			zap.String("preset_language", row.Language),
+			zap.String("project_language", lang),
+		)
+		return nil, errcode.ErrDramaPresetChanged.WithMsg(fmt.Sprintf(
+			"%s：选中的「%s」是%s提示词，成片语言是%s，请换成%s的提示词",
+			DramaPromptStepLabel(step), row.Name, dramaLanguageName(row.Language), dramaLanguageName(lang), dramaLanguageName(lang),
+		))
 	}
 	setting := presetSetting(*row)
 	return &setting, nil
@@ -464,4 +489,12 @@ func boardPromptBodies(setting model.DramaPromptSetting) map[string]string {
 		body = setting.Bodies["board"]
 	}
 	return map[string]string{"board": body}
+}
+
+// dramaLanguageName 是给用户看的语言名：错误提示里要能看出是哪一边不符。
+func dramaLanguageName(lang string) string {
+	if drama.NormalizeLanguage(lang) == drama.LanguageEN {
+		return "英文"
+	}
+	return "中文"
 }
