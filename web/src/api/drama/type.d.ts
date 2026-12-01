@@ -228,12 +228,25 @@ export interface BackendDramaView {
 }
 
 export interface BackendDramaStyles {
-  genres: { key: string; name: string }[] | null;
+  genres: { key: string; name: string; name_en?: string | null }[] | null;
   /**
    * 画风清单。preview_url 由后台维护：内置画风是前端静态相对路径（/drama-styles/<key>.webp），
    * 后台上传的是公开预览路由地址（/api/v1/drama-presets/previews/<uuid>.webp）。
    */
-  styles: { key: string; name: string; prompt: string; preview_url?: string | null }[] | null;
+  styles:
+    | {
+        key: string;
+        name: string;
+        /** 英文名：成片语言为 en 时选择器显示它；为空退回 name */
+        name_en?: string | null;
+        prompt: string;
+        /** 英文视觉描述：英文项目注入提示词时用它；为空退回 prompt */
+        prompt_en?: string | null;
+        /** 画风分类 live / 3d / 2d / art；空串表示未分类 */
+        category?: string | null;
+        preview_url?: string | null;
+      }[]
+    | null;
 }
 
 /** 列表项 */
@@ -379,9 +392,20 @@ export interface DramaEta {
 }
 
 export interface DramaStyles {
-  genres: { key: string; name: string }[];
-  /** previewUrl 为空表示这条画风还没有预览图，选择器用渐变占位 */
-  styles: { key: string; name: string; prompt: string; previewUrl: string }[];
+  genres: { key: string; name: string; nameEn: string }[];
+  /**
+   * previewUrl 为空表示这条画风还没有预览图，选择器用渐变占位；
+   * category 为空串表示未分类，只出现在「全部」页签里。
+   */
+  styles: {
+    key: string;
+    name: string;
+    nameEn: string;
+    prompt: string;
+    promptEn: string;
+    category: string;
+    previewUrl: string;
+  }[];
 }
 
 /** 分页列表（沿用 OKPage） */

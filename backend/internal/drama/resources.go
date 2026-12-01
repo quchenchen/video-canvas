@@ -14,13 +14,21 @@ var resources embed.FS
 type Genre struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`
+	// NameEN 英文题材名：成片语言为 en 时选择器显示它；为空时退回 Name
+	NameEN string `json:"name_en"`
 }
 
-// Style 是画风及其原创中文正向描述。
+// Style 是画风及其正向描述。中文与英文各一份：英文项目直接用英文描述，
+// 避免把中文美术指导塞进英文提示词。
 type Style struct {
 	Key    string `json:"key"`
 	Name   string `json:"name"`
+	NameEN string `json:"name_en"`
 	Prompt string `json:"prompt"`
+	// PromptEN 英文正向描述；为空时退回 Prompt（后台自建的画风可能只有中文）
+	PromptEN string `json:"prompt_en"`
+	// Category 画风分类：live / 3d / 2d / art，选择器按它分页；空串归到「其他」
+	Category string `json:"category"`
 	// PreviewURL 预览图地址；内置条目在解析时补成前端静态相对路径，后台新增的画风由运营上传后写入
 	PreviewURL string `json:"preview_url"`
 }

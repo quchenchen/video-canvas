@@ -29,6 +29,41 @@ const renderGrid = (styles: DramaStyles["styles"], value = "with_pic") =>
     />,
   );
 
+describe("画风分类页签", () => {
+  const style = (key: string, category: string) => ({
+    key,
+    name: key,
+    nameEn: key,
+    prompt: `${key} 的描述`,
+    promptEn: `${key} prompt`,
+    category,
+    previewUrl: "",
+  });
+
+  test("有分类时渲染页签，默认在「全部」", () => {
+    const html = renderGrid([style("a", "live"), style("b", "3d"), style("c", "2d")]);
+    for (const label of ["全部", "真人", "3D", "2D"]) {
+      if (!html.includes(`>${label}</button>`)) {
+        throw new Error(`缺少分类页签：${label}`);
+      }
+    }
+    // 没有 art 画风时不渲染「艺术」页签，免得点进去是一片空白
+    if (html.includes(">艺术</button>")) {
+      throw new Error("空分类不该出现页签");
+    }
+    if (!html.includes('aria-pressed="true"')) {
+      throw new Error("应有一项处于选中态");
+    }
+  });
+
+  test("没有分类数据（老接口）时不渲染页签", () => {
+    const html = renderGrid([style("a", "")]);
+    if (html.includes(">全部</button>")) {
+      throw new Error("没有分类数据时不该显示页签");
+    }
+  });
+});
+
 describe("画风选择器预览图", () => {
   test("有预览地址的渲染图片，没有的保留渐变占位", () => {
     const styles: DramaStyles["styles"] = [
