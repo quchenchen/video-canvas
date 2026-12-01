@@ -59,11 +59,41 @@ func TestAssetPromptFourViewAdaptsRatio(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, w := range []string{
-		"宽大于高", "高大于宽", "横屏剧", "竖屏剧", "2x2 四宫格", "四画面不对称分栏",
+		"宽大于高", "高大于宽", "2x2 四宫格", "四画面不对称分栏",
 		"左上", "右上", "左下", "右下", "严格90度侧面", "背面",
 	} {
 		if !strings.Contains(prompt, w) {
 			t.Errorf("资产图提示词的四视图构图缺少画幅分支关键要求 %q", w)
+		}
+	}
+	// 正文不能出现「横屏 / 竖屏 / 横版 / 竖版」：asset_prompts_format 要求最终 prompt 删除版式写法，
+	// 正文里教模型写这些词，整理时会被删掉，构图分支反而失效。
+	for _, bad := range []string{"横屏", "竖屏", "横版", "竖版"} {
+		if strings.Contains(prompt, bad) {
+			t.Errorf("资产图提示词正文不该出现版式词 %q（格式段要求最终 prompt 不含版式写法）", bad)
+		}
+	}
+}
+
+// 英文项目走的是 body/asset_prompts.en.md 这份正文，中文修好不等于英文修好。
+// 2026-12-01 实测：竖屏剧（9:16）的角色资产任务 prompt 仍是 left 40% / right 60% 横版构图，
+// 因为英文正文只写了横版一种版式。
+func TestAssetPromptENFourViewAdaptsRatio(t *testing.T) {
+	body := PromptBodyLang("asset_prompts", "en")
+	if strings.TrimSpace(body) == "" {
+		t.Fatal("缺少英文版资产图正文")
+	}
+	for _, w := range []string{
+		"wider than tall", "taller than wide", "2x2 four-grid", "asymmetric four-panel",
+		"Top-left", "top-right", "bottom-left", "bottom-right", "90-degree profile",
+	} {
+		if !strings.Contains(body, w) {
+			t.Errorf("英文资产图正文的四视图构图缺少画幅分支关键要求 %q", w)
+		}
+	}
+	for _, bad := range []string{"landscape", "portrait"} {
+		if strings.Contains(strings.ToLower(body), bad) {
+			t.Errorf("英文正文不该出现版式词 %q（格式段要求 prompt 不得含版式写法）", bad)
 		}
 	}
 }
