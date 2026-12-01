@@ -20,18 +20,19 @@ import (
 func TestDramaPresetMigrationSeedsOriginalsAndDoesNotOverwriteEdits(t *testing.T) {
 	db := isolatedDB(t)
 	ctx := context.Background()
-	if err := migration.Run(ctx, db, migration.Options{FS: migrationsExcept(t, "0048_"), Logger: testLogger()}); err != nil {
+	if err := migration.Run(ctx, db, migration.Options{FS: migrationsExcept(t, "0048_", "0080_"), Logger: testLogger()}); err != nil {
 		t.Fatal(err)
 	}
 	runReal(t, db)
 	svc := service.NewDramaService(service.DramaDeps{Presets: repository.NewDramaPromptPresetRepository(db)})
 	groups, err := svc.PromptPresetCatalog(ctx, true)
-	if err != nil || len(groups) != 6 {
+	if err != nil || len(groups) != len(service.DramaPromptSteps)*len(drama.PromptLanguages) {
 		t.Fatalf("groups=%+v err=%v", groups, err)
 	}
 	for _, group := range groups {
-		if len(group.Items) != 1 || group.DefaultID != group.Items[0].ID || group.Items[0].Status != "enabled" || group.Items[0].Body != drama.PromptBody(service.DramaPromptPages(group.Step)[0]) {
-			t.Fatalf("默认模板不等于升级前正文：%s", group.Step)
+		want := drama.PromptBodyLang(service.DramaPromptPages(group.Step)[0], group.Language)
+		if len(group.Items) != 1 || group.DefaultID != group.Items[0].ID || group.Items[0].Status != "enabled" || group.Items[0].Body != want {
+			t.Fatalf("默认模板不等于升级前正文：%s/%s", group.Step, group.Language)
 		}
 	}
 	plan := groups[0].Items[0]
@@ -40,7 +41,7 @@ func TestDramaPresetMigrationSeedsOriginalsAndDoesNotOverwriteEdits(t *testing.T
 		t.Fatal(err)
 	}
 	runReal(t, db)
-	script, err := fs.ReadFile(migrations.FS, "0048_drama_prompt_presets.sql")
+	script, err := fs.ReadFile(migrations.FS, "0080_drama_prompt_language.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func TestDramaPresetConcurrentDefaultAndDisable(t *testing.T) {
 	}
 	assertPresetRace(t, svc, presetID, item.Revision)
 	groups, err := svc.PromptPresetCatalog(ctx, false)
-	if err != nil || len(groups) != 6 || groups[0].DefaultID == "" || groups[0].Items[0].ID != groups[0].DefaultID || groups[0].Items[0].Body != "" {
+	if err != nil || len(groups) != len(service.DramaPromptSteps)*len(drama.PromptLanguages) || groups[0].DefaultID == "" || groups[0].Items[0].ID != groups[0].DefaultID || groups[0].Items[0].Body != "" {
 		t.Fatalf("目录不变量或普通目录暴露正文：%v %v", groups, err)
 	}
 	var audits int64

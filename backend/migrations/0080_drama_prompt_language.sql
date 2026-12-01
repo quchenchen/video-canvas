@@ -231,16 +231,3 @@ WHERE p.language = 'en' AND p.status = 'enabled'
   )
 GROUP BY p.step;
 
--- 0069 给新增的四十二条画风一并写了预览图地址，但那些图还没做。
--- 这里把「指向自己那张不存在静态图」的地址清空：前端据此显示渐变占位，
--- 而不是每进一次选择器就为每条新画风发一个 404。运营上传的图走预览路由，不受影响。
-UPDATE drama_presets SET preview_url = ''
-WHERE kind = 'style'
-  AND preview_url = '/drama-styles/' || key || '.webp'
-  AND key NOT IN (
-    'animation_3d', 'anime_90s', 'chinese_3d', 'chinese_anime', 'chinese_cyber_3d',
-    'cinematic_cg_anime', 'clay_stop_motion', 'cyberpunk_real', 'flat_2d',
-    'ghibli_watercolor', 'hyperreal_cg_3d', 'ink_wash', 'mature_urban_anime',
-    'noir_monochrome', 'real_city_film', 'real_historical', 'real_sweet_romance',
-    'retro_film', 'wuxia_film'
-  );
