@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { DRAMA_ERR, isDramaError } from "@/api/drama/errors";
@@ -34,7 +34,7 @@ import { useModelSwitchStore } from "@/store/drama-model-switch";
 import { pickBoardModel } from "@/utils/drama/board-input";
 import { CUSTOM_STYLE_KEY } from "@/utils/drama/options";
 import { isCurrentPreset, PROMPT_STEPS, sameChoice } from "@/utils/drama/prompts";
-import { secondsLock, type StartPrompts } from "@/utils/drama/start-settings";
+import { secondsLock, reconcilePrompts, type StartPrompts } from "@/utils/drama/start-settings";
 
 import { useWorkspace } from "./context";
 
@@ -140,22 +140,35 @@ export function ProjectSettingsBody({
 }) {
   const { drama, patch } = useWorkspace();
   const imageRemote = useRemoteModels("image");
+  const { setLanguage: setLibraryLanguage } = library;
   // 提示词目录与内置正文按成片语言分开：项目是英文就只能列英文的
   useEffect(() => {
-    library.setLanguage(drama.language);
-  }, [library, drama.language]);
+    setLibraryLanguage(drama.language);
+  }, [setLibraryLanguage, drama.language]);
   const [value, setValue] = useState<StartPrompts>(() => settingsToPrompts(drama.promptSettings));
   const [imageModels, setImageModels] = useState<DramaImageModels>(() => drama.imageModels);
   const [textModel, setTextModel] = useState(drama.textModel);
   const [language, setLanguage] = useState(drama.language);
   const [editor, setEditor] = useState<{ step: PromptStep; item: MyPrompt | null } | null>(null);
   const [saving, setSaving] = useState(false);
-  const changed = changedSteps(drama.promptSettings, value);
+  /**
+   * 要显示和提交的选择：没换语言时就是用户改的那份；
+   * 换了语言就把旧语言的预设 / 我的提示词换成本语言的默认项——它们在新语言下不成立，
+   * 原样提交后端只会回「这条提示词是另一种语言的」。
+   */
+  const picked = useMemo(
+    () =>
+      language === drama.language
+        ? value
+        : reconcilePrompts(value, library.mine, library.skills, library.presets),
+    [language, drama.language, value, library.mine, library.skills, library.presets],
+  );
+  const changed = changedSteps(drama.promptSettings, picked);
   const stale = PROMPT_STEPS.find(
     ({ key }) =>
       changed.includes(key) &&
-      value[key].source === "preset" &&
-      (library.presetStatus !== "ready" || !isCurrentPreset(value[key], library.presets[key])),
+      picked[key].source === "preset" &&
+      (library.presetStatus !== "ready" || !isCurrentPreset(picked[key], library.presets[key])),
   );
   const promptNotice =
     stale &&
@@ -188,7 +201,7 @@ export function ProjectSettingsBody({
       await patch({
         ...(languageChanged ? { language } : {}),
         ...(changed.length > 0
-          ? { prompts: Object.fromEntries(changed.map((step) => [step, value[step]])) }
+          ? { prompts: Object.fromEntries(changed.map((step) => [step, picked[step]])) }
           : {}),
         ...(changedModels.length > 0 || boardChanged ? { imageModels } : {}),
         ...(textChanged ? { textModel } : {}),
@@ -254,6 +267,8 @@ export function ProjectSettingsBody({
                         value={language}
                         onPick={(key) => {
                           setLanguage(key);
+                          // 目录跟着换语言：旧语言的预设与我的提示词不再列出来
+                          setLibraryLanguage(key);
                           close();
                         }}
                       />
@@ -309,7 +324,7 @@ export function ProjectSettingsBody({
         <Section label="提示词">
           <PromptRows
             kind={drama.sourceKind === "script" ? "script" : "novel"}
-            value={value}
+            value={picked}
             library={library}
             saved={drama.promptSettings}
             onChange={(step: PromptStep, choice: PromptChoice) =>
@@ -341,9 +356,10 @@ export function ProjectSettingsBody({
   );
 }
 
-/** 打开后才加载提示词库，关闭即释放 */
+/** 打开后才加载提示词库，关闭即释放；目录一开始就按项目的成片语言取，省一次清空重拉 */
 function ProjectSettingsContent({ onClose }: { onClose: () => void }) {
-  const library = usePromptLibrary();
+  const { drama } = useWorkspace();
+  const library = usePromptLibrary(drama.language);
   return <ProjectSettingsBody library={library} onClose={onClose} />;
 }
 

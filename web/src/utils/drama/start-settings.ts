@@ -400,10 +400,15 @@ export function saveStartPrefs(form: StartForm): void {
 }
 
 /**
- * 记住的提示词选择回落：被删的「我的提示词」、已停用的技能改回内置
+ * 记住的提示词选择回落：被删的「我的提示词」、已停用的技能改回内置。
+ *
+ * 预设还要在当前语言的目录里：目录按成片语言分组，切过语言后旧语言那条 id 在新分组里根本不存在，
+ * 沿用它只会得到后端那句「这条提示词是另一种语言的」。这种选择换成当前语言的默认项。
+ * 只是同一条有了新版本时不动它——交给界面标「已变更」，由用户决定什么时候换。
  * @param prompts 记住的选择
  * @param mine 各环节现有的我的提示词
  * @param skills 各环节现有的可用技能
+ * @param presets 当前成片语言的预设目录（还没加载完时为空）
  */
 export function reconcilePrompts(
   prompts: StartPrompts,
@@ -416,7 +421,9 @@ export function reconcilePrompts(
     const choice = prompts[key];
     next[key] = defaultPromptChoice(presets[key]);
     if (choice.source === "preset") {
-      next[key] = choice;
+      // 只按 id 认：同一条有新版本照样留着，让界面标「已变更」由用户重新选，不静默换正文
+      const known = presets[key]?.items.some((item) => item.id === choice.id) ?? false;
+      next[key] = known ? choice : defaultPromptChoice(presets[key]);
     } else if (choice.source === "mine" && mine[key].some((item) => item.id === choice.id)) {
       next[key] = choice;
     } else if (

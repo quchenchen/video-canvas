@@ -26,7 +26,7 @@ export interface PromptLibrary {
   ready: boolean;
   /** 当前取用的语言 */
   language: PromptLanguage;
-  /** 切换语言：目录、内置正文与我的提示词都会重新按新语言拉一遍 */
+  /** 切换语言：目录、内置正文与我的提示词都会重新按新语言拉一遍；旧语言的那份立刻作废 */
   setLanguage: (language: PromptLanguage) => void;
   /** 当前语言的预设目录：中英文各一套，界面上只会看到自己这一种 */
   presets: Partial<Record<PromptStep, PromptPresetGroup>>;
@@ -71,7 +71,7 @@ const emptyByStep = <T>(): Record<PromptStep, T[]> => ({
  * @param initialLanguage 初始语言，默认中文
  */
 export function usePromptLibrary(initialLanguage: PromptLanguage = "zh"): PromptLibrary {
-  const [language, setLanguage] = useState<PromptLanguage>(initialLanguage);
+  const [language, setLanguageState] = useState<PromptLanguage>(initialLanguage);
   const [ready, setReady] = useState(false);
   const [presets, setPresets] = useState<PromptLibrary["presets"]>({});
   const [presetStatus, setPresetStatus] = useState<PromptLibrary["presetStatus"]>("loading");
@@ -81,6 +81,24 @@ export function usePromptLibrary(initialLanguage: PromptLanguage = "zh"): Prompt
   const [mine, setMine] = useState<Record<PromptStep, MyPrompt[]>>(emptyByStep);
   const [skills, setSkills] = useState<Record<PromptStep, DramaSkill[]>>(emptyByStep);
   const alive = useRef(true);
+  /** 已经生效的语言：setLanguage 用它判断是不是真的换了语言（重复传入是空操作） */
+  const currentLanguage = useRef<PromptLanguage>(initialLanguage);
+
+  /**
+   * 换语言时先把旧语言那份清掉：目录、内置正文和我的提示词都是一个语言一套，
+   * 留着旧的会让人选中中文正文去跑英文剧（后端只会回一句「这条提示词是另一种语言的」）。
+   * 新的那份由下面的 effect 重新拉，这期间界面按「加载中」走，不会拿旧正文去估价或建剧。
+   */
+  const setLanguage = useCallback((next: PromptLanguage) => {
+    if (currentLanguage.current === next) return;
+    currentLanguage.current = next;
+    setLanguageState(next);
+    setPresets({});
+    setTemplates([]);
+    setMine(emptyByStep<MyPrompt>());
+    setPresetStatus("loading");
+    setTemplateStatus("loading");
+  }, []);
 
   useEffect(() => {
     let current = true;

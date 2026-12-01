@@ -68,6 +68,7 @@ import {
   type AssetSlot,
   type StartForm,
   type StartKind,
+  type StartLanguage,
 } from "@/utils/drama/start-settings";
 import { pickVideoModel } from "@/utils/drama/video-models";
 import { isCurrentPreset, PROMPT_STEPS } from "@/utils/drama/prompts";
@@ -293,23 +294,35 @@ export function StartBody({
   const [editor, setEditor] = useState<{ step: PromptStep; item: MyPrompt | null } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [openedPresets, setOpenedPresets] = useState<PromptLibrary["presets"] | null>(null);
   // 自定义题材 / 画风的填写弹窗：null 表示关闭
   const [customizing, setCustomizing] = useState<"genre" | "style" | null>(null);
-  if (!openedPresets && library.ready && library.presetStatus === "ready") {
-    setOpenedPresets(library.presets);
+  /**
+   * 目录快照：开窗时定一次，切完成片语言再定一次。
+   * 中途运营换版本不跟着换——默认项和正文不能在使用者不知情时被改走；换语言则是另一套目录，必须跟着换。
+   */
+  const [catalog, setCatalog] = useState<{
+    language: StartLanguage;
+    presets: PromptLibrary["presets"];
+  } | null>(null);
+  if (library.ready && library.presetStatus === "ready" && catalog?.language !== library.language) {
+    setCatalog({ language: library.language, presets: library.presets });
   }
   const patch = useCallback((change: Partial<StartForm>) => {
     setForm((prev) => ({ ...prev, ...change }));
   }, []);
 
-  /** 提示词选择：库加载完后，被删的我的提示词 / 停用的技能回落为内置（读取时推导，不回写） */
+  /**
+   * 提示词选择：按当前成片语言的目录校正——被删的「我的提示词」、停用的技能、切语言前选的预设
+   * 都回落到本语言的默认项（读取时推导，不回写表单）。
+   * 新语言的目录还没到就先按内置走，不拿旧语言的正文去估价或建剧。
+   */
+  const presetGroup = useMemo(
+    () => (catalog?.language === form.language ? catalog.presets : {}),
+    [catalog, form.language],
+  );
   const prompts = useMemo(
-    () =>
-      openedPresets
-        ? reconcilePrompts(form.prompts, library.mine, library.skills, openedPresets)
-        : form.prompts,
-    [form.prompts, library.mine, library.skills, openedPresets],
+    () => reconcilePrompts(form.prompts, library.mine, library.skills, presetGroup),
+    [form.prompts, library.mine, library.skills, presetGroup],
   );
 
   const word = unitWord(pre.unitKind);

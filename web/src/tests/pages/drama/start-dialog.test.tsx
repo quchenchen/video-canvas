@@ -311,6 +311,64 @@ test("规划估算发现模板已更新时刷新目录，保留表单和其他�
   }
 });
 
+describe("开拍设置：切完成片语言", () => {
+  const zhPlan = { id: "zh-plan", revision: 1, name: "标准版", description: "" };
+  const enPlan = { id: "en-plan", revision: 1, name: "Standard", description: "" };
+  const group = (
+    language: "zh" | "en",
+    item: typeof zhPlan,
+  ): { step: "plan"; language: "zh" | "en"; default_id: string; items: (typeof zhPlan)[] } => ({
+    step: "plan",
+    language,
+    default_id: item.id,
+    items: [item],
+  });
+
+  /** 语言可切的最小外壳：真实弹窗由 usePromptLibrary 驱动，这里只换目录 */
+  const Harness = ({ onSubmit }: { onSubmit: (input: CreateDramaInput) => Promise<void> }) => {
+    const [language, setLanguage] = useState<"zh" | "en">("zh");
+    return (
+      <StartBody
+        pre={pre()}
+        library={{
+          ...library,
+          language,
+          setLanguage: (next) => setLanguage(next),
+          presets: { plan: group(language, language === "en" ? enPlan : zhPlan) },
+        }}
+        onCancel={() => {}}
+        onSubmit={onSubmit}
+      />
+    );
+  };
+
+  const rowLabel = (name: string) =>
+    [...dom.win.document.querySelectorAll("span")]
+      .find((element) => element.textContent === name)
+      ?.parentElement?.querySelector("button")?.textContent;
+
+  test("切到英文后分集规划跟着换成英文默认项，提交的也是英文预设", async () => {
+    const calls: CreateDramaInput[] = [];
+    const mounted = await dom.mount(<Harness onSubmit={async (input) => void calls.push(input)} />);
+    try {
+      expect(rowLabel("分集规划")).toBe("标准版 · 默认");
+      await dom.click(byText(mounted.container, "中文"));
+      await dom.flush();
+      await dom.click(byText(dom.win.document.body, "English"));
+      await dom.flush();
+      // 旧语言那条预设不能留在表单里：换成本语言的默认项，也不出现「请重新选择」
+      expect(rowLabel("分集规划")).toBe("Standard · 默认");
+      expect(mounted.container.textContent).not.toContain("请重新选择");
+      await dom.click(startButton(mounted.container));
+      await dom.flush();
+      expect(calls[0]?.language).toBe("en");
+      expect(calls[0]?.prompts?.plan).toEqual({ source: "preset", id: "en-plan", revision: 1 });
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
 describe("开拍设置：侧滑到提示词编辑器", () => {
   test("等待默认正文加载完成后，才以它起草个人提示词", async () => {
     const { StartDialog } = await import("@/pages/drama/start-dialog");
