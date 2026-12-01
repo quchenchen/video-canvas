@@ -215,7 +215,8 @@ export function AgentPanel({
 
   /** Esc 停止本轮：焦点在浮窗里、输入框为空、没有在等你决定（弹层在浮窗外，按 Esc 只关弹层） */
   const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (e.key !== "Escape" || !ctl.busy || ctl.pending || text.trim()) return;
+    if (e.key !== "Escape" || !ctl.busy || ctl.pending || text.trim() || attachments.items.length)
+      return;
     if (!scope.current?.contains(e.target as Node)) return;
     e.preventDefault();
     void ctl.stop();

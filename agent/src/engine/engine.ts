@@ -42,7 +42,13 @@ import {
   parseTitle,
   stripMentions,
 } from "../title.ts";
-import { attachmentViews, inputContent, type AttachmentCheck } from "../attachments.ts";
+import {
+  attachmentViews,
+  inputContent,
+  type AttachmentCheck,
+  type AttachmentView,
+  type InputContent,
+} from "../attachments.ts";
 import {
   ACTIVITY_CONCURRENCY,
   ACTIVITY_MIN_TOOLS,
@@ -1448,15 +1454,49 @@ export class AgentEngine {
    */
   async #submitWithHeld(a: Active, text: string): Promise<Submission> {
     const held = [...a.unread];
-    const content = held.length
-      ? `${text}\n\n用户在等待期间补充了：\n${held.map(([, t]) => `- ${t}`).join("\n")}`
-      : text;
+    const content = await this.#heldInput(a, text, held);
     const sub = await a.conv.submit({ type: "input", content }, context);
     this.#emitRead(
       a,
       held.map(([id]) => id),
     );
     return sub;
+  }
+
+  /** 等待期间只保存素材引用，继续时按原消息重新校验归属并取回附件内容，兼容服务重启。 */
+  async #heldInput(a: Active, text: string, held: Array<[string, string]>): Promise<InputContent> {
+    if (!held.length) return text;
+    const refs = new Map<string, AttachmentView[]>();
+    const wanted = new Set(held.map(([id]) => id));
+    for (const event of this.#o.store.listRunEvents(a.run.id)) {
+      if (event.type !== "message.user") continue;
+      const msg = event.payload as { id?: string; attachments?: AttachmentView[] };
+      if (msg.id && wanted.has(msg.id) && msg.attachments?.length) {
+        refs.set(msg.id, msg.attachments);
+      }
+    }
+    const lead = `${text}\n\n用户在等待期间补充了：\n`;
+    if (!refs.size) return lead + held.map(([, msg]) => `- ${msg}`).join("\n");
+    const blocks: Exclude<InputContent, string> = [{ type: "text", text: lead }];
+    for (const [id, msg] of held) {
+      const attachments = refs.get(id);
+      let content: InputContent = `- ${msg}`;
+      if (attachments) {
+        try {
+          const checked = await this.#o.platform.checkAttachments(
+            a.run.userId,
+            attachments.map((item) => item.asset_id),
+          );
+          content = inputContent(content, checked);
+        } catch {
+          content += "\n（此条消息的附件已无法读取，请告诉用户。）";
+        }
+      }
+      blocks.push(
+        ...(typeof content === "string" ? [{ type: "text" as const, text: content }] : content),
+      );
+    }
+    return blocks;
   }
 
   // ---- 继续 ----

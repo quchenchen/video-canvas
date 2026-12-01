@@ -78,8 +78,8 @@ func (w *Worker) fail(ctx context.Context, t *model.GenerationTask, snap *provid
 		// 上游账户余额不足是运维问题，必须告警
 		log.Error("【告警】上游账户余额不足，请尽快充值", append(fields, pluginFields(snap)...)...)
 	case f.class == provider.ClassSubmitUnknown:
-		// 提交读超时，上游可能已经创建了任务并计费，需要人工核对
-		log.Warn("提交结果未知（读超时），任务已失败并退积分，请人工核对上游是否产生了任务", fields...)
+		// 提交请求已发给上游后出错（读超时、连接中断、结果没收完整），上游可能已经创建了任务并计费，需要人工核对
+		log.Warn("提交结果未知（请求已发出但没收到完整结果），任务已失败并退积分，请人工核对上游是否产生了任务", fields...)
 	default:
 		log.Warn("任务失败", fields...)
 	}

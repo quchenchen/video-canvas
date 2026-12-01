@@ -95,29 +95,13 @@ func (s *AdminAssistantService) channelSecretState(ctx context.Context, key stri
 
 // toolAdminTestRun 校验真实输入并预估成本，提案阶段绝不创建任务或发网络请求。
 func (b *AgentBridge) toolAdminTestRun(ctx context.Context, tc *toolCall) (*toolOut, error) {
-	var req struct {
-		ModelKey string         `json:"model_key"`
-		Input    map[string]any `json:"input"`
-		Reason   string         `json:"reason"`
-	}
-	if json.Unmarshal(tc.args, &req) != nil || req.ModelKey == "" || req.Input == nil || strings.TrimSpace(req.Reason) == "" {
+	var req adminTrialRequest
+	if json.Unmarshal(tc.args, &req) != nil || strings.TrimSpace(req.Reason) == "" {
 		return nil, fail("需要 model_key、input 和 reason")
 	}
-	if containsAdminCredential(req.Input) {
-		return nil, fail("试跑 input 不能包含凭证")
-	}
-	body, _, _, err := b.d.Admin.ReadModel(ctx, req.ModelKey)
+	cfg, input, err := b.d.Admin.prepareTrialInput(ctx, tc.run.UserID, req)
 	if err != nil {
 		return nil, err
-	}
-	raw, _ := json.Marshal(body)
-	cfg, issues := modelcfg.ParseModel(raw)
-	if cfg == nil || len(issues) > 0 {
-		return nil, fail("模型配置尚未通过校验")
-	}
-	input, inputIssues := modelcfg.ValidateInput(cfg.Kind, cfg.Capabilities, req.Input)
-	if len(inputIssues) > 0 {
-		return nil, fail("试跑输入未通过校验：%s", modelcfg.JoinFieldErrors(inputIssues))
 	}
 	attempt, err := b.d.Admin.claimAttempt(ctx, tc.run.ID, "test_run", req.ModelKey)
 	if err != nil {
@@ -132,6 +116,18 @@ func (b *AgentBridge) toolAdminTestRun(ctx context.Context, tc *toolCall) (*tool
 		return nil, err
 	}
 	prompt, _ := input["prompt"].(string)
+	// 审批会经 JavaScript 往返，素材雪花 ID 必须转成十进制字符串才能保留签名和精度。
+	for _, media := range modelcfg.MediaKinds {
+		ids, ok := input[media.Key].([]uint64)
+		if !ok {
+			continue
+		}
+		assetIDs := make([]string, len(ids))
+		for i, id := range ids {
+			assetIDs[i] = strconv.FormatUint(id, 10)
+		}
+		input[media.Key] = assetIDs
+	}
 	p := AdminActionPayload{ModelKey: req.ModelKey, ModelLabel: cfg.Label, Input: input, InputSummary: fmt.Sprintf("%s · %v · 提示词 %d 字", cfg.Kind, input["op"], len([]rune(prompt))), Estimate: estimate, Attempt: &attempt, AttemptsLeft: &left, Reason: req.Reason, RequiredRole: model.RoleAdmin}
 	return b.proposeAdminAction(ctx, tc, "admin_test_run", p, "请在试跑卡片同意真实调用，可能产生上游费用。")
 }

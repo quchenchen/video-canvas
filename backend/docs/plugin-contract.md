@@ -150,7 +150,7 @@ meta: {
 
 | 钩子                                   | 入参                                          | 返回                                                                                               |
 | -------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `buildPrepareRequests(ctx)`            | ctx                                           | 请求描述数组（≤8 个）；可选                                                                        |
+| `buildPrepareRequests(ctx)`            | ctx                                           | 请求描述数组（≤16 个，超出按插件级失败）；可选                                                      |
 | `parsePrepareResponses(ctx, resps)`    | ctx，响应对象数组                             | `prepared`（任意 JSON）；放进 `ctx.prepared` 给提交用，并持久化                                    |
 | `buildSubmitRequest(ctx)`              | ctx                                           | 请求描述                                                                                           |
 | `parseSubmitResponse(ctx, resp)`       | ctx，响应                                     | `{ providerTaskId?, state?, immediate? }`                                                          |
@@ -249,8 +249,8 @@ meta: {
 | runner 连不上                                         | `retryable`，错误码 `plugin_runner_unavailable`；任务保持 pending 直到恢复（不消耗重试次数）                                                                                                                                     |
 | 调用进行中 runner 崩溃                                | `retryable`，错误码 `plugin_runner_crashed`；任务重试一次，再次崩溃就失败退积分                                                                                                                                                  |
 | 上游非 2xx                                            | 先 `classifyError`；没实现或返回 null 则用默认规则：响应文本（小写）含 `balance` / `insufficient` / `quota` / `credit` / `余额` / `额度` → `provider_balance`；429 与 5xx → `retryable`；404 / 410 → `terminal`；其余 `terminal` |
-| 网络错误 / 连不上上游                                 | `retryable`                                                                                                                                                                                                                      |
-| 提交请求已发出但没收到完整响应（读超时等）            | `submit_unknown`（失败并退积分，告警人工核对）                                                                                                                                                                                   |
+| 网络错误 / 连不上上游（提交请求还没发出去，或准备、查询、取消阶段） | `retryable`（提交阶段只在请求确定没发出去时重试：拨号、DNS 失败、内网拦截） |
+| 提交请求已完整发给上游后出错（读超时、连接中断、响应没读完、同步二进制结果没存下） | `submit_unknown`（失败并退积分，告警人工核对；不自动重提，避免上游重复建任务、重复计费） |
 | 请求被 SSRF 防护拒绝                                  | `terminal`，错误码 `ssrf_blocked`                                                                                                                                                                                                |
 | 渠道 Key 未设置                                       | `terminal`，错误码 `secret_unavailable`                                                                                                                                                                                          |
 

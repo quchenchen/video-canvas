@@ -322,7 +322,7 @@ export function AgentEditor({
   onChange: (text: string) => void;
   /** 按了 Enter */
   onSubmit: () => void;
-  /** 粘贴或拖入了图片：调用方把它们落到画布并作为 chip 插回来；不传则走默认行为 */
+  /** 粘贴或拖入的图片交给附件托盘；不传则走默认行为。 */
   onImages?: (files: File[]) => void;
   /** 能不能用 @ 引用节点；后台助手没有画布，关掉。创建编辑器时读一次 */
   mentions?: boolean;
@@ -333,7 +333,7 @@ export function AgentEditor({
   const onImagesRef = useRef(onImages);
   onImagesRef.current = onImages;
   /** 编辑器的 paste / drop 钩子只在创建时绑一次，经 ref 拿最新的回调；返回 true 表示已处理 */
-  const attachImages = (files: FileList | null | undefined) => {
+  const attachImages = (files: ArrayLike<File> | null | undefined) => {
     const handler = onImagesRef.current;
     const { images, skipped, clipped } = pickImageFiles(files);
     if (!handler || images.length === 0) return false;
@@ -482,7 +482,18 @@ export function AgentEditor({
         return false;
       },
       // 粘贴 / 拖入图片：交给 onImages 走「上传图片」同一条路；没有图片时放行，文字照常粘进来
-      handlePaste: (_view, event) => attachImages(event.clipboardData?.files),
+      handlePaste: (_view, event) => {
+        const data = event.clipboardData;
+        if (!data) return false;
+        // 有些浏览器把剪贴板截图只暴露为 DataTransferItem。
+        if (data.files.length > 0) return attachImages(data.files);
+        return attachImages(
+          Array.from(data.items ?? []).flatMap((item) => {
+            const file = item.kind === "file" ? item.getAsFile() : null;
+            return file ? [file] : [];
+          }),
+        );
+      },
       handleDrop: (_view, event) => attachImages((event as DragEvent).dataTransfer?.files),
     },
     onUpdate: ({ editor: e }) => {

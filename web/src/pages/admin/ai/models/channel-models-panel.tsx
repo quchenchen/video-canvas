@@ -180,14 +180,16 @@ function PanelBody({
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3" aria-label="模型管理">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-base font-semibold">模型管理</h2>
+        <h2 className="text-base font-semibold" data-admin-tour="models" tabIndex={-1}>
+          模型管理
+        </h2>
         <Tag className="tabular-nums">{count}</Tag>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={onPull}>
             <RefreshCw />
             拉取模型
           </Button>
-          <Button onClick={ws.startNew}>
+          <Button data-admin-tour="new-model" onClick={ws.startNew}>
             <Plus />
             新增模型
           </Button>

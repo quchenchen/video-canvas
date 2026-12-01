@@ -51,3 +51,28 @@ func TestPromptsMentionCharacterAndLocationSettings(t *testing.T) {
 		}
 	}
 }
+
+// 竖屏剧（9:16）的角色四视图必须是 2x2 四宫格，不能沿用横版「左40%特写 + 右60%三全身」。
+// 生成参数早已按剧集画幅走，提示词不分画幅就会出现「竖版参数 + 横版构图」的错配：
+// 出图看上去仍是横版分栏，特写被压扁在三全身旁边。
+func TestAssetPromptFourViewAdaptsRatio(t *testing.T) {
+	prompt, err := Prompt("asset_prompts", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{
+		"宽大于高", "高大于宽", "2x2 四宫格", "四画面不对称分栏",
+		"左上", "右上", "左下", "右下", "严格90度侧面", "背面",
+	} {
+		if !strings.Contains(prompt, w) {
+			t.Errorf("资产图提示词的四视图构图缺少画幅分支关键要求 %q", w)
+		}
+	}
+	// 正文不要出现「横屏 / 竖屏 / 横版 / 竖版」：asset_prompts_format 要求最终 prompt 删掉版式写法，
+	// 正文教模型写这些词，整理时会被删掉，构图分支反而失效。
+	for _, bad := range []string{"横屏", "竖屏", "横版", "竖版"} {
+		if strings.Contains(prompt, bad) {
+			t.Errorf("资产图提示词正文不该出现版式词 %q（格式段要求最终 prompt 不含版式写法）", bad)
+		}
+	}
+}

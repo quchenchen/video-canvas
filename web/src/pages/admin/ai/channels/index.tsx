@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, RadioTower } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -30,6 +30,8 @@ import { canManageInfra } from "@/utils/admin/role";
 import { openDeleteDialog } from "../delete-dialog";
 import { ChannelModelsPanel } from "../models/channel-models-panel";
 import { useChannelLoads } from "../overview/use-overview-stats";
+import { useAdminOnboarding } from "../../onboarding/context";
+import { channelGuide } from "../../onboarding/steps";
 import { useAdminCatalogOptions } from "../../use-admin";
 import { ChannelHeader } from "./channel-header";
 import { SUPER_ONLY, ChannelList } from "./channel-list";
@@ -52,6 +54,7 @@ type DeepLink = { model: string; test: boolean; resolving: boolean };
  * - 渠道或模型有改动：重新拉渠道清单与模型数；拉取导入后再递增 reloadToken 让模型表刷新。
  */
 export default function ChannelsPage() {
+  const { setChannelGuide, setChannelRetry, refreshModels } = useAdminOnboarding();
   const { catalog } = useAdminCatalogOptions();
   const { channels, channelsStatus, plugins, pluginsStatus, reloadChannels } = catalog;
   const role = useAdminStore((state) => state.role);
@@ -143,6 +146,32 @@ export default function ChannelsPage() {
     void reloadModelCounts();
   }, [reloadChannels, reloadModelCounts]);
 
+  const nextGuide = useMemo(() => {
+    if (channelsStatus === "error" || modelCounts.status === "error")
+      return { step: "channel-error" } as const;
+    if (channelsStatus !== "ready" || modelCounts.status !== "ready") return null;
+    return channelGuide(channel, channels, modelCounts.models, canWrite);
+  }, [canWrite, channel, channels, channelsStatus, modelCounts.models, modelCounts.status]);
+
+  useEffect(() => {
+    setChannelGuide(nextGuide);
+  }, [nextGuide, setChannelGuide]);
+  useEffect(() => () => setChannelGuide(null), [setChannelGuide]);
+  useEffect(() => {
+    setChannelRetry(refreshAll);
+    return () => setChannelRetry(null);
+  }, [refreshAll, setChannelRetry]);
+
+  const modelChanged = useCallback(() => {
+    refreshAll();
+    refreshModels();
+  }, [refreshAll, refreshModels]);
+
+  const channelChanged = () => {
+    void reloadChannels();
+    refreshModels();
+  };
+
   // 后台助手应用了模型变更单：重新拉渠道、模型数和模型表
   useAdminConfigChanged("model", () => {
     refreshAll();
@@ -156,14 +185,14 @@ export default function ChannelsPage() {
     openChannelDialog({
       onSaved: (key, created) => {
         if (created) selectChannel(key);
-        void reloadChannels();
+        channelChanged();
       },
     });
 
   const editChannel = (target: ChannelOption) =>
     openChannelDialog({
       channel: target,
-      onSaved: () => void reloadChannels(),
+      onSaved: channelChanged,
     });
 
   const setKey = (target: ChannelOption) =>
@@ -172,7 +201,7 @@ export default function ChannelsPage() {
       channelName: target.name,
       secretSet: target.secret_set,
       secretKeySet: target.secret_key_set,
-      onSaved: () => void reloadChannels(),
+      onSaved: channelChanged,
     });
 
   const setEnabled = async (target: ChannelOption, enabled: boolean) => {
@@ -182,6 +211,7 @@ export default function ChannelsPage() {
         ? `渠道「${target.name}」已启用`
         : `渠道「${target.name}」已停用，画布里它的模型已不可见`,
     );
+    refreshModels();
     await reloadChannels();
   };
 
@@ -212,7 +242,7 @@ export default function ChannelsPage() {
         setWanted(null);
         setDeepLink(null);
         setSearchParams({}, { replace: true });
-        refreshAll();
+        modelChanged();
       },
       onChanged: () => {
         void reloadModelCounts();
@@ -226,7 +256,7 @@ export default function ChannelsPage() {
       canWriteChannel: canWrite,
       onImported: () => {
         setReloadToken((n) => n + 1);
-        refreshAll();
+        modelChanged();
       },
       onManualAdd: () => setNewModelToken((n) => n + 1),
     });
@@ -260,7 +290,11 @@ export default function ChannelsPage() {
           onRetry={() => void reloadChannels()}
         />
 
-        <section data-slot="channel-detail" className="flex min-h-0 min-w-0 flex-col gap-5">
+        <section
+          data-admin-tour="channel-detail"
+          data-slot="channel-detail"
+          className="flex min-h-0 min-w-0 flex-col gap-5"
+        >
           {channelsStatus === "loading" ? (
             <>
               <Skeleton className="h-24" />
@@ -315,7 +349,7 @@ export default function ChannelsPage() {
                 onOpenHandled={() => setDeepLink(null)}
                 canWriteChannel={canWrite}
                 reloadToken={reloadToken}
-                onChanged={refreshAll}
+                onChanged={modelChanged}
                 onPull={() => pullModels(channel)}
                 openModelKey={modelDeepLink?.model ?? null}
                 openTest={modelDeepLink?.test ?? false}

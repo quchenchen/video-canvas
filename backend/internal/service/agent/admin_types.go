@@ -63,6 +63,8 @@ type AdminAssistantDeps struct {
 	ChannelWriter AdminChannelWriter
 	Checker       provider.PluginDraftChecker
 	Trials        AdminTrialRunner
+	TrialAssets   AdminTrialAssets
+	TrialPreview  AdminTrialPreview
 	Attempts      AdminAttemptStore
 	Models        AdminModelReader
 	Writer        AdminModelWriter
@@ -71,6 +73,18 @@ type AdminAssistantDeps struct {
 	Settings      *service.PricingSettingsService
 	Audit         AdminAuditReader
 	Now           func() time.Time
+}
+
+// AdminTrialAssets 解析当前管理员自己的平台素材。
+type AdminTrialAssets interface {
+	// GetOwnedByStorageKey 用用户和对象 key 同时查找素材。
+	GetOwnedByStorageKey(ctx context.Context, userID uint64, key string) (*model.Asset, error)
+}
+
+// AdminTrialPreview 复用模型管理页的离线试跑。
+type AdminTrialPreview interface {
+	// DryRun 校验素材归属和构造请求的钩子，不向上游发送请求。
+	DryRun(ctx context.Context, userID uint64, modelKey string, input map[string]any) (any, error)
 }
 
 // AdminDiagnosticReader 只读取当前管理员自己的失败请求元信息。

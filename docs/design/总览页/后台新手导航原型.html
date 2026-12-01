@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="zh-CN" class="admin-theme">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>后台新手导航原型</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/driver.js@1.14.0/dist/driver.css">
+<script defer src="https://cdn.jsdelivr.net/npm/driver.js@1.14.0/dist/driver.js.iife.js"></script>
+<style>
+  :root {
+    color-scheme: light;
+    --background: oklch(0.95 0.007 85);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(0.985 0.004 85);
+    --sidebar: oklch(0.985 0 0);
+    --muted: oklch(0.92 0.008 85);
+    --muted-foreground: oklch(0.5 0.015 85);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --chrome: oklch(1 0 0 / 0.82);
+    --chrome-border: oklch(0 0 0 / 0.08);
+    --chrome-hover: oklch(0 0 0 / 0.05);
+    --ring: oklch(0.708 0 0);
+    --stage: oklch(0.13 0 0);
+    --elevation-far: oklch(0 0 0 / 0.18);
+    --status-success: oklch(0.6 0.15 155);
+    --fast: 120ms;
+    --base: 180ms;
+    --exit: 126ms;
+    --ease: cubic-bezier(0.2, 0, 0, 1);
+    font: 14px/1.5 "Geist Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .dark {
+    color-scheme: dark;
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --chrome: oklch(0.2 0 0 / 0.78);
+    --chrome-border: oklch(1 0 0 / 0.12);
+    --chrome-hover: oklch(1 0 0 / 0.08);
+    --ring: oklch(0.556 0 0);
+    --elevation-far: oklch(0 0 0 / 0.42);
+    --status-success: oklch(0.75 0.15 155);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--sidebar); color: var(--foreground); }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: 24px; margin-bottom: 16px; }
+  h2 { font-size: 16px; }
+  h3 { font-size: 14px; }
+  button, input, select { font: inherit; }
+  button { cursor: pointer; }
+  button, select, input { color: inherit; }
+  button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--ring); outline-offset: 3px;
+  }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .pill, .driver-popover.admin-tour .driver-popover-next-btn {
+    border: 1px solid var(--chrome-border); background: var(--chrome); color: var(--foreground);
+    min-height: 36px; padding: 0 14px; border-radius: 999px; white-space: nowrap;
+    transition: transform var(--fast) var(--ease);
+  }
+  .pill:hover { background: var(--muted); }
+  .pill:active, .driver-popover-next-btn:active { transform: scale(0.96); }
+  .primary, .primary:hover, .driver-popover.admin-tour .driver-popover-next-btn {
+    background: var(--primary); color: var(--primary-foreground); font-weight: 600;
+  }
+  .glass, .driver-popover.admin-tour {
+    background: var(--chrome); color: var(--foreground); border: 1px solid var(--chrome-border);
+    border-radius: 16px; backdrop-filter: blur(24px) saturate(1.5);
+  }
+  .shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); padding: 8px; gap: 8px; min-height: 100svh; }
+  .sidebar { padding: 16px 8px; }
+  .sidebar strong, .sidebar small { display: block; padding: 0 12px 12px; }
+  .sidebar small, .muted { color: var(--muted-foreground); }
+  .sidebar button { display: block; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 8px; padding: 8px 12px; }
+  .sidebar button[aria-current="page"], .sidebar button:hover { background: var(--muted); }
+  .workspace { display: flex; gap: 8px; min-width: 0; }
+  .panel { flex: 1; min-width: 0; background: var(--background); border-radius: 22px; border: 1px solid var(--chrome-border); }
+  .topbar { display: flex; align-items: center; gap: 8px; padding: 8px 20px; min-height: 56px; }
+  .topbar .pill { min-height: 40px; }
+  #crumb { margin-right: auto; color: var(--muted-foreground); }
+  main { padding: 24px; }
+  .guide-bar, .row, .model-actions { display: flex; align-items: center; gap: 12px; }
+  .guide-bar, .row { justify-content: space-between; padding: 16px; }
+  .guide-bar { margin-bottom: 16px; flex-wrap: wrap; }
+  .steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted-foreground); }
+  .steps strong { color: var(--foreground); }
+  .steps .done { color: var(--status-success); }
+  .stats, .columns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .stats article, .task-card, .channel-list, .channel-detail { padding: 16px; }
+  .value { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .task-card { margin-top: 12px; min-height: 192px; }
+  .empty { display: grid; justify-items: center; place-content: center; min-height: 220px; gap: 12px; text-align: center; }
+  .columns { grid-template-columns: 224px minmax(0, 1fr); }
+  .channel-list { display: grid; gap: 12px; align-content: start; }
+  .channel-details { margin: 12px 0; }
+  .model-actions { flex-wrap: wrap; margin-top: 20px; justify-content: space-between; }
+  .model-row { padding: 12px 0 0; border-top: 1px solid var(--chrome-border); margin-top: 12px; }
+  #drawer { width: 460px; flex: 0 0 460px; display: flex; flex-direction: column; min-height: 500px; }
+  #drawer:not([hidden]) { animation: reveal var(--base) var(--ease); }
+  .drawer-content { display: grid; align-content: center; justify-items: center; text-align: center; gap: 12px; flex: 1; padding: 16px; }
+  .compose { display: flex; align-items: end; gap: 8px; padding: 16px; }
+  .compose textarea, .sheet input, .sheet select, .demo select {
+    padding: 8px 12px; min-width: 0; border: 1px solid var(--chrome-border); background: var(--card); border-radius: 12px;
+  }
+  .compose textarea { flex: 1; resize: vertical; color: inherit; font: inherit; }
+  .sheet { width: min(460px, calc(100vw - 32px)); color: var(--foreground); background: var(--card); }
+  .sheet[open] { animation: reveal var(--base) var(--ease); }
+  dialog::backdrop { background: var(--elevation-far); }
+  .sheet form { display: grid; gap: 12px; }
+  .sheet label { display: grid; gap: 4px; }
+  .sheet footer { display: flex; justify-content: end; gap: 8px; margin-top: 8px; }
+  .demo { position: fixed; bottom: 12px; left: 12px; display: grid; gap: 8px; padding: 12px; font-size: 12px; }
+  .driver-popover.admin-tour, #offline-tour {
+    width: min(300px, calc(100vw - 32px)); max-width: none; padding: 16px;
+    box-shadow: 0 12px 32px var(--elevation-far); font-family: inherit;
+    animation: reveal var(--base) var(--ease);
+  }
+  .driver-popover.admin-tour.exiting, #offline-tour.exiting { animation: leave var(--exit) var(--ease) forwards; }
+  .driver-popover.admin-tour .driver-popover-title { color: var(--foreground); font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1.5; }
+  .driver-popover.admin-tour .driver-popover-description, #offline-desc { color: var(--muted-foreground); font: inherit; font-size: 13px; }
+  .driver-popover.admin-tour .driver-popover-close-btn { color: var(--muted-foreground); width: 32px; height: 32px; }
+  .driver-popover.admin-tour .driver-popover-arrow { display: none; }
+  .driver-popover.admin-tour .driver-popover-footer { margin-top: 12px; }
+  .driver-popover.admin-tour .driver-popover-next-btn { min-height: 32px; text-shadow: none; font-size: 13px; }
+  .driver-popover.admin-tour .driver-popover-progress-text { font: inherit; font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .driver-active-element { outline: 2px solid var(--ring); outline-offset: 4px; }
+  @keyframes reveal { from { opacity: 0; transform: translateY(4px); } }
+  @keyframes leave { to { opacity: 0; } }
+  @media (max-width: 1100px) { .shell { grid-template-columns: 156px minmax(0, 1fr); } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .columns { grid-template-columns: 1fr; } }
+  @media (max-width: 767px) {
+    .shell { display: block; padding: 0; }
+    .sidebar, .nav-label, .crumb-group { display: none; }
+    .panel { border-radius: 0; min-height: 100svh; }
+    main { padding: 16px; padding-bottom: 100px; }
+    .topbar { padding-inline: 12px; }
+    #drawer { position: fixed; z-index: 40; inset: 8px; width: auto; min-height: 0; background: var(--card); }
+    .guide-bar .pill { width: 100%; }
+  }
+  @media (min-width: 768px) { .nav-icon { display: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    @keyframes reveal { from { opacity: 0; } }
+    .pill:active, .driver-popover-next-btn:active { transform: none; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="sidebar" aria-label="后台菜单">
+    <strong>管理后台</strong>
+    <small>AI 配置</small>
+    <button id="nav-overview" aria-current="page">总览</button>
+    <button id="nav-channels">模型渠道</button>
+  </nav>
+  <div class="workspace">
+    <section class="panel">
+      <header class="topbar">
+        <span id="crumb"><span class="crumb-group">AI 配置 / </span><span id="crumb-page">总览</span></span>
+        <button id="guide" class="pill" aria-label="新手导航" title="新手导航"><span class="nav-label">新手导航</span><span class="nav-icon" aria-hidden="true">?</span></button>
+        <button id="assistant" class="pill" aria-controls="drawer" aria-expanded="false" title="小镜">◈ 小镜</button>
+        <button id="theme" class="pill" aria-label="切换主题">◐</button>
+      </header>
+      <main id="overview">
+        <h1>总览</h1>
+        <section id="guide-bar" class="glass guide-bar" aria-label="开始使用小镜">
+          <strong>开始使用小镜</strong>
+          <div class="steps" aria-hidden="true"><span id="setup-label">配置 Agent 模型</span><span>→</span><span id="open-label">打开小镜</span></div>
+          <button id="start" class="pill primary">配置 Agent</button>
+        </section>
+        <div class="stats">
+          <article class="glass"><h3 class="muted">今日任务</h3><div class="value">0</div></article>
+          <article class="glass"><h3 class="muted">成功率 · 近 7 天</h3><div class="value">—</div></article>
+          <article class="glass"><h3 class="muted">在线模型</h3><div class="value" id="model-count">0</div></article>
+          <article class="glass"><h3 class="muted">可用渠道</h3><div class="value" id="channel-count">0</div></article>
+        </div>
+        <section class="glass task-card"><h2>任务量</h2><div class="empty muted">暂无任务</div></section>
+      </main>
+      <main id="channels" hidden>
+        <h1>模型渠道</h1>
+        <div class="columns">
+          <section class="glass channel-list"><h2>渠道</h2><span id="channel-name" class="muted">还没有渠道</span></section>
+          <section class="glass channel-detail">
+            <div id="no-channel" class="empty"><h2>还没有渠道</h2><button id="new-channel" class="pill primary">新增渠道</button><p id="denied" class="muted" hidden>请联系超级管理员配置模型渠道</p></div>
+            <div id="channel-config" hidden>
+              <h2 id="channel-title">模型供应商</h2>
+              <div class="channel-details muted" id="key-status"></div>
+              <button id="set-key" class="pill">设置 Key</button>
+              <div class="model-actions"><h2>模型管理</h2><button id="new-model" class="pill primary">新增模型</button></div>
+              <div id="model-row" class="row model-row" hidden><strong id="model-name">Agent 模型</strong><button id="enable" class="pill primary">启用</button></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </section>
+    <aside id="drawer" class="glass" aria-label="小镜" hidden>
+      <div class="row"><strong>◈ 小镜</strong><button id="close-assistant" class="pill" aria-label="关闭小镜">×</button></div>
+      <div class="drawer-content"><h2 id="assistant-title">小镜助手</h2><button id="starter" class="pill">查看当前配置</button><p id="reply" role="status"></p></div>
+      <form class="compose" id="compose"><textarea id="message" rows="2" aria-label="消息" placeholder="描述要调整的配置" required></textarea><button class="pill primary">发送</button></form>
+    </aside>
+  </div>
+</div>
+<div class="glass demo">
+  <label for="scenario">原型场景</label>
+  <select id="scenario">
+    <option value="fresh">空站点</option><option value="missing-key">渠道缺 Key</option>
+    <option value="channel">已有可用渠道</option><option value="draft">Agent 已保存</option>
+    <option value="ready">已有可用 Agent</option><option value="limited">普通管理员 · 无渠道</option>
+    <option value="error">模型清单读取失败</option>
+  </select>
+  <button id="reset" class="pill">重置并演示</button>
+</div>
+<dialog id="form-dialog" class="glass sheet" aria-labelledby="form-title">
+  <form id="edit-form"><h2 id="form-title"></h2><div id="fields"></div><footer><button id="cancel-form" type="button" class="pill">取消</button><button type="submit" class="pill primary">保存</button></footer></form>
+</dialog>
+<dialog id="offline-tour" class="glass sheet" aria-labelledby="offline-title" aria-describedby="offline-desc">
+  <h3 id="offline-title"></h3><p id="offline-desc"></p>
+  <footer><button id="offline-close" class="pill">稍后继续</button><button id="offline-next" class="pill primary"></button></footer>
+</dialog>
+<script>
+  const byId = (id) => document.getElementById(id);
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const exitDuration = 126;
+  const intro = {
+    element: "start", step: 1, title: "配置 Agent 模型",
+    description: "先启用一个 Agent 模型，让小镜可以开始对话。",
+    action: "去配置", next: () => { showPage("channels"); showCurrent(); },
+  };
+  const handoff = {
+    element: "assistant", step: 2, title: "打开小镜",
+    description: "可以让小镜接入生图或视频模型、调整定价、排查任务。修改配置前，小镜会请你确认。",
+    action: "打开小镜", next: () => openAssistant(true),
+  };
+  let state;
+  let tour;
+  let formKind;
+  let closing = false;
+  let returnFocus;
+
+  function render() {
+    const ready = state.model === "ready" && !state.failed;
+    byId("guide-bar").hidden = ready && (!state.guided || state.finished);
+    byId("start").textContent = state.failed ? "重试" : ready ? "打开小镜" : "配置 Agent";
+    byId("setup-label").textContent = state.failed ? "暂时无法检查 Agent 模型" : ready ? "✓ Agent 模型已启用" : "配置 Agent 模型";
+    byId("setup-label").classList.toggle("done", ready);
+    byId("open-label").hidden = state.failed;
+    byId("open-label").previousElementSibling.hidden = state.failed;
+    byId("no-channel").hidden = state.channel;
+    byId("channel-config").hidden = !state.channel;
+    byId("new-channel").hidden = state.limited;
+    byId("denied").hidden = !state.limited;
+    byId("channel-name").textContent = state.channel ? state.channelName : "还没有渠道";
+    byId("channel-title").textContent = state.channelName;
+    byId("key-status").textContent = state.key ? "渠道已启用 · API Key 已配置" : "渠道已启用 · API Key 未设置";
+    byId("set-key").hidden = state.key;
+    byId("new-model").disabled = !state.key;
+    byId("model-row").hidden = state.model === "none";
+    byId("model-name").textContent = state.modelName;
+    byId("enable").disabled = state.model === "ready";
+    byId("enable").textContent = state.model === "ready" ? "已启用" : "启用";
+    byId("model-count").textContent = state.model === "ready" ? "1" : "0";
+    byId("channel-count").textContent = state.key ? "1" : "0";
+    byId("assistant-title").textContent = ready ? "小镜助手" : state.failed ? "暂时无法检查 Agent 模型" : "暂时没有可用的 Agent 模型";
+    byId("starter").hidden = !ready;
+    byId("compose").hidden = !ready;
+  }
+  function showPage(page) {
+    state.page = page;
+    byId("overview").hidden = page !== "overview";
+    byId("channels").hidden = page !== "channels";
+    byId("crumb-page").textContent = page === "overview" ? "总览" : "模型渠道";
+    byId("nav-overview").ariaCurrent = page === "overview" ? "page" : "false";
+    byId("nav-channels").ariaCurrent = page === "channels" ? "page" : "false";
+  }
+  function closeDrawer() {
+    byId("drawer").hidden = true;
+    byId("assistant").ariaExpanded = "false";
+  }
+  function openAssistant(open) {
+    const ready = state.model === "ready" && !state.failed;
+    if (open && ready) {
+      state.finished = true;
+      state.guided = false;
+    }
+    byId("drawer").hidden = !open;
+    byId("assistant").ariaExpanded = String(open);
+    render();
+    if (open) (ready ? byId("starter") : byId("close-assistant")).focus();
+  }
+  function closeTour() {
+    tour?.destroy();
+    tour = null;
+    if (byId("offline-tour").open) byId("offline-tour").close();
+  }
+  function advance(step) {
+    if (closing) return;
+    closing = true;
+    const finish = () => {
+      closeTour();
+      closing = false;
+      step.next();
+    };
+    const bubble = document.querySelector(".driver-popover.admin-tour") ?? byId("offline-tour");
+    bubble.classList.add("exiting");
+    setTimeout(finish, exitDuration);
+  }
+  function showStep(step) {
+    closeTour();
+    const target = byId(step.element);
+    const createDriver = window.driver?.js?.driver;
+    if (!createDriver) {
+      byId("offline-tour").classList.remove("exiting");
+      byId("offline-title").textContent = step.title;
+      byId("offline-desc").textContent = step.description;
+      byId("offline-next").textContent = step.action;
+      byId("offline-next").onclick = () => advance(step);
+      byId("offline-tour").showModal();
+      return;
+    }
+    tour = createDriver({
+      animate: false, smoothScroll: !reduced.matches, overlayClickBehavior: "none",
+      overlayColor: "var(--stage)", overlayOpacity: 0.55, stagePadding: 6, stageRadius: 16,
+      disableActiveInteraction: true, popoverClass: "admin-tour",
+      showButtons: ["next", "close"], showProgress: true, progressText: step.step + " / 2",
+      closeBtnLabel: "稍后继续", onNextClick: () => advance(step),
+      onCloseClick: () => advance({ next: dismissGuide }),
+      onDestroyStarted: (_element, _step, { reason }) => {
+        if (reason === "escape" && !closing) advance({ next: dismissGuide });
+        else if (reason !== "escape") tour.destroy();
+      },
+      steps: [{
+        element: target?.getClientRects().length ? target : undefined,
+        popover: { title: step.title, description: step.description, nextBtnText: step.action, doneBtnText: step.action, side: "bottom", align: "end" },
+      }],
+    });
+    tour.drive();
+  }
+  function dismissGuide() {
+    state.guided = false;
+    closeTour();
+    if (returnFocus instanceof HTMLElement && returnFocus.getClientRects().length) returnFocus.focus();
+    else byId("guide").focus();
+    render();
+  }
+  function showCurrent() {
+    if (state.failed) {
+      showStep({ element: "guide", step: 1, title: "暂时无法检查 Agent 模型",
+        description: "请重试。", action: "重试", next: () => { state.failed = false; render(); showCurrent(); } });
+      return;
+    }
+    if (state.model === "ready") { showStep(handoff); return; }
+    if (state.page === "overview") { showStep(intro); return; }
+    if (!state.channel && state.limited) {
+      showStep({ element: "no-channel", step: 1, title: "需要可用渠道",
+        description: "请联系超级管理员配置模型渠道。", action: "知道了", next: () => dismissGuide() });
+      return;
+    }
+    if (state.model === "draft" && state.key) {
+      showStep({ element: "enable", step: 1, title: "启用 Agent 模型",
+        description: "模型已保存。启用后，小镜就能用它对话。", action: "启用模型", next: () => enableModel() });
+      return;
+    }
+    const step = !state.channel ? ["new-channel", "新增渠道", "填写供应商的 Base URL 和 API Key。"]
+      : !state.key ? ["set-key", "设置 API Key", "使用渠道的凭证表单保存 API Key。"]
+      : ["new-model", "新增 Agent 模型", "选择 Agent 能力，填写上游模型标识与接口格式，保存后启用。"];
+    showStep({ element: step[0], step: 1, title: step[1], description: step[2], action: step[1], next: () => openForm(step[0]) });
+  }
+  function begin(event) {
+    returnFocus = event?.currentTarget ?? byId("start");
+    state.guided = true;
+    closeDrawer();
+    render();
+    showCurrent();
+  }
+  function enableModel() {
+    state.model = "ready";
+    render();
+    if (state.guided) showCurrent();
+    else byId("assistant").focus();
+  }
+  const credentialField = '<label>API Key<input name="key" required type="password" value="demo-key" autocomplete="off"></label>';
+  const formCopy = {
+    "new-channel": ["新增渠道", '<label>渠道名称<input name="label" required value="示例渠道"></label><label>Base URL<input name="url" type="url" required value="https://provider.example/v1"></label>' + credentialField],
+    "set-key": ["设置 Key", credentialField],
+    "new-model": ["新增模型", '<label>名称<input name="label" required value="示例 Agent"></label><label>模型能力<select name="kind" required><option value="">选择模型能力</option><option value="agent">Agent</option></select></label><label>上游模型标识<input name="upstream" required value="example-agent"></label><label>接口格式<select name="format"><option>OpenAI 兼容</option><option>Gemini</option></select></label>'],
+  };
+  function openForm(kind) {
+    formKind = kind;
+    byId("form-title").textContent = formCopy[kind][0];
+    byId("fields").innerHTML = formCopy[kind][1];
+    byId("form-dialog").showModal();
+  }
+  byId("edit-form").onsubmit = (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    if (formKind === "new-channel") {
+      state.channel = true;
+      state.channelName = form.get("label");
+    }
+    if (formKind === "new-channel" || formKind === "set-key") state.key = true;
+    if (formKind === "new-model") { state.model = "draft"; state.modelName = form.get("label"); }
+    byId("form-dialog").close();
+    render();
+    if (state.guided) showCurrent();
+  };
+  function cancelForm() {
+    byId("form-dialog").close();
+    if (state.guided) showCurrent();
+  }
+  byId("cancel-form").onclick = cancelForm;
+  byId("form-dialog").oncancel = (event) => { event.preventDefault(); cancelForm(); };
+  byId("offline-close").onclick = () => advance({ next: dismissGuide });
+  byId("offline-tour").oncancel = (event) => {
+    event.preventDefault();
+    advance({ next: dismissGuide });
+  };
+  byId("guide").onclick = byId("start").onclick = begin;
+  byId("assistant").onclick = () => openAssistant(byId("drawer").hidden);
+  byId("close-assistant").onclick = () => { closeDrawer(); byId("assistant").focus(); };
+  byId("nav-overview").onclick = () => showPage("overview");
+  byId("nav-channels").onclick = () => showPage("channels");
+  byId("theme").onclick = () => document.documentElement.classList.toggle("dark");
+  for (const kind of Object.keys(formCopy)) byId(kind).onclick = () => openForm(kind);
+  byId("enable").onclick = enableModel;
+  byId("starter").onclick = () => {
+    byId("message").value = "查看当前页面的配置和状态";
+    byId("message").focus();
+  };
+  byId("compose").onsubmit = (event) => {
+    event.preventDefault();
+    byId("reply").textContent = "演示结果 · 1 个 Agent 模型可用";
+    byId("message").value = "";
+  };
+  function reset() {
+    closeTour();
+    closeDrawer();
+    const scenario = byId("scenario").value;
+    const key = ["channel", "draft", "ready"].includes(scenario);
+    state = {
+      page: "overview", channel: key || scenario === "missing-key", key,
+      channelName: "示例渠道", modelName: "示例 Agent",
+      model: scenario === "ready" ? "ready" : scenario === "draft" ? "draft" : "none",
+      limited: scenario === "limited", failed: scenario === "error", guided: false, finished: false,
+    };
+    byId("reply").textContent = "";
+    byId("message").value = "";
+    showPage("overview");
+    render();
+    if (state.model !== "ready" && !state.failed) begin();
+  }
+  byId("scenario").onchange = byId("reset").onclick = reset;
+  window.addEventListener("DOMContentLoaded", reset);
+</script>
+</body>
+</html>

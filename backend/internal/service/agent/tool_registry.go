@@ -86,6 +86,7 @@ var toolSpecs = []toolSpec{
 	{name: "show_card", label: "展示卡片", verb: "展示", run: nil},
 	{name: "admin_query", label: "查询后台记录", verb: "查询", scriptable: true, modes: []string{model.AgentModeAdmin}, run: (*AgentBridge).toolAdminQuery},
 	{name: "admin_get_resource", label: "读取后台资源", verb: "读取", scriptable: true, modes: []string{model.AgentModeAdmin}, run: (*AgentBridge).toolAdminGetResource},
+	{name: "admin_preview_test_run", label: "预检试跑输入", verb: "预检", scriptable: true, modes: []string{model.AgentModeAdmin}, run: (*AgentBridge).toolAdminPreviewTestRun},
 }
 
 // layoutModes 是能排列、删除和生成的任务模式：全能创作、分镜搭建和短剧助手。
@@ -93,8 +94,12 @@ var layoutModes = []string{model.AgentModeAll, model.AgentModeStoryboard, model.
 
 // allowsMode 判断任务模式能不能用这个工具；空模式按全能创作算。
 func (s *toolSpec) allowsMode(mode string) bool {
-	if mode == model.AgentModeAdmin && !strings.HasPrefix(s.name, "admin_") && s.name != "web_search" && s.name != "web_fetch" && s.name != "plan_update" && s.name != "show_card" {
-		return false
+	if mode == model.AgentModeAdmin && !strings.HasPrefix(s.name, "admin_") {
+		switch s.name {
+		case "web_search", "web_fetch", "plan_update", "show_card", "ask_user":
+		default:
+			return false
+		}
 	}
 	if s.modes == nil {
 		return true

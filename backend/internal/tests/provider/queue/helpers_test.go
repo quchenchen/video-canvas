@@ -219,12 +219,13 @@ type rig struct {
 type rigOpts struct {
 	userLimit   int
 	submitDelay time.Duration
-	conc        int                    // 并发；缺省 8
-	noStart     bool                   // 只建不跑（测试回滚、暂停前的准备）
-	notifier    provider.AgentNotifier // 非空时注册门铃 worker
-	agentNotify bool                   // 终态事务里是否入队门铃（Agent 已启用）
-	stepTrial   queue.StepTrialHandler // 非空时注册环节试跑 worker
-	marketing   queue.MarketingHandler // 非空时注册营销写脚本 worker
+	conc        int                         // 并发；缺省 8
+	noStart     bool                        // 只建不跑（测试回滚、暂停前的准备）
+	notifier    provider.AgentNotifier      // 非空时注册门铃 worker
+	agentNotify bool                        // 终态事务里是否入队门铃（Agent 已启用）
+	stepTrial   queue.StepTrialHandler      // 非空时注册环节试跑 worker
+	marketing   queue.MarketingHandler      // 非空时注册营销写脚本 worker
+	wrapRepo    func(queue.Repo) queue.Repo // 非空时包一层运行时用的数据访问（模拟数据库时序）
 }
 
 func newRig(t *testing.T, db *gorm.DB, o rigOpts) *rig {
@@ -241,8 +242,12 @@ func newRig(t *testing.T, db *gorm.DB, o rigOpts) *rig {
 	}
 	sqlDB, _ := db.DB()
 	qrepo := repository.NewQueueRepository(db)
+	var rtRepo queue.Repo = qrepo
+	if o.wrapRepo != nil {
+		rtRepo = o.wrapRepo(qrepo)
+	}
 	rt, err := queue.New(queue.Config{
-		DB: sqlDB, Store: &dbStore{repo: repo, userLimit: o.userLimit}, Handler: h, Settings: settings, Repo: qrepo,
+		DB: sqlDB, Store: &dbStore{repo: repo, userLimit: o.userLimit}, Handler: h, Settings: settings, Repo: rtRepo,
 		Enabled: true, HardCap: 16,
 		StepTrial: o.stepTrial,
 		Marketing: o.marketing,

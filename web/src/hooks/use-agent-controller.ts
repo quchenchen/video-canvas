@@ -227,7 +227,7 @@ export function useAgentController({
    */
   const send = useCallback(
     async (text: string, attachments?: AgentAttachmentReq[]) => {
-      const message = text.trim();
+      const message = text.trim() || (attachments?.length ? "请查看附件。" : "");
       if (!enabled || !message || sendingRef.current) return false;
       sendingRef.current = true;
       setSending(true);

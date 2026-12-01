@@ -40,6 +40,15 @@ func (r *AssetRepository) GetByStorageKey(ctx context.Context, key string) (*mod
 	return &a, nil
 }
 
+// GetOwnedByStorageKey 按对象 key 和所属用户查询，查不到返回 ErrNotFound。
+func (r *AssetRepository) GetOwnedByStorageKey(ctx context.Context, userID uint64, key string) (*model.Asset, error) {
+	var a model.Asset
+	if err := r.db.WithContext(ctx).Where("user_id = ? AND storage_key = ?", userID, key).First(&a).Error; err != nil {
+		return nil, translate(err)
+	}
+	return &a, nil
+}
+
 // GetByID 按 ID 查询，并限定所属用户；查不到或不属于该用户都返回 ErrNotFound。
 func (r *AssetRepository) GetByID(ctx context.Context, userID, id uint64) (*model.Asset, error) {
 	var a model.Asset

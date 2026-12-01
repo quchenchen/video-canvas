@@ -2,37 +2,107 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { AdminStats } from "@/api/admin/ai/type";
-import { OnboardingSteps, type OnboardingStep } from "@/pages/admin/ai/overview/onboarding-steps";
+import { OnboardingSteps } from "@/pages/admin/ai/overview/onboarding-steps";
 import { ShareRanking } from "@/pages/admin/ai/overview/share-ranking";
+import { AdminOnboardingProvider, useAdminOnboarding } from "@/pages/admin/onboarding/context";
+import { mockAgentApi } from "@/tests/helpers/agent-api";
+import { useAdminStore } from "@/store/admin";
+import { MemoryRouter } from "react-router";
 import { installStaticMotionDom } from "@/tests/helpers/dom";
 import service from "@/utils/requests/service";
 
-const step = (title: string, ok: boolean): OnboardingStep => ({
-  title,
-  ok,
-  stat: `${title} 统计`,
-  short: title,
-  action: null,
-});
+function GuideStatus() {
+  const { availability, refreshModels } = useAdminOnboarding();
+  return (
+    <>
+      <output>{availability}</output>
+      <button type="button" data-refresh onClick={() => refreshModels()}>
+        刷新模型
+      </button>
+      <OnboardingSteps />
+    </>
+  );
+}
 
-const onboarding = (steps: OnboardingStep[]) =>
-  renderToStaticMarkup(<OnboardingSteps steps={steps} ready onNavigate={() => {}} />);
-
-describe("总览 · 上线引导", () => {
-  test("三步都完成后整块不显示，不再占一行", () => {
-    expect(
-      onboarding([step("接入平台", true), step("配置渠道", true), step("上线模型", true)]),
-    ).toBe("");
+describe("总览 · 小镜新手导航", () => {
+  test("手动打开导航时，模型清单复查期间保留总览引导条和按钮", async () => {
+    const dom = await installStaticMotionDom();
+    let calls = 0;
+    let finishRefresh: (models: []) => void = () => {};
+    const refresh = new Promise<[]>((resolve) => {
+      finishRefresh = resolve;
+    });
+    const restore = mockAgentApi({
+      getAgentModels: () => (++calls === 1 ? Promise.resolve([]) : refresh),
+    });
+    const view = await dom.mount(
+      <MemoryRouter initialEntries={["/admin/ai/overview"]}>
+        <AdminOnboardingProvider revealed={false} userId={7}>
+          <GuideStatus />
+        </AdminOnboardingProvider>
+      </MemoryRouter>,
+    );
+    try {
+      const selector = '[data-admin-tour="overview"]';
+      const button = view.container.querySelector(selector);
+      expect(button?.textContent).toBe("配置 Agent");
+      await dom.click(button);
+      expect(calls).toBe(2);
+      expect(view.container.querySelector(selector) === button).toBe(true);
+      expect(view.container.querySelector("output")?.textContent).toBe("empty");
+      expect(button?.getAttribute("aria-busy")).toBe("true");
+      await dom.act(async () => finishRefresh([]));
+      expect(view.container.querySelector(selector) === button).toBe(true);
+    } finally {
+      await view.unmount();
+      restore();
+      dom.restore();
+    }
   });
 
-  test("有一步没完成时显示三步大卡", () => {
-    const out = onboarding([
-      step("接入平台", true),
-      step("配置渠道", false),
-      step("上线模型", false),
-    ]);
-    expect(out).toContain("上线进度");
-    expect(out).toContain("配置渠道 统计");
+  test("启用后提供小镜入口，打开小镜后引导条收起", async () => {
+    const dom = await installStaticMotionDom();
+    let models: Array<{ key: string; name: string }> = [];
+    const restore = mockAgentApi({ getAgentModels: async () => models });
+    const view = await dom.mount(
+      <MemoryRouter initialEntries={["/admin/ai/overview"]}>
+        <AdminOnboardingProvider revealed={false} userId={7}>
+          <GuideStatus />
+        </AdminOnboardingProvider>
+      </MemoryRouter>,
+    );
+    try {
+      const guide = () => view.container.querySelector('[aria-label="开始使用小镜"]');
+      expect(guide()?.textContent).toContain("配置 Agent");
+      expect(guide()?.textContent).not.toContain("Agent 模型已启用");
+
+      dom.win.localStorage.setItem("vc.admin-agent-onboarding.v1.7", "started");
+      await view.unmount();
+      const pending = await dom.mount(
+        <MemoryRouter initialEntries={["/admin/ai/overview"]}>
+          <AdminOnboardingProvider revealed={false} userId={7}>
+            <GuideStatus />
+          </AdminOnboardingProvider>
+        </MemoryRouter>,
+      );
+      try {
+        models = [{ key: "agent-1", name: "Agent" }];
+        await dom.click(pending.container.querySelector("[data-refresh]"));
+        const pendingGuide = () => pending.container.querySelector('[aria-label="开始使用小镜"]');
+        expect(pendingGuide()?.textContent).toContain("Agent 模型已启用");
+        expect(pendingGuide()?.querySelector("button")?.textContent).toBe("打开小镜");
+        await dom.click(pendingGuide()?.querySelector("button"));
+        expect(useAdminStore.getState().assistantOpen).toBe(true);
+        expect(pendingGuide()).toBeNull();
+        expect(dom.win.localStorage.getItem("vc.admin-agent-onboarding.v1.7")).toBe("completed");
+      } finally {
+        await pending.unmount();
+      }
+    } finally {
+      useAdminStore.getState().setAssistantOpen(false);
+      restore();
+      dom.restore();
+    }
   });
 });
 
@@ -73,7 +143,6 @@ describe("总览 · 调用排行", () => {
 
 test("总览卡片以内容宽度调整列数，窄卡片的待处理操作可以换行", async () => {
   const dom = await installStaticMotionDom();
-  const { MemoryRouter } = await import("react-router");
   const { default: OverviewPage } = await import("@/pages/admin/ai/overview");
   const get = spyOn(service, "get").mockImplementation(async (url) => {
     if (url.endsWith("/stats")) return stats;
@@ -97,10 +166,15 @@ test("总览卡片以内容宽度调整列数，窄卡片的待处理操作可�
   try {
     const view = await dom.mount(
       <MemoryRouter>
-        <OverviewPage />
+        <AdminOnboardingProvider revealed={false} userId={null}>
+          <OverviewPage />
+        </AdminOnboardingProvider>
       </MemoryRouter>,
     );
     try {
+      expect(view.container.querySelector('[aria-label="开始使用小镜"]')?.textContent).toContain(
+        "配置 Agent",
+      );
       const cards = view.container.querySelector('[aria-label="调用与渠道"]');
       expect(cards?.closest(".\\@container\\/overview")).not.toBeNull();
       expect(cards?.classList.contains("@[60rem]/overview:grid-cols-3")).toBe(true);

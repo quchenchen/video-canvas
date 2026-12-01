@@ -23,6 +23,7 @@ test("二期工具均可安全重放", () => {
     "admin_plugin_check",
     "admin_request_secret",
     "admin_test_run",
+    "admin_preview_test_run",
   ])
     assert.equal(replayOf(name), "safe");
 });
@@ -35,6 +36,7 @@ test("真实试跑先审批，决定立即返回，终态经事件和历史交�
   let called = 0;
   await withHttp(
     {
+      models: [{ key: "agent", name: "Agent", vision: true, context_window: 64000 }],
       turns: [
         {
           tools: [
@@ -93,6 +95,21 @@ test("真实试跑先审批，决定立即返回，终态经事件和历史交�
       const [approval] = e.store.listApprovals(codec.decodeDecimal(run.body.data.id)!);
       assert.equal(approval.kind, "admin_test_run");
       assert.equal(called, 0);
+      const interject = await h.call(
+        "POST",
+        `/agent/runs/${run.body.data.id}/interject`,
+        { message: "补充截图", attachments: [{ asset_id: "44" }] },
+        headers,
+      );
+      assert.equal(interject.status, 200, JSON.stringify(interject.body));
+      const screenshot = e.store
+        .listEvents(codec.decodeDecimal(sid)!, 0, 1000)
+        .find(
+          (event) =>
+            event.type === "message.user" && JSON.stringify(event.payload).includes("补充截图"),
+        );
+      assert.match(JSON.stringify(screenshot), /"asset_id":"44"/);
+      assert.equal(called, 0, "截图插话不能代替批准");
       const deciding = h.call(
         "POST",
         `/agent/approvals/${codec.encodeDecimal(approval.id)}/decision`,
@@ -118,6 +135,10 @@ test("真实试跑先审批，决定立即返回，终态经事件和历史交�
       }
       await e.engine.idle();
       assert.equal(called, 1);
+      assert.match(
+        JSON.stringify(e.go.modelRequests.at(-1)?.body.messages),
+        /data:image\/png;base64,QUJD/,
+      );
       assert.equal(
         (e.store.getApproval("1", approval.id).result as { status: string }).status,
         "succeeded",

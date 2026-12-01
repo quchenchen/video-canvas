@@ -22,7 +22,7 @@ import { canManageInfra } from "@/utils/admin/role";
 
 import { ChannelLoad } from "./channel-load";
 import { KpiRow } from "./kpi-row";
-import { OnboardingSteps, type OnboardingStep } from "./onboarding-steps";
+import { OnboardingSteps } from "./onboarding-steps";
 import { ShareRanking } from "./share-ranking";
 import { TaskTrendChart } from "./task-trend-chart";
 import { TodoList } from "./todo-list";
@@ -37,7 +37,7 @@ const RANGES: { days: AdminStatsDays; label: string }[] = [
  * 总览页（后台首页）：一眼看清“系统健康吗、最近用得怎么样、哪里要处理”。
  * 设计稿见 docs/design/总览页。
  * 视觉是后台统一的「清透」风格（admin-ui/glass.tsx）：面板半透明 + 背景模糊，透出外壳的光晕。
- * - 上线引导：没走完时显示三步大卡，三步全绿后不再显示；
+ * - 新手导航：配置 Agent 模型后打开小镜；
  * - 主面板：关键指标（今日任务、成功率、在线模型、可用渠道）+ 近 7 / 30 天任务量面积图；
  * - 调用排行、渠道实时负载和待处理按正文宽度排列；
  * - 待处理：有事时页头出现“N 项待处理”，点击滚到清单并闪一下描边；
@@ -58,7 +58,6 @@ export default function OverviewPage() {
 
   // 配置类数据都由后端汇总好（GET /admin/ai/overview），没加载到时按 0 / 空处理，由 ready 控制骨架
   const ready = overviewStatus === "ready" && overview !== null;
-  const usablePlugins = overview?.plugins.usable ?? 0;
   const channelTotal = overview?.channels.total ?? 0;
   const usableChannels = overview?.channels.usable ?? 0;
   const noKeyChannels = overview?.channels.no_key ?? 0;
@@ -67,30 +66,6 @@ export default function OverviewPage() {
   const brokenModels = overview?.models.broken ?? 0;
   const pendingModels = overview?.models.pending ?? 0;
   const todos = overview?.todos ?? [];
-
-  const steps: OnboardingStep[] = [
-    {
-      title: "接入平台",
-      ok: usablePlugins > 0,
-      stat: `${usablePlugins} 个可用`,
-      short: `${usablePlugins} 个插件`,
-      action: canWrite ? { label: "上传插件", to: "/admin/ai/plugins" } : null,
-    },
-    {
-      title: "配置渠道",
-      ok: usableChannels > 0,
-      stat: `${usableChannels} / ${channelTotal} 个可用`,
-      short: `${usableChannels} / ${channelTotal} 可用`,
-      action: canWrite ? { label: "新建渠道", to: channelsPagePath() } : null,
-    },
-    {
-      title: "上线模型",
-      ok: online > 0,
-      stat: `${online} 个在线`,
-      short: `${online} 个在线`,
-      action: { label: "添加模型", to: channelsPagePath() },
-    },
-  ];
 
   /** 刷新全部：统计、渠道负载和配置汇总；各自的失败在对应卡片里显示，这里只管等它们结束 */
   const refresh = async () => {
@@ -167,11 +142,7 @@ export default function OverviewPage() {
           </PageHeader>
 
           <Reveal>
-            <OnboardingSteps
-              steps={steps}
-              ready={ready}
-              onNavigate={(to, state) => navigate(to, { state })}
-            />
+            <OnboardingSteps />
           </Reveal>
 
           <div className="grid gap-4">

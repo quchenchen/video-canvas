@@ -1104,8 +1104,13 @@
 },
 {
   "name":"admin_test_run",
-  "description":"申请真实试跑，必须用户点同意才调用上游，不扣管理员积分。同运行同 model_key 最多 3 次；结果含状态和 trace 摘要，十分钟超时保留运行中的任务。",
+  "description":"申请真实试跑，必须用户点同意才调用上游，不扣管理员积分。input 的 images、videos、audios 接受当前管理员自己的平台素材链接（/files/… 或该路径的 HTTP(S) 地址）和素材 ID，可混用。已有链接直接用，不要再索取 ID。同运行同 model_key 最多 3 次，十分钟超时保留运行中的任务。",
   "parameters":{"type":"object","required":["model_key","input","reason"],"properties":{"model_key":{"type":"string"},"input":{"type":"object"},"reason":{"type":"string"}},"additionalProperties":false}
+},
+{
+  "name":"admin_preview_test_run",
+  "description":"离线预检已保存的模型、素材和插件请求构造，用于在发试跑卡前发现模式不支持、缺少必填字段或素材不可用。不请求上游、不占试跑次数；通过仅说明本地构造通过。优先使用用户已经提供的平台素材链接，images、videos、audios 可混用素材链接和 ID。",
+  "parameters":{"type":"object","required":["model_key","input"],"properties":{"model_key":{"type":"string"},"input":{"type":"object"}},"additionalProperties":false}
 },
 {
   "name":"admin_get_recent_errors",

@@ -42,6 +42,9 @@ const (
 	MaxPluginBytes       = 512 << 10
 	DefaultPoolSize      = 8 // 每个插件版本最多的 goja Runtime 数
 	MaxLogsPerCall       = 50
+	// MaxPrepareRequests 是 buildPrepareRequests 一次最多返回的请求描述数。要容得下官方模型的合法输入：
+	// 自建 ComfyUI 每个参考素材单独上传一次，海螺 H3 多参考最多 12 个素材，H3-Image 最多 16 张参考图。
+	MaxPrepareRequests = 16
 )
 
 // LoadRequest 把插件代码装进 runner。SHA256 是 Code 的十六进制 sha256，runner 会重新计算并核对，不一致拒绝。

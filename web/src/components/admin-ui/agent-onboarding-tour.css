@@ -1,0 +1,115 @@
+.driver-popover.admin-onboarding-popover {
+  width: min(300px, calc(100vw - 32px));
+  max-width: none;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--chrome);
+  color: var(--foreground);
+  font-family: inherit;
+  box-shadow:
+    0 0 0 1px var(--chrome-border),
+    0 12px 32px var(--elevation-far);
+  backdrop-filter: blur(24px) saturate(1.5);
+  animation: admin-onboarding-in var(--onboarding-in) var(--onboarding-ease);
+}
+
+.driver-popover.admin-onboarding-popover.is-exiting {
+  animation: admin-onboarding-out var(--onboarding-out) var(--onboarding-ease) forwards;
+}
+
+.driver-popover.admin-onboarding-popover .driver-popover-arrow {
+  display: none;
+}
+
+.driver-popover.admin-onboarding-popover .driver-popover-title {
+  padding-inline-end: 24px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.driver-popover.admin-onboarding-popover .driver-popover-description {
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.driver-popover.admin-onboarding-popover .driver-popover-footer {
+  margin-top: 12px;
+}
+
+.driver-popover.admin-onboarding-popover .driver-popover-progress-text {
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.driver-popover.admin-onboarding-popover .driver-popover-close-btn {
+  inset: 6px 6px auto auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  color: var(--muted-foreground);
+}
+
+.driver-popover.admin-onboarding-popover .driver-popover-close-btn:hover {
+  background: var(--chrome-hover);
+  color: var(--foreground);
+}
+
+.driver-popover.admin-onboarding-popover .driver-popover-next-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-shadow: none;
+  transition: transform var(--onboarding-fast) var(--onboarding-ease);
+}
+
+.driver-popover.admin-onboarding-popover .driver-popover-next-btn:hover {
+  background: color-mix(in oklch, var(--primary) 88%, var(--foreground));
+}
+
+.driver-popover.admin-onboarding-popover button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[data-admin-tour-running] .driver-active-element[data-admin-tour] {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+}
+
+@keyframes admin-onboarding-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes admin-onboarding-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .driver-popover.admin-onboarding-popover .driver-popover-next-btn:active {
+    transform: scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @keyframes admin-onboarding-in {
+    from {
+      opacity: 0;
+    }
+  }
+}

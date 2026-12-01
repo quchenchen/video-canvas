@@ -57,13 +57,25 @@ export function ChannelHeader({
             </Button>
           </ReasonTooltip>
           <ReasonTooltip reason={reason}>
-            <Button size="sm" variant="outline" disabled={!canWrite} onClick={onSetKey}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canWrite}
+              onClick={onSetKey}
+              data-admin-tour="key"
+            >
               <KeyRound />
               设置 Key
             </Button>
           </ReasonTooltip>
           <ReasonTooltip reason={reason}>
-            <Button size="sm" variant="outline" disabled={!canWrite || toggling} onClick={onToggle}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canWrite || toggling}
+              onClick={onToggle}
+              data-admin-tour={channel.enabled ? undefined : "enable-channel"}
+            >
               {toggling ? <Loader2 className="animate-spin" /> : <Power />}
               {channel.enabled ? "停用" : "启用"}
             </Button>

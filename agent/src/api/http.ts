@@ -302,7 +302,7 @@ export function createApiApp(o: ApiOptions): FastifyInstance {
     app.post("/agent/sessions/:sid/runs", async (req: Req, reply) => {
       const sid = id(req, "sid");
       const specs = service.isAdminSession(user(req), sid)
-        ? START_RUN.filter((s) => !["selection", "viewport", "attachments"].includes(s.key))
+        ? START_RUN.filter((s) => s.key !== "selection" && s.key !== "viewport")
         : START_RUN;
       const input = validateBody(body(req), specs);
       if (input.collaboration_epoch !== undefined) {

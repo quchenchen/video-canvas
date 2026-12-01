@@ -25,7 +25,11 @@ export function useAssistantHotkey(): void {
   const toggle = useAdminStore((s) => s.toggleAssistant);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isAssistantHotkey(event)) return;
+      if (
+        !isAssistantHotkey(event) ||
+        document.documentElement.hasAttribute("data-admin-tour-running")
+      )
+        return;
       event.preventDefault();
       toggle();
     };
@@ -40,6 +44,7 @@ export function AssistantTrigger() {
   const toggle = useAdminStore((s) => s.toggleAssistant);
   return (
     <ChromeButton
+      data-admin-tour="assistant"
       aria-expanded={open}
       aria-controls="admin-assistant"
       aria-label={ASSISTANT_NAME}

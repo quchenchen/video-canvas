@@ -274,6 +274,8 @@ func (rt *Runtime) Run(ctx context.Context) error {
 	rt.RefreshSettings(ctx)
 	rt.heartbeat(ctx)
 	if err := rt.client.Start(ctx); err != nil {
+		// 上面已经写下了心跳记录，这个实例却没有真正跑起来：删掉它，免得在心跳过期前一直被当成在线
+		rt.removeInstance()
 		if ctx.Err() != nil {
 			return nil // 还没启动完就收到了退出信号，不算失败
 		}
@@ -325,12 +327,17 @@ func (rt *Runtime) shutdown() {
 		defer hardCancel()
 		_ = rt.client.StopAndCancel(hardCtx)
 	}
+	rt.removeInstance()
+	rt.log.Info("任务队列已停止", zap.String("worker_id", rt.id))
+}
+
+// removeInstance 删除本实例的心跳记录。退出时调用方的 context 已经取消，这里用独立的时限。
+func (rt *Runtime) removeInstance() {
 	delCtx, delCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer delCancel()
 	if err := rt.repo.DeleteInstance(delCtx, rt.id); err != nil {
 		rt.log.Warn("删除实例心跳记录失败", zap.Error(err))
 	}
-	rt.log.Info("任务队列已停止", zap.String("worker_id", rt.id))
 }
 
 func orDur(d, def time.Duration) time.Duration {

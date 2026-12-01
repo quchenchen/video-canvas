@@ -139,7 +139,6 @@ test("后台运行忽略画布输入、透传页面上下文，部分执行与�
           {
             message: "调整价格",
             selection: "忽略",
-            attachments: "忽略",
             viewport: "忽略",
             page_context,
           },

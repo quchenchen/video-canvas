@@ -101,6 +101,7 @@ export function ChannelList({
 
   return (
     <aside
+      data-admin-tour="channel-list"
       data-slot="channel-list"
       className="bg-chrome ring-chrome-border ring-1 shadow-lg backdrop-blur-xl backdrop-saturate-150 flex min-w-0 flex-col gap-3 rounded-3xl p-3 lg:min-h-0"
     >
@@ -112,7 +113,12 @@ export function ChannelList({
       </div>
 
       <ReasonTooltip reason={reason} className="w-full">
-        <Button className="w-full" disabled={!canWrite} onClick={onNew}>
+        <Button
+          data-admin-tour="new-channel"
+          className="w-full"
+          disabled={!canWrite}
+          onClick={onNew}
+        >
           <Plus />
           新增渠道
         </Button>

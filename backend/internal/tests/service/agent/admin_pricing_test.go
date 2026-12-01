@@ -1,6 +1,7 @@
 package agent_test
 
 import (
+	"strings"
 	"testing"
 
 	"video-canvas/internal/model"
@@ -33,8 +34,12 @@ func TestRunContextAdminCanvas(t *testing.T) {
 		t.Fatal("admin 模式未注册")
 	}
 	for _, name := range AgentToolsForMode("admin") {
-		if name != "web_search" && name != "web_fetch" && name != "plan_update" && name != "show_card" && len(name) > 0 && name[:6] != "admin_" {
-			t.Fatalf("泄漏工具 %s", name)
+		switch name {
+		case "web_search", "web_fetch", "plan_update", "show_card", "ask_user":
+		default:
+			if !strings.HasPrefix(name, "admin_") {
+				t.Fatalf("泄漏工具 %s", name)
+			}
 		}
 	}
 }

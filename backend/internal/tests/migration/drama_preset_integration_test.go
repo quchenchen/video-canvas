@@ -20,7 +20,10 @@ import (
 func TestDramaPresetMigrationSeedsOriginalsAndDoesNotOverwriteEdits(t *testing.T) {
 	db := isolatedDB(t)
 	ctx := context.Background()
-	if err := migration.Run(ctx, db, migration.Options{FS: migrationsExcept(t, "0048_"), Logger: testLogger()}); err != nil {
+	// 模拟 0048 之前的老库：预设表还不存在。因此排除 0048（建表与播种），
+	// 也排除所有依赖这张表的后续迁移（0079 更新默认正文）——它们在这里跑会因缺表失败，
+	// 或被记成"已执行"而在后面真正的升级里被跳过。
+	if err := migration.Run(ctx, db, migration.Options{FS: migrationsExcept(t, "0048_", "0079_"), Logger: testLogger()}); err != nil {
 		t.Fatal(err)
 	}
 	runReal(t, db)

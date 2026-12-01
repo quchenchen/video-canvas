@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	"video-canvas/internal/model"
+	"video-canvas/internal/provider/queue"
 	"video-canvas/internal/repository"
 )
 
@@ -304,6 +306,39 @@ func TestRuntime_InstanceHeartbeat(t *testing.T) {
 	db.Model(&model.WorkerInstance{}).Where("id = ?", r.rt.ID()).Count(&n)
 	if n != 0 {
 		t.Fatal("优雅退出后应删除实例记录")
+	}
+}
+
+// cancelAfterFirstHeartbeat 在第一次心跳写完后立即取消运行时的 context：
+// 运行时随后启动 River 时必然撞上退出信号，走「还没启动完就收到退出信号」的分支。
+type cancelAfterFirstHeartbeat struct {
+	queue.Repo
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (r *cancelAfterFirstHeartbeat) UpsertInstance(ctx context.Context, inst model.WorkerInstance) error {
+	err := r.Repo.UpsertInstance(ctx, inst)
+	r.once.Do(r.cancel)
+	return err
+}
+
+// 还没启动完就收到退出信号：启动前已经写下的心跳记录也要删掉，否则这个从没真正跑起来的实例会被当成在线，
+// 直到心跳过期才消失（上游 CI 上 TestRuntime_InstanceHeartbeat 偶发失败就是撞上了这个窗口）。
+func TestRuntime_CancelDuringStartRemovesInstance(t *testing.T) {
+	db := queueDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := newRig(t, db, rigOpts{noStart: true, wrapRepo: func(inner queue.Repo) queue.Repo {
+		return &cancelAfterFirstHeartbeat{Repo: inner, cancel: cancel}
+	}})
+	if err := r.rt.Run(ctx); err != nil {
+		t.Fatalf("还没启动完就收到退出信号不算失败：%v", err)
+	}
+	var n int64
+	db.Model(&model.WorkerInstance{}).Where("id = ?", r.rt.ID()).Count(&n)
+	if n != 0 {
+		t.Fatal("还没启动完就退出时，也应删除启动前写下的实例记录")
 	}
 }
 

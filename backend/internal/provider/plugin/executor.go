@@ -520,8 +520,8 @@ func (o *operation) prepare(ctx context.Context) (json.RawMessage, error) {
 		return nil, err
 	}
 	var descs []json.RawMessage
-	if err := json.Unmarshal(raw, &descs); err != nil || len(descs) > 8 {
-		return nil, pluginFault("准备请求必须是最多 8 个请求描述组成的数组")
+	if err := json.Unmarshal(raw, &descs); err != nil || len(descs) > pluginproto.MaxPrepareRequests {
+		return nil, pluginFault(fmt.Sprintf("准备请求必须是最多 %d 个请求描述组成的数组", pluginproto.MaxPrepareRequests))
 	}
 	resps := make([]any, 0, len(descs))
 	for _, raw := range descs {
@@ -567,10 +567,11 @@ func (o *operation) execute(ctx context.Context, b *builtRequest, phase string) 
 		return hookResponse{}, retryableErr("", "渠道限流等待被取消", err)
 	}
 	defer release()
-	// image_json 提交：请求完整发出后再出错，上游可能已出图计费，按结果未知处理；
-	// 没发出去（拨号失败、DNS 失败、内网拦截）不会计费，照常走 requestError 重试
+	// 提交请求完整发出后再出错（连接中断、响应没读完、二进制结果没存下），上游可能已经受理、计费，
+	// 按结果未知处理，不让 worker 自动重提（契约 §8）；没发出去（拨号失败、DNS 失败、内网拦截）
+	// 上游不可能受理，照常走 requestError 重试
 	var sent atomic.Bool
-	if phase == "submit" && b.responseType == responseImageJSON {
+	if phase == "submit" {
 		requestCtx = httptrace.WithClientTrace(requestCtx, &httptrace.ClientTrace{
 			WroteRequest: func(info httptrace.WroteRequestInfo) {
 				if info.Err == nil {
@@ -587,7 +588,7 @@ func (o *operation) execute(ctx context.Context, b *builtRequest, phase string) 
 	resp, err := o.e.client().Do(req)
 	if err != nil {
 		if sent.Load() {
-			return hookResponse{}, &provider.Error{Class: provider.ClassSubmitUnknown, Code: string(provider.ClassSubmitUnknown), Message: "图片提交结果未知，请核对上游计费", Cause: redactError(err, o.red.str)}
+			return hookResponse{}, o.submitUnknown(b, err)
 		}
 		return hookResponse{}, o.requestError(phase, err)
 	}
@@ -616,6 +617,9 @@ func (o *operation) execute(ctx context.Context, b *builtRequest, phase string) 
 			Body: resp.Body, MaxBytes: o.e.opts.MaxDownloadBytes,
 		})
 		if err != nil {
+			if phase == "submit" {
+				return hookResponse{}, o.submitUnknown(b, err)
+			}
 			return hookResponse{}, retryableErr("", "保存二进制响应失败", redactError(err, o.red.str))
 		}
 		o.asset = &provider.Output{Type: provider.OutputAsset, AssetID: asset.ID, AssetURL: url, MediaType: o.modelKind(), Mime: asset.MimeType, DurationMs: asset.DurationMs, Width: asset.Width, Height: asset.Height}
@@ -623,12 +627,24 @@ func (o *operation) execute(ctx context.Context, b *builtRequest, phase string) 
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, o.e.opts.MaxResponseBytes+1))
 	if err != nil {
+		if phase == "submit" {
+			return hookResponse{}, o.submitUnknown(b, err) // 已经收到 2xx 响应头，上游肯定受理了
+		}
 		return hookResponse{}, o.requestError(phase, err)
 	}
 	if int64(len(raw)) > o.e.opts.MaxResponseBytes {
 		return hookResponse{}, pluginFault("上游响应体超过大小上限")
 	}
 	return responseFromBytes(resp, raw, b.responseType), nil
+}
+
+// submitUnknown 是提交请求已发给上游之后出错的结果：上游可能已经受理、计费，失败退积分并告警人工核对，不自动重提。
+func (o *operation) submitUnknown(b *builtRequest, err error) error {
+	msg := "提交请求结果未知"
+	if b.responseType == responseImageJSON {
+		msg = "图片提交结果未知，请核对上游计费"
+	}
+	return &provider.Error{Class: provider.ClassSubmitUnknown, Code: string(provider.ClassSubmitUnknown), Message: msg, Cause: redactError(err, o.red.str)}
 }
 
 func (o *operation) requestError(phase string, err error) error {
