@@ -174,6 +174,18 @@ export function GenreList({
 }
 
 /** 画风：卡片网格 + 自定义（自定义时给一个描述框） */
+/**
+ * 画风分类页签；空 key 是「全部」。分类由后台给，未知分类只出现在「全部」里。
+ * 61 条画风平铺两屏，按媒介分页之后每页只有十几条。
+ */
+const STYLE_GROUPS = [
+  { key: "", label: "全部" },
+  { key: "live", label: "真人" },
+  { key: "3d", label: "3D" },
+  { key: "2d", label: "2D" },
+  { key: "art", label: "艺术" },
+];
+
 export function StyleGrid({
   styles,
   value,
@@ -189,10 +201,38 @@ export function StyleGrid({
   onCustomChange: (text: string) => void;
   note?: string;
 }) {
+  const [group, setGroup] = useState("");
+  // 只有分类数据真的存在时才显示页签：老接口不返回 category 时只剩「全部」，没有意义
+  const groups = styles.some((style) => style.category)
+    ? STYLE_GROUPS.filter(
+        (item) => !item.key || styles.some((style) => style.category === item.key),
+      )
+    : [];
+  const visible = group ? styles.filter((style) => style.category === group) : styles;
   return (
     <>
+      {groups.length > 1 && (
+        <div className="mb-1 flex flex-wrap gap-1">
+          {groups.map((item) => (
+            <button
+              key={item.key || "all"}
+              type="button"
+              aria-pressed={group === item.key}
+              onClick={() => setGroup(item.key)}
+              className={cn(
+                "focus-visible:ring-ring/50 rounded-full px-2 py-0.5 text-xs outline-none focus-visible:ring-2",
+                group === item.key
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:bg-muted/60",
+              )}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-        {styles.map((style) => (
+        {visible.map((style) => (
           <button
             key={style.key}
             type="button"

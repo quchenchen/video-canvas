@@ -170,12 +170,19 @@ export const mapDrama = (raw: BackendDramaView): Drama => ({
 });
 
 export const mapStyles = (raw: BackendDramaStyles): DramaStyles => ({
-  genres: raw.genres ?? [],
+  genres: (raw.genres ?? []).map((genre) => ({
+    key: genre.key,
+    name: genre.name,
+    nameEn: genre.name_en ?? "",
+  })),
   // 预览图地址由后台给（内置是静态相对路径，后台上传的是预览路由），前端不再按 key 拼路径
   styles: (raw.styles ?? []).map((style) => ({
     key: style.key,
     name: style.name,
+    nameEn: style.name_en ?? "",
     prompt: style.prompt,
+    promptEn: style.prompt_en ?? "",
+    category: style.category ?? "",
     previewUrl: style.preview_url ?? "",
   })),
 });
