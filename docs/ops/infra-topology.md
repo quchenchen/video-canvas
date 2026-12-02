@@ -128,26 +128,28 @@
 | `private` | `github.com/quchenchen/video-canvas-local` | GitHub 私有备份 | 是（备份）|
 | `gitea` | `git.igeewa.com/quchenchen/video-canvas` | 内网 CI 触发源 | 是（CI）|
 
-> **关键**：内网 gitea 的 `local/0.7.2`、`local/0.7.3` 分支是 **CI 触发分支**（`build.yml` 的 `on.push.branches` 只监听这两个）。推这两个分支会触发镜像构建。
+> **关键**：内网 gitea 的 `local/0.8.0` 分支是 **CI 触发分支**（`build.yml` 的 `on.push.branches` 只监听这一个），推它会触发镜像构建。
+> 不必为触发构建切分支：`git push gitea feat/asset-sync:local/0.8.0` 把开发线头部推成它即可（同一条历史，快进）。
+> 其余分支（含已停用的 `local/0.7.5`）都不触发，要构建只能 `workflow_dispatch` 指定 ref。
 
 ### 5.2 分支模型
 
 ```
-upstream/master ──同步──> local/0.7.x（本地主线，对应部署版本）
+upstream/master ──同步──> local/0.8.0（本地主线，对应部署版本）
                               │
-                              ├── feat/*（功能分支，从 local/0.7.x 切出）
+                              ├── feat/*（功能分支，从 local/0.8.0 切出）
                               │        │
-                              │        └── 合并回 local/0.7.x → push gitea → CI 构建
+                              │        └── 合并回 local/0.8.0 → push gitea → CI 构建
                               │
                               └── fix/* / review/* / backup/*
 ```
 
 **规则**
 
-1. **功能开发**：从 `local/0.7.x` 切 `feat/<name>`，开发 + 本地测试通过后合并回 `local/0.7.x`。
-2. **触发测试部署**：合并后 `git push gitea local/0.7.x` → CI 在 2.88 构建镜像 → 部署。
+1. **功能开发**：从 `local/0.8.0` 切 `feat/<name>`，开发 + 本地测试通过后合并回 `local/0.8.0`。
+2. **触发测试部署**：合并后 `git push gitea local/0.8.0`（或 `git push gitea feat/asset-sync:local/0.8.0`）→ CI 在 2.88 构建镜像 → 部署。
 3. **生产部署**：只在测试验证通过后，才把对应版本部署到 8.130（用 `deploy-pull.sh` 或 `deploy-local.sh`）。
-4. **上游同步**：定期 `git fetch upstream && git merge upstream/master` 到 `local/0.7.x`，解决冲突后再推。
+4. **上游同步**：定期 `git fetch upstream && git merge upstream/master` 到 `local/0.8.0`，解决冲突后再推。
 5. **备份分支**：破坏性操作前先打 `backup/<name>-<date>` 分支（已有惯例）。
 
 ### 5.3 提交规范
@@ -169,7 +171,7 @@ upstream/master ──同步──> local/0.7.x（本地主线，对应部署版
 ### 6.1 从提交到测试上线
 
 ```
-本地 feat 分支 → 合并 local/0.7.3 → git push gitea local/0.7.3
+本地 feat 分支 → 合并 local/0.8.0 → git push gitea local/0.8.0
    → gitea CI（act_runner on 2.88）构建三镜像 → push 127.0.0.1:5005
    → 改 /opt/video-canvas/docker-compose.filing.yml 的镜像 tag
    → cd /opt/video-canvas && docker compose up -d --force-recreate
@@ -178,8 +180,8 @@ upstream/master ──同步──> local/0.7.x（本地主线，对应部署版
 ### 6.2 关键命令
 
 ```bash
-# 触发 CI 构建（本地）
-git push gitea local/0.7.3
+# 触发 CI 构建（本地；不必切分支）
+git push gitea feat/asset-sync:local/0.8.0
 
 # 查 CI 状态（本地）
 curl -s -H "Authorization: token <GITEA_TOKEN>" \

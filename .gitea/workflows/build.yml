@@ -7,8 +7,10 @@ name: build-images
 on:
   push:
     branches:
-      # 分支名跟 VERSION 对齐：0.7.5 起用 local/0.7.5（旧名 local/0.7.3 跑的是 v0.7.5 代码，已停用，避免误推触发构建）
-      - local/0.7.5
+      # 分支名跟 VERSION 对齐：0.8.0 起用 local/0.8.0。旧名 local/0.7.5 跑的是 v0.7.5 代码，
+      # 且 tag 序号按仓库里的 VERSION 算 —— 推旧分支会拿旧代码构建出新号码，已从触发列表移除。
+      # 不用为此切分支：把开发线头部推成它就行，git push gitea feat/asset-sync:local/0.8.0。
+      - local/0.8.0
     paths-ignore:
       - "docs/**"
       - "**.md"
