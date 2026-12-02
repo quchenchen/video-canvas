@@ -140,7 +140,9 @@ const refreshInterval = 3 * time.Second
 // pending 且没有方舟素材 ID，刷新时按这个时长把它判失败，让用户能重新提交，不会永远转圈。
 const submissionStaleAfter = 10 * time.Minute
 
-// 给用户看的备案失败原因：上游原文可能带内部信息，只写进日志，不透传。
+// 给用户看的备案失败原因。
+// 审核结论用固定文案；提交失败由 filingErrText 从上游错误整理 —— 权限类要说清「找管理员授权」，
+// 否则用户只会反复点提交。上游原文一律只进日志。
 const (
 	filingSubmitFailedMsg = "提交方舟失败，请稍后重新提交"
 	filingRejectedMsg     = "方舟审核未通过，请换一张清晰的正面照"

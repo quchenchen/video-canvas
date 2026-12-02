@@ -210,7 +210,7 @@ func (s *VirtualHumanService) submitOne(
 	arkID, err := s.client.CreateAsset(ctx, target, imageURL, name)
 	if err != nil {
 		logger.Warn("提交方舟虚拟人像库失败", zap.Uint64("filing_id", f.ID), zap.String("channel", f.ChannelKey), zap.Error(err))
-		f.ArkAssetID, f.Status, f.Error = "", model.FilingFailed, filingSubmitFailedMsg
+		f.ArkAssetID, f.Status, f.Error = "", model.FilingFailed, filingErrText(err)
 	} else {
 		f.ArkAssetID, f.Status, f.Error = arkID, model.FilingPending, ""
 	}

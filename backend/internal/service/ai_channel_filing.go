@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -241,10 +240,10 @@ func (s *AIChannelService) ensureFilingGroup(ctx context.Context, target *provid
 	}
 	id, err := s.filingGroups.CreateAssetGroup(ctx, *target)
 	if err != nil {
-		return err
+		return filingUpstreamErr(err)
 	}
 	if id == "" || utf8.RuneCountInString(id) > filingGroupIDMaxLen {
-		return fmt.Errorf("方舟返回的素材组 ID 不合法")
+		return errcode.ErrFilingUpstream.WithMsg("方舟返回的素材组 ID 不合法")
 	}
 	f.GroupID = id
 	raw, err := json.Marshal(f)
@@ -259,6 +258,38 @@ func (s *AIChannelService) ensureFilingGroup(ctx context.Context, target *provid
 	}
 	target.GroupID = id
 	return nil
+}
+
+// filingErrText 给终端用户看的备案失败原因（显示在图片卡片上，长期留存）。
+// 权限类换成可行动的短提示：让用户知道该找管理员授权，而不是反复点重试；
+// 其余一律用固定文案 —— 上游原文里有账号和内部字段名，不适合挂在卡片上，完整错误另有日志。
+func filingErrText(err error) string {
+	if filingIsDenied(err) {
+		return "备案渠道凭证权限不足，请联系管理员在火山引擎 / BytePlus 的 IAM 授予素材库权限后重试"
+	}
+	return filingSubmitFailedMsg
+}
+
+// filingIsDenied 判断是不是凭证权限 / 鉴权类错误，这类错误不该让人重试。
+func filingIsDenied(err error) bool {
+	msg := strings.ToLower(err.Error())
+	for _, s := range []string{"accessdenied", "not authorized", "unauthorized", "invalidaccesskey", "signaturedoesnotmatch"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// filingUpstreamErr 把素材库接口的错误翻成业务错误，附带原文 —— 这条只出现在一次性响应里，
+// 管理员能直接拿去见方舟控制台排查。不这么做的话，上游 403 会一路冒成 500「服务内部错误」。
+func filingUpstreamErr(err error) error {
+	detail := clipRunes(err.Error(), 160)
+	if filingIsDenied(err) {
+		return errcode.ErrFilingDenied.WithMsg(
+			"渠道凭证没有素材库权限，请在火山引擎 / BytePlus 的 IAM 给该子账号授予 ark:CreateAssetGroup、ark:CreateAsset 后重试。上游返回：" + detail)
+	}
+	return errcode.ErrFilingUpstream.WithMsg("素材库接口调用失败：" + detail)
 }
 
 // filingProjectOrDefault 归一化项目名：空串与 default 等价，都是方舟的默认项目。

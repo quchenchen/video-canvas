@@ -3,6 +3,8 @@ package service_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"video-canvas/internal/model"
@@ -354,4 +356,44 @@ func TestAIChannelService_FilingTargets(t *testing.T) {
 	if got, _ := e.svc.FilingTarget(ctx, "nope"); got != nil {
 		t.Fatalf("不存在的渠道应返回 nil：%+v", got)
 	}
+}
+
+// 素材组创建失败不能被当成未知错误：上游 403 一路冒到 handler 会变成 500「服务内部错误」，
+// 用户拿着这句话什么也做不了。鉴权类要给 409 + 缺什么权限，其他给 502 + 原文。
+func TestAIChannelService_FilingGroupUpstreamError(t *testing.T) {
+	ctx := context.Background()
+
+	setup := func(t *testing.T, creator FilingGroupCreator) *achEnv {
+		t.Helper()
+		e := newFilingEnv(t, creator)
+		_, _ = e.svc.Create(ctx, officialInput())
+		_, _ = e.svc.Update(ctx, ChannelUpdateInput{Key: "main", Filing: filingOn(), ActorID: 5})
+		_ = e.svc.SetFilingSecret(ctx, 6, "main", "AK1", "SK1")
+		return e
+	}
+
+	t.Run("AccessDenied 给 409 并说清缺什么权限", func(t *testing.T) {
+		e := setup(t, &fakeGroupCreator{err: errors.New(
+			"方舟 CreateAssetGroup 返回错误 AccessDenied: User is not authorized to perform: ark:CreateAssetGroup on resource: trn:iam::3002331416:project/default")})
+		targets, err := e.svc.FilingTargets(ctx)
+		if targets != nil {
+			t.Fatalf("失败时不应返回目标：%+v", targets)
+		}
+		adminWantCode(t, err, errcode.ErrFilingDenied.Code)
+		msg := err.Error()
+		for _, want := range []string{"IAM", "ark:CreateAssetGroup"} {
+			if !strings.Contains(msg, want) {
+				t.Fatalf("提示里应包含 %q，实际 %q", want, msg)
+			}
+		}
+	})
+
+	t.Run("其他失败给 502 并保留原文", func(t *testing.T) {
+		e := setup(t, &fakeGroupCreator{err: errors.New("方舟 CreateAssetGroup 返回 HTTP 502")})
+		_, err := e.svc.FilingTargets(ctx)
+		adminWantCode(t, err, errcode.ErrFilingUpstream.Code)
+		if !strings.Contains(err.Error(), "HTTP 502") {
+			t.Fatalf("应保留上游原文：%v", err)
+		}
+	})
 }
