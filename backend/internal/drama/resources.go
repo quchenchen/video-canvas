@@ -359,7 +359,7 @@ func SkillBlock(title, body string) string {
 const (
 	timelineTimestampZH = "按先后列出镜头，每个镜头各占一行，行首就是「起-止秒：」，格式「起-止秒：景别、角度、运镜。主体动作与神态。声音。台词。」例如「0-3秒：中景、平视、缓推。…」。栏名自己占一行，第一镜另起一行写在栏名下面，不接在栏名后面；也不把多个镜头连写在同一行——一行里有多个秒数区间就是错的。镜头首尾相接，第一镜从0开始，最后一镜的终点就是本段时长，不超过单段时长上限。"
 
-	timelineShotNumberZH = "按事件发生顺序列出镜头，每个镜头各占一行，行首写「镜头1」「镜头2」这样的编号，后面接景别、角度、运镜、主体动作与神态、声音、台词。栏名自己占一行，第一镜另起一行写在栏名下面，不接在栏名后面；也不把多个镜头连写在同一行。不写绝对秒数——单段时长由生成参数控制。"
+	timelineShotNumberZH = "按事件发生顺序列出镜头，每个镜头各占一行，行首写「镜头1：」「镜头2：」这样的编号（编号后面接全角冒号），冒号后接景别、角度、运镜、主体动作与神态、声音、台词。栏名自己占一行，第一镜另起一行写在栏名下面，不接在栏名后面；也不把多个镜头连写在同一行。不写绝对秒数——单段时长由生成参数控制。"
 
 	timelineTimestampEN = "List the shots in order, one line each, each line starting with `start-end seconds:` and then shot size, angle, camera move, subject action and expression, sound, dialogue. Example: `0-3s: medium shot, eye level, slow push-in. ...`. The section marker sits on its own line and the first shot starts on the next line; never put two time ranges on one line. Shots are back to back, the first starts at 0, the last shot's end equals the segment length and stays within the per-segment limit."
 
