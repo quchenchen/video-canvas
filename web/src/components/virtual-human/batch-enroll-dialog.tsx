@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Loader2, X } from "lucide-react";
 
 import type { AssetDto } from "@/api/asset/type";
@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import {
   channelTitle,
   defaultHumanName,
+  pickerCloseAction,
   validateHumanName,
 } from "@/utils/virtual-human/virtual-human";
 
@@ -57,6 +58,12 @@ export function BatchEnrollDialog({
   const [items, setItems] = useState<BatchItem[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  /**
+   * 选图弹窗确认后会先 onConfirm 再 onOpenChange(false)：两个回调都在同一次点击里。
+   * 用这个标记区分「确认后关闭（要进第二步）」和「用户取消（整个关掉）」，
+   * 否则取消逻辑会把刚填好的第二步数据清掉，表现成点了没反应。
+   */
+  const confirmed = useRef(false);
 
   const close = () => {
     if (saving) return;
@@ -65,8 +72,17 @@ export function BatchEnrollDialog({
   };
 
   const start = (assets: AssetDto[]) => {
+    confirmed.current = true;
     setItems(assets.map((asset) => ({ asset, name: defaultHumanName(asset.fileName) })));
     setPicked(channels.map((c) => c.key));
+  };
+
+  const onPickerOpenChange = (next: boolean) => {
+    if (next) return;
+    const action = pickerCloseAction(confirmed.current);
+    confirmed.current = false;
+    if (action === "advance") return; // 确认导致的关闭：留在第二步
+    close();
   };
 
   const submit = async (event: FormEvent) => {
@@ -102,7 +118,7 @@ export function BatchEnrollDialog({
     <>
       <AssetPickerDialog
         open={open && items === null}
-        onOpenChange={(next) => !next && close()}
+        onOpenChange={onPickerOpenChange}
         kind="image"
         limit={VIRTUAL_HUMAN_BATCH_MAX}
         title="选择要加入真人库的图片"

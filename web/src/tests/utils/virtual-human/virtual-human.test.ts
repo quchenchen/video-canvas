@@ -13,6 +13,7 @@ import {
   humanPickGroups,
   imageFilings,
   pendingFilingImages,
+  pickerCloseAction,
   readyImages,
   shouldPoll,
   validateHumanName,
@@ -210,5 +211,15 @@ describe("defaultHumanName：文件名当真人名称", () => {
     expect(defaultHumanName("林-黛玉-1.jpg")).toBe("林");
     expect(defaultHumanName(null)).toBe("");
     expect(defaultHumanName(`${"长".repeat(40)}.png`)).toHaveLength(30);
+  });
+});
+
+describe("pickerCloseAction：批量加入的选图弹窗关闭", () => {
+  test("刚确认过选图就进第二步，不能把第二步数据清掉", () => {
+    expect(pickerCloseAction(true)).toBe("advance");
+  });
+
+  test("用户取消才整体关闭", () => {
+    expect(pickerCloseAction(false)).toBe("dismiss");
   });
 });

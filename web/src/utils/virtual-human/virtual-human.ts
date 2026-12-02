@@ -259,3 +259,14 @@ export function enrollTarget(item: AssetItem): AssetDto | null {
     fileName: item.name,
   };
 }
+
+/**
+ * 批量加入时选图弹窗关闭该做什么。
+ * AssetPickerDialog 点「下一步」会先调 onConfirm 再调 onOpenChange(false)，两个回调在同一次点击里；
+ * 不区分就会把刚填好的第二步数据清掉、外层 open 也被设成 false，表现成点了没反应。
+ * @param confirmed 这次关闭是不是因为刚刚确认选图
+ * @returns advance 进第二步（别动 items）；dismiss 整体关掉
+ */
+export function pickerCloseAction(confirmed: boolean): "advance" | "dismiss" {
+  return confirmed ? "advance" : "dismiss";
+}
