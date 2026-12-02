@@ -66,3 +66,17 @@ func TestNormalizePromptFormatSeedance25(t *testing.T) {
 		}
 	}
 }
+
+// 项目里的预设正文是建项目时复制的旧副本，没有占位符；时间轴那一栏仍要按视频模型版本改写，
+// 否则 2.0 项目会一直拿到 2.5 的精确秒数写法。
+func TestStoryboardTimingRewritesLegacyBody(t *testing.T) {
+	vars := map[string]any{"max_seconds": 15}
+	legacy := "5. 【时间轴】List the shots in order, each line starting with `start-end seconds:`."
+	out, err := drama.PromptWithTimingLang("storyboard", vars, legacy, drama.LanguageEN, drama.TimingShotNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Shot 1") || strings.Contains(out, "start-end seconds") {
+		t.Fatal("旧版预设正文的时间轴应被改写为镜头编号")
+	}
+}

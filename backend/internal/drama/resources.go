@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -87,6 +88,10 @@ const (
 // timelinePlaceholder 是正文里「时间轴」那一栏的占位，渲染时按视频模型版本替换。
 const timelinePlaceholder = "{{timeline}}"
 
+// timelineLine 匹配「5. 【时间轴】…」整行。项目里的预设正文是建项目时复制的旧副本，
+// 没有占位符，只能按这一行改写；时间轴写法属于平台协议，不随预设正文冻结。
+var timelineLine = regexp.MustCompile(`(?m)^[ \t]*5\. 【时间轴】.*$`)
+
 // NormalizePromptFormat 把模型能力里的 prompt_format 规整成 generic / seedance / seedance-2.5 / h3，未知值回落 generic。
 func NormalizePromptFormat(format string) string {
 	switch format {
@@ -116,8 +121,18 @@ func PromptWithTimingLang(step string, variables any, body, lang, timing string)
 	if strings.TrimSpace(body) == "" {
 		body = rawPromptBody(step, lang)
 	}
-	body = strings.ReplaceAll(body, timelinePlaceholder, TimelineRule(lang, timing))
+	body = applyTimeline(body, lang, timing)
 	return PromptWithBodyLang(step, variables, body, lang)
+}
+
+// applyTimeline 把时间轴那一栏换成当前视频模型版本的写法：内置正文有占位符，
+// 预设与自定义正文没有，就整行改写第 5 条。找不到那一行时保持原样，不做静默删改。
+func applyTimeline(body, lang, timing string) string {
+	rule := TimelineRule(lang, timing)
+	if strings.Contains(body, timelinePlaceholder) {
+		return strings.ReplaceAll(body, timelinePlaceholder, rule)
+	}
+	return timelineLine.ReplaceAllString(body, "5. 【时间轴】"+rule)
 }
 
 // promptFormatEN 是格式段的英文整段模板。格式段与创作段不同：它的「正文」就是字段上限与校验口径
