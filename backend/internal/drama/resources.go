@@ -72,18 +72,52 @@ var promptTemplates = map[string]string{
 // PromptFormat 取值：视频模型能力里的 prompt_format，空串或未知值都按通用处理。
 // 分镜固定写 seedance 原稿；generic 与 h3 只在片场转写时使用。
 const (
-	PromptFormatGeneric  = "generic"
-	PromptFormatSeedance = "seedance"
-	PromptFormatH3       = "h3"
+	PromptFormatGeneric    = "generic"
+	PromptFormatSeedance   = "seedance"
+	PromptFormatSeedance25 = "seedance-2.5"
+	PromptFormatH3         = "h3"
 )
 
-// NormalizePromptFormat 把模型能力里的 prompt_format 规整成 generic / seedance / h3，未知值回落 generic。
+// 分镜时间轴写法：Seedance 2.0 只认镜头编号，2.5 认整数秒时间码（官方：2.0 对精确秒数支持不稳定）。
+const (
+	TimingShotNumber = "shot_number"
+	TimingTimestamp  = "timestamp"
+)
+
+// timelinePlaceholder 是正文里「时间轴」那一栏的占位，渲染时按视频模型版本替换。
+const timelinePlaceholder = "{{timeline}}"
+
+// NormalizePromptFormat 把模型能力里的 prompt_format 规整成 generic / seedance / seedance-2.5 / h3，未知值回落 generic。
 func NormalizePromptFormat(format string) string {
 	switch format {
-	case PromptFormatSeedance, PromptFormatH3:
+	case PromptFormatSeedance, PromptFormatSeedance25, PromptFormatH3:
 		return format
 	}
 	return PromptFormatGeneric
+}
+
+// TimelineRule 返回分镜时间轴那一栏的写法：2.5 用整数秒时间码，其余按 2.0 只写镜头编号。
+func TimelineRule(lang, timing string) string {
+	if timing == TimingTimestamp {
+		if lang == LanguageEN {
+			return timelineTimestampEN
+		}
+		return timelineTimestampZH
+	}
+	if lang == LanguageEN {
+		return timelineShotNumberEN
+	}
+	return timelineShotNumberZH
+}
+
+// PromptWithTimingLang 按视频模型版本渲染分镜正文：只替换时间轴那一栏，其余正文与协议照旧。
+// body 非空表示用户自定义正文，同样替换；用户把占位删掉时保持原样。
+func PromptWithTimingLang(step string, variables any, body, lang, timing string) (string, error) {
+	if strings.TrimSpace(body) == "" {
+		body = rawPromptBody(step, lang)
+	}
+	body = strings.ReplaceAll(body, timelinePlaceholder, TimelineRule(lang, timing))
+	return PromptWithBodyLang(step, variables, body, lang)
 }
 
 // promptFormatEN 是格式段的英文整段模板。格式段与创作段不同：它的「正文」就是字段上限与校验口径
@@ -234,16 +268,11 @@ func promptSectionWith(template, heading string) (start, end int, ok bool) {
 
 // PromptBody 返回可编辑的内置正文，不暴露协议。
 func PromptBody(step string) string {
-	template := promptTemplates[step]
-	start, end, ok := promptSection(template)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(template[start+len("## 提示词正文\n") : end])
+	return expandTimeline(rawPromptBody(step, LanguageZH), LanguageZH)
 }
 
-// PromptBodyLang 按语言返回可编辑的内置正文：英文创作环节返回英文正文，其余仍是中文正文。
-func PromptBodyLang(step, lang string) string {
+// rawPromptBody 返回未展开时间轴占位的正文：渲染时按视频模型版本填入不同写法。
+func rawPromptBody(step, lang string) string {
 	if lang == LanguageEN {
 		if body, ok := promptBodyEN[step]; ok {
 			return strings.TrimSpace(body)
@@ -255,7 +284,22 @@ func PromptBodyLang(step, lang string) string {
 			}
 		}
 	}
-	return PromptBody(step)
+	template := promptTemplates[step]
+	start, end, ok := promptSection(template)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(template[start+len("## 提示词正文\n") : end])
+}
+
+// PromptBodyLang 按语言返回可编辑的内置正文：英文创作环节返回英文正文，其余仍是中文正文。
+func PromptBodyLang(step, lang string) string {
+	return expandTimeline(rawPromptBody(step, lang), lang)
+}
+
+// expandTimeline 把时间轴占位展开成默认写法（2.5 整数秒），供后台展示与未指定版本的渲染使用。
+func expandTimeline(body, lang string) string {
+	return strings.ReplaceAll(body, timelinePlaceholder, TimelineRule(lang, TimingTimestamp))
 }
 
 // PromptWithBodyLang 按语言拼装提示词：英文项目用英文正文，协议段与格式段保持唯一一份。
@@ -294,3 +338,15 @@ func PromptWithBodyLang(step string, variables any, body, lang string) (string, 
 func SkillBlock(title, body string) string {
 	return "【写作方法：" + title + "】\n以下是本步骤必须遵循的方法与标准，按它决定取舍、粒度与写法。输出格式以下方本步骤的输出约定或 JSON 结构为准，方法与之冲突时以约定为准，方法里要求的其他输出格式一律不输出。\n<skill>\n" + Clip(body, 16000) + "\n</skill>"
 }
+
+// 分镜时间轴那一栏的两种写法。2.5 用整数秒时间码；2.0 只认镜头编号，
+// 官方明确「对精确时间（如 0–3 秒）的支持不稳定，强行限制时长可能导致生成异常」，所以 2.0 不写绝对秒数。
+const (
+	timelineTimestampZH = "按先后列出镜头，每个镜头各占一行，行首就是「起-止秒：」，格式「起-止秒：景别、角度、运镜。主体动作与神态。声音。台词。」例如「0-3秒：中景、平视、缓推。…」。栏名自己占一行，第一镜另起一行写在栏名下面，不接在栏名后面；也不把多个镜头连写在同一行——一行里有多个秒数区间就是错的。镜头首尾相接，第一镜从0开始，最后一镜的终点就是本段时长，不超过单段时长上限。"
+
+	timelineShotNumberZH = "按事件发生顺序列出镜头，每个镜头各占一行，行首写「镜头1」「镜头2」这样的编号，后面接景别、角度、运镜、主体动作与神态、声音、台词。栏名自己占一行，第一镜另起一行写在栏名下面，不接在栏名后面；也不把多个镜头连写在同一行。不写绝对秒数——单段时长由生成参数控制。"
+
+	timelineTimestampEN = "List the shots in order, one line each, each line starting with `start-end seconds:` and then shot size, angle, camera move, subject action and expression, sound, dialogue. Example: `0-3s: medium shot, eye level, slow push-in. ...`. The section marker sits on its own line and the first shot starts on the next line; never put two time ranges on one line. Shots are back to back, the first starts at 0, the last shot's end equals the segment length and stays within the per-segment limit."
+
+	timelineShotNumberEN = "List the shots in event order, one line each, each line starting with a label such as `Shot 1:` or `Shot 2:` and then shot size, angle, camera move, subject action and expression, sound, dialogue. The section marker sits on its own line and the first shot starts on the next line; never put two shots on one line. Do not write absolute seconds — the segment duration is set by the generation parameter."
+)

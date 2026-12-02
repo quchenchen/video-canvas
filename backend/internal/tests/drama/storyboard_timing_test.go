@@ -1,0 +1,68 @@
+package drama_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"video-canvas/internal/drama"
+)
+
+// 英文创作稿按词计长度，同内容字符数约为中文的两三倍；上限必须按语言分，
+// 否则英文项目在 2 万字处必被截，重试同样输入也过不去。
+func TestDraftLimitFollowsLanguage(t *testing.T) {
+	en := []byte(strings.Repeat("a", 45000))
+	if _, err := drama.DecodeOutputLang("storyboard", en, drama.LanguageEN); err != nil {
+		t.Fatalf("英文 45000 字符应在上限内: %v", err)
+	}
+	zh := []byte(strings.Repeat("字", 45000))
+	if _, err := drama.DecodeOutputLang("storyboard", zh, drama.LanguageZH); !errors.Is(err, drama.ErrDraftTooLong) {
+		t.Fatalf("中文 45000 字符应判超长，got %v", err)
+	}
+}
+
+// 时间轴写法跟视频模型版本走：Seedance 2.0 只认镜头编号，2.5 认整数秒时间码。
+func TestStoryboardTimingFollowsVideoFormat(t *testing.T) {
+	vars := map[string]any{"max_seconds": 15}
+
+	shot, err := drama.PromptWithTimingLang("storyboard", vars, "", drama.LanguageZH, drama.TimingShotNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(shot, "镜头1") {
+		t.Fatal("2.0 正文时间轴应写镜头编号")
+	}
+	if strings.Contains(shot, "0-3秒") {
+		t.Fatal("2.0 正文不该出现绝对秒数示例")
+	}
+
+	stamp, err := drama.PromptWithTimingLang("storyboard", vars, "", drama.LanguageZH, drama.TimingTimestamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stamp, "0-3秒") {
+		t.Fatal("2.5 正文应保留整数秒时间码示例")
+	}
+
+	en, err := drama.PromptWithTimingLang("storyboard", vars, "", drama.LanguageEN, drama.TimingShotNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(en, "Shot 1") || strings.Contains(en, "0-3s") {
+		t.Fatal("英文 2.0 正文应写 Shot N 且不带绝对秒数")
+	}
+}
+
+// 模型能力里的 prompt_format 要能区分 Seedance 2.0 与 2.5，未知值仍回落通用。
+func TestNormalizePromptFormatSeedance25(t *testing.T) {
+	for in, want := range map[string]string{
+		"seedance":     drama.PromptFormatSeedance,
+		"seedance-2.5": drama.PromptFormatSeedance25,
+		"":             drama.PromptFormatGeneric,
+		"unknown":      drama.PromptFormatGeneric,
+	} {
+		if got := drama.NormalizePromptFormat(in); got != want {
+			t.Fatalf("NormalizePromptFormat(%q)=%q，应为 %q", in, got, want)
+		}
+	}
+}

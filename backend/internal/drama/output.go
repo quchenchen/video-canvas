@@ -235,7 +235,7 @@ func DecodeOutputLang(step string, data []byte, lang string) (any, error) {
 	data = stripThink(data)
 	// 创作段输出纯文本，不走 JSON 解码；格式段才解析结构
 	if draftStep(step) {
-		text, err := decodeDraft(data)
+		text, err := decodeDraft(data, lang)
 		if err != nil {
 			return nil, err
 		}

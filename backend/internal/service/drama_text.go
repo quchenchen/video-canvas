@@ -185,6 +185,12 @@ func renderDramaPrompt(step string, vars map[string]any, setting model.DramaProm
 	if setting.Source == "preset" && slices.Contains(DramaPromptPages(dramaStepGroup(step)), step) && strings.TrimSpace(body) == "" {
 		return "", errcode.ErrDramaCustomPrompt.WithMsg("项目的内置提示词快照已损坏，请在项目设置重新选择")
 	}
+	// timing 只用来选分镜的时间轴写法（2.0 镜头编号 / 2.5 整数秒），不进模型输入。
+	timing, _ := vars["timing"].(string)
+	delete(vars, "timing")
+	if step == "storyboard" && timing != "" {
+		return drama.PromptWithTimingLang(template, vars, body, lang, timing)
+	}
 	return drama.PromptWithBodyLang(template, vars, body, lang)
 }
 
