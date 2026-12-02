@@ -14,6 +14,10 @@ import (
 // ErrOutputInvalid 表示模型输出不符合步骤的 JSON 结构或语义约束。
 var ErrOutputInvalid = errors.New("模型输出无法解析")
 
+// ErrDraftTooLong 是创作稿超过字数上限的哨兵：和 JSON 结构错误不同，拆小批次就能写出，
+// 让调用方据此把整组资产对半拆开重跑，而不是重试同一份输入。
+var ErrDraftTooLong = errors.New("创作稿超过字数上限")
+
 // AnalyzeOutput 是原文或多个研读分块的汇总结果。
 type AnalyzeOutput struct {
 	SourceKind   string `json:"source_kind"`

@@ -1,6 +1,7 @@
 package drama
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"unicode"
@@ -26,7 +27,7 @@ func decodeDraft(data []byte) (string, error) {
 		return "", invalidOutput("创作稿不能为空")
 	}
 	if utf8.RuneCountInString(text) > draftMaxChars {
-		return "", invalidOutput("创作稿不能超过 20000 字")
+		return "", fmt.Errorf("%w：%w（创作稿不能超过 %d 字）", ErrDraftTooLong, ErrOutputInvalid, draftMaxChars)
 	}
 	return text, nil
 }

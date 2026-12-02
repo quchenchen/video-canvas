@@ -151,6 +151,32 @@ func TestDramaPromptsSplitTruncatedGroup(t *testing.T) {
 	}
 }
 
+// 一组资产的创作稿超过 20000 字：和安全过滤、截断一样对半拆开分别写，不让整批失败。
+// 超字数属于 invalid_output，原来只拆截断/过滤，37 个资产一次生成必失败。
+func TestDramaPromptsSplitTooLongGroup(t *testing.T) {
+	m := &dramaFakeModel{names: func(int) []string { return []string{"苏晚", "顾北辰", "苏星月"} }}
+	e := &dramaTextStreamer{}
+	e.respond = func(ctx context.Context, prompt string) (*llmgateway.Result, error) {
+		if len(dramaNodeRe.FindAllString(prompt, -1)) > 1 {
+			// 每个资产写得太细，整组创作稿超过 20000 字
+			return &llmgateway.Result{Text: strings.Repeat("细", 20001)}, nil
+		}
+		return m.respond(ctx, prompt)
+	}
+	s, r, c, jobID := dramaBreakdownJob(t, 1, e, 0)
+	if err := s.HandleDrama(context.Background(), 7, 1, jobID); err != nil {
+		t.Fatal(err)
+	}
+	if r.jobs[0].Status != "succeeded" || len(r.jobs) != 1 {
+		t.Fatalf("拆开后都写成，不另起提示词任务：status=%s jobs=%+v err=%q", r.jobs[0].Status, r.jobs, r.jobs[0].ErrorMessage)
+	}
+	for _, id := range []string{"node-苏晚", "node-顾北辰", "node-苏星月"} {
+		if !c.hasPrompt(id) {
+			t.Fatalf("缺少 %s 的提示词：%v", id, c.prompts)
+		}
+	}
+}
+
 // 资产拆解每批的剧本字数跟着模型窗口走：20k 窗口一批只放得下约 3800 字，三集各 2500 字就各成一批。
 func TestDramaBreakdownBatchesFollowContextWindow(t *testing.T) {
 	r := newDramaMemory()
