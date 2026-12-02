@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode"
 
 	"video-canvas/internal/drama"
 )
@@ -78,5 +79,30 @@ func TestStoryboardTimingRewritesLegacyBody(t *testing.T) {
 	}
 	if !strings.Contains(out, "Shot 1") || strings.Contains(out, "start-end seconds") {
 		t.Fatal("旧版预设正文的时间轴应被改写为镜头编号")
+	}
+}
+
+// 英文分镜正文除协议标记外不许有汉字。
+//
+// 六个栏名（【画幅风格】…【限制】）与台词引号『』是固定协议：英文项目逐字复制，
+// 属既有设计（TestEnglishPromptKeepsProtocol 守着）。其余都是内容——英文项目的
+// 成片语言是英文，提示词里夹整句中文（负向约束、台词模板、括注说明）会让模型
+// 收到一份中英混排的稿子。这条测试只留协议标记，其余汉字一律算残留。
+func TestEnglishStoryboardHasNoProseChinese(t *testing.T) {
+	body := drama.PromptBodyLang("storyboard", drama.LanguageEN)
+	for _, marker := range []string{
+		"【画幅风格】", "【场景与光】", "【参考与人物】",
+		"【站位】", "【时间轴】", "【限制】", "『", "』",
+	} {
+		body = strings.ReplaceAll(body, marker, "")
+	}
+	var bad []rune
+	for _, r := range body {
+		if unicode.Is(unicode.Han, r) {
+			bad = append(bad, r)
+		}
+	}
+	if len(bad) > 0 {
+		t.Fatalf("英文正文仍有 %d 个非协议汉字：%q", len(bad), string(bad))
 	}
 }

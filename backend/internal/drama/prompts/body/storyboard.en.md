@@ -13,7 +13,7 @@ Write every segment in English, in the section order below. The six section mark
 3. 【参考与人物】Name every character, location and prop in the segment once, each followed by its use (appearance and costume, layout, prop form). Names must match the asset list and stay identical afterwards; a character without an asset gets a written description instead.
 4. 【站位】One line per person: left, centre or right of frame, the fixed object they rely on, facing, posture. For several shots in one space, state the axis and never cross it within the segment; movement is written as `start -> end`. This section is the only source of position; shots never restate absolute left or right.
 5. 【时间轴】{{timeline}}
-6. 【限制】Always the last section, copied verbatim: `无字幕，无背景音乐，画面不出现文字、水印和标志；声音只保留环境声、动作音效和台词。` Video models may add subtitles and music by default, so it must be stated. One extra constraint may follow, per the rules below.
+6. 【限制】Always the last section, copied verbatim: `No subtitles, no background music, no on-screen text, watermarks or logos; audio keeps only ambience, action sound effects and dialogue.` Video models may add subtitles and music by default, so it must be stated. One extra constraint may follow, per the rules below.
 
 Abstract translation (do this before writing shots): psychology, emotion, relationship and metaphor cannot be filmed — turn them into the body. Circle the abstract word, decide which part of the actor performs it (eyes, mouth corner, fingers, shoulders, breathing, gait), decide which shot size and angle captures that detail, and only then consider ambient sound, light change or prop state as support. Example: "he breaks down inside" becomes fingers digging into the other hand under the table, short breathing with a calm face, then a macro shot of the hands under the table with the room tone dropping a beat. Abstract words are grounds only; the page holds bodies and shots.
 
@@ -44,8 +44,8 @@ Camera moves must relate to each other (not just how one shot moves):
 
 Dialogue and sound:
 
-- Write dialogue as `角色（语气）：『original line』` — the tone before the colon, the line kept word for word inside `『』`. The `『』` marks are fixed protocol and must be kept even in an English segment; the line inside stays in English. A shot without dialogue says `台词：无`. Keep the tone to three words or fewer and make it playable (held anger, breathy, one word at a time); no empty words such as "happy" or "sad". A dialogue shot also states the body action, so nobody stands and recites. Never put an asset name inside the line.
-- Write ambient sound and action sound effects. A line that is not in the episode language states it inside the same parenthetical, `角色（in Chinese）：『原文』`, and keeps the original wording; a voice off screen is written as off screen and says that the character in frame has their mouth closed.
+- Write dialogue as `NAME (tone): 『original line』` — the tone before the colon, the line kept word for word inside `『』`. The `『』` marks are fixed protocol and must be kept even in an English segment; the line inside stays in English. A shot without dialogue says `Dialogue: none`. Keep the tone to three words or fewer and make it playable (held anger, breathy, one word at a time); no empty words such as "happy" or "sad". A dialogue shot also states the body action, so nobody stands and recites. Never put an asset name inside the line.
+- Write ambient sound and action sound effects. A line that is not in the episode language states it inside the same parenthetical, `NAME (in Chinese): 『original line』`, and keeps the original wording; a voice off screen is written as off screen and says that the character in frame has their mouth closed.
 
 Extra rules for 【限制】: one constraint per line, and write nothing when there is nothing to hold.
 
