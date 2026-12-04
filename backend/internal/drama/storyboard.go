@@ -42,7 +42,6 @@ func decodeDraft(data []byte, lang string) (string, error) {
 	if utf8.RuneCountInString(text) > limit {
 		return "", fmt.Errorf("%w：%w（创作稿不能超过 %d 字）", ErrDraftTooLong, ErrOutputInvalid, limit)
 	}
-	}
 	return text, nil
 }
 
