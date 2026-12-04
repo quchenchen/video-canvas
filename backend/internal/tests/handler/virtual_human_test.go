@@ -74,7 +74,7 @@ func (v *hVH) CreateHumanWithImage(_ context.Context, h *model.VirtualHuman, img
 	v.images[img.ID] = &ci
 	return nil
 }
-func (v *hVH) DeleteHuman(_ context.Context, u, id uint64) error {
+func (v *hVH) DeleteHuman(_ context.Context, u, id uint64, _ []model.VirtualHumanImage) error {
 	if _, ok := v.humans[id]; !ok {
 		return repository.ErrNotFound
 	}
@@ -136,7 +136,7 @@ func (v *hVH) SetImageSort(_ context.Context, _, id uint64, s int) error {
 	v.images[id].Sort = s
 	return nil
 }
-func (v *hVH) DeleteImage(_ context.Context, _, id uint64) error {
+func (v *hVH) DeleteImage(_ context.Context, _, id uint64, _ int64) error {
 	delete(v.images, id)
 	return nil
 }

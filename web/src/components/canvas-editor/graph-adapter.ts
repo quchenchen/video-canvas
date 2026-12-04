@@ -6,7 +6,7 @@ import type { CollaborationGesture } from "@/utils/canvas/collaboration-session"
 
 export type CanvasGraphAdapterIO = {
   read: () => CanvasGraphDto | null;
-  render: (graph: CanvasGraphDto) => void;
+  render: (graph: CanvasGraphDto, committed?: () => void) => void;
   takeFinishedGestures?: () => Map<string, CollaborationGesture>;
   autoMerge?: () => Promise<CanvasVersion | null>;
   saved?: (graph: CanvasGraphDto, version: CanvasVersion) => void;
@@ -39,6 +39,12 @@ export type CanvasGraphAdapter = {
   alignWhileDragging: boolean;
   virtualizeLargeGraph: boolean;
   historyCommands?: CanvasGraphHistoryCommands;
+  promptEditing?: {
+    subscribe: (listener: () => void) => () => void;
+    read: (id: string) => string | undefined;
+    write: (id: string, value: string) => void;
+    begin: (id: string, value: string) => (confirmed: string) => void;
+  };
   beginTextEdit?: (
     id: string,
     field: "data.prompt" | "data.text",
@@ -48,6 +54,10 @@ export type CanvasGraphAdapter = {
     id: string,
     value: DirectorScene | undefined,
   ) => ((confirmed: DirectorScene) => void) | undefined;
+  sceneEditing?: {
+    subscribe: (listener: () => void) => () => void;
+    pending: (id: string) => boolean;
+  };
   localSync?: {
     conflict: CanvasDetailDto | null;
     dismissConflict: () => void;

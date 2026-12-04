@@ -48,5 +48,5 @@ func Fail(c *gin.Context, err error) {
 		logger.Ctx(c.Request.Context()).Error("internal error", zap.Error(err), zap.String("path", c.Request.URL.Path))
 		e = errcode.ErrInternal
 	}
-	c.AbortWithStatusJSON(e.HTTPStatus(), Body{Code: e.Code, Msg: e.Msg, RequestID: utils.GetRequestID(c)})
+	c.AbortWithStatusJSON(e.HTTPStatus(), Body{Code: e.Code, Msg: e.Msg, Data: e.Data, RequestID: utils.GetRequestID(c)})
 }

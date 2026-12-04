@@ -1,7 +1,12 @@
 import { VIRTUAL_HUMAN_NAME_MAX } from "@/api/virtual-human";
 import type { AssetDto } from "@/api/asset/type";
 import type { AssetItem } from "@/utils/drama/assets";
-import type { FilingStatus, VirtualHumanDto, VirtualHumanImageDto } from "@/api/virtual-human/type";
+import type {
+  FilingPhase,
+  FilingStatus,
+  VirtualHumanDto,
+  VirtualHumanImageDto,
+} from "@/api/virtual-human/type";
 
 /** 名称校验结果：通过时带去掉首尾空白后的名称，不通过时带可直接展示的原因 */
 export type HumanNameResult = { ok: true; name: string } | { ok: false; message: string };
@@ -29,6 +34,20 @@ export const FILING_LABEL: Record<FilingStatus, string> = {
 
 /** 真人库的筛选：全部或某个整体状态 */
 export type HumanFilter = "all" | FilingStatus;
+
+const FILING_PHASE_LABEL: Record<FilingPhase, string> = {
+  submitting: "待提交",
+  paused: "已暂停",
+  confirmation_pending: "结果待确认",
+  processing: "方舟处理中",
+  submission_failed: "提交失败",
+  processing_failed: "处理失败",
+  active: "可用",
+};
+
+export function filingLabel(status: FilingStatus, phase?: FilingPhase): string {
+  return (phase && FILING_PHASE_LABEL[phase]) || FILING_LABEL[status];
+}
 
 /**
  * 按整体状态筛选真人，保持原顺序
@@ -62,7 +81,17 @@ export function humanCounts(humans: VirtualHumanDto[]): Record<HumanFilter, numb
  * @returns 有审核中的图片时为 true
  */
 export function shouldPoll(humans: VirtualHumanDto[]): boolean {
-  return humans.some((h) => h.images.some((img) => img.status === "pending"));
+  return humans.some((h) =>
+    h.images.some((img) =>
+      (img.filings?.length ? img.filings : [img]).some(
+        (filing) =>
+          filing.status === "pending" &&
+          filing.phase !== "paused" &&
+          !filing.canRefresh &&
+          (filing.phase !== "confirmation_pending" || !!filing.nextAt),
+      ),
+    ),
+  );
 }
 
 /**

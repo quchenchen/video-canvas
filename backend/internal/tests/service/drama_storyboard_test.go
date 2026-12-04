@@ -387,3 +387,25 @@ func TestDramaStoryboardSyncsBoardNodes(t *testing.T) {
 		})
 	}
 }
+
+// 分镜不拿单集时长：模型会把它当成目标，把整集压进几十秒、丢掉大部分台词。
+func TestDramaStoryboardOmitsEpisodeSeconds(t *testing.T) {
+	r := newDramaMemory()
+	storyboardReady(r)
+	r.project.EpisodeSeconds = 60
+	e := &dramaTextStreamer{outputs: []string{storyboardDraft, storyboardValid}}
+	s, _ := dramaTestService(r, e, nil)
+	job, err := s.CreateJob(context.Background(), 7, 1, storyboardRequest(t, 0, []int{1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.HandleDrama(context.Background(), 7, 1, uint64(job.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if r.jobs[0].Status != "succeeded" || len(e.prompts) == 0 {
+		t.Fatalf("job=%+v prompts=%d", r.jobs[0], len(e.prompts))
+	}
+	if strings.Contains(e.prompts[0], "episode_seconds") {
+		t.Fatalf("分镜创作段不应收到单集时长: %s", e.prompts[0])
+	}
+}

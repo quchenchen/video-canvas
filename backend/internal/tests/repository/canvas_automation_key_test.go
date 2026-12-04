@@ -56,6 +56,7 @@ func TestCanvasAutomationScopeAndRevocation(t *testing.T) {
 	if response.Header().Get("Set-Cookie") != "" || bytes.Contains(response.Body.Bytes(), []byte(`"commit"`)) {
 		t.Fatalf("只读凭据的能力超出范围: %s", response.Body.String())
 	}
+	assertAutomationMetadata(api, readKey.Token, scoped)
 	api.send(editKey.Token, http.MethodGet, base+"/collaboration", nil, http.StatusUnauthorized)
 	api.send(editKey.Token, http.MethodGet, "/api/v1/canvas-automation/"+idcodec.Encode(project.ID+1)+"/collaboration", nil, http.StatusUnauthorized)
 	api.send(editKey.Token, http.MethodPost, scoped+"/compose", nil, http.StatusNotFound)
@@ -76,7 +77,17 @@ func TestCanvasAutomationScopeAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	api.send(readKey.Token, http.MethodGet, scoped, nil, http.StatusUnauthorized)
+	api.send(readKey.Token, http.MethodGet, scoped+"?view=metadata", nil, http.StatusUnauthorized)
 	assertAutomationLifetime(api, repo, scoped, issue, owner, project)
+}
+
+func assertAutomationMetadata(api automationHTTPFixture, token, route string) {
+	api.t.Helper()
+	res := api.send(token, http.MethodGet, route+"?view=metadata", nil, http.StatusOK)
+	if body := res.Body.String(); !strings.Contains(body, `"payload_json":null`) ||
+		!strings.Contains(body, `"automationActor"`) || strings.Contains(body, `"commit"`) || res.Header().Get("Set-Cookie") != "" {
+		api.t.Fatalf("轻量读取应保留只读凭据的身份和权限范围：%s", body)
+	}
 }
 
 func assertAutomationProtectedEdits(api automationHTTPFixture, token, route string, project *model.CanvasProject) {

@@ -43,7 +43,7 @@ func (h *VirtualHumanHandler) Create(c *gin.Context) {
 	if !BindJSON(c, &req) {
 		return
 	}
-	v, err := h.svc.Create(c.Request.Context(), currentUserID(c), req.Name, req.AssetID)
+	v, err := h.svc.Create(c.Request.Context(), currentUserID(c), req.Name, req.AssetID, req.Channels...)
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -106,7 +106,7 @@ func (h *VirtualHumanHandler) AddImage(c *gin.Context) {
 	if !BindJSON(c, &req) {
 		return
 	}
-	v, err := h.svc.AddImage(c.Request.Context(), currentUserID(c), id, req.AssetID)
+	v, err := h.svc.AddImage(c.Request.Context(), currentUserID(c), id, req.AssetID, req.Channels...)
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -138,7 +138,21 @@ func (h *VirtualHumanHandler) RetryImage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	v, err := h.svc.RetryImage(c.Request.Context(), currentUserID(c), id)
+	v, err := h.svc.RetryImage(c.Request.Context(), currentUserID(c), id, c.Query("channel"))
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, v)
+}
+
+// RefreshFilingImage 恢复待确认图片的对账。
+func (h *VirtualHumanHandler) RefreshFilingImage(c *gin.Context) {
+	id, ok := CanvasPathID(c)
+	if !ok {
+		return
+	}
+	v, err := h.svc.RefreshFilingImage(c.Request.Context(), currentUserID(c), id, c.Query("channel"))
 	if err != nil {
 		response.Fail(c, err)
 		return

@@ -12,7 +12,7 @@ import {
 } from "@/utils/tasks/capabilities";
 
 import { boardLine, promptLang, type BoardRef } from "./board";
-import type { DramaAssetType, RefAsset } from "./segment-assets";
+import { hasInvalidVoice, type DramaAssetType, type RefAsset } from "./segment-assets";
 import { durationField, fitDuration, segmentParams } from "./video-models";
 
 /** 提示词里一个引用在这次请求里的去向（参考素材条据此画） */
@@ -26,8 +26,8 @@ export type RefView = {
   imageCount: number;
   /** 超出参考图上限，被截掉了一部分 */
   truncated: boolean;
-  /** 角色声音：none 没有 / used 带入参考音频 / ignored 模型不收音频 / dropped 超上限被截掉 */
-  voice: "none" | "used" | "ignored" | "dropped";
+  /** 角色声音：none 没有 / used 带入参考音频 / ignored 模型不收音频 / dropped 超上限被截掉 / invalid 音色已失效 */
+  voice: "none" | "used" | "ignored" | "dropped" | "invalid";
 };
 
 export type SegmentPlan = {
@@ -120,6 +120,10 @@ function toLink(asset: RefAsset): IncomingLink {
     targetHandle: null,
   };
   if (asset.kind === "character") {
+    const character =
+      asset.voiceUnavailable && asset.character?.voice
+        ? { ...asset.character, voice: { ...asset.character.voice, invalid: true } }
+        : asset.character;
     return {
       ...link,
       /** 主图未就绪时仍保留声音关系，视频必须先通过对应关系校验。 */
@@ -128,7 +132,7 @@ function toLink(asset: RefAsset): IncomingLink {
         {
           assetId: asset.src ? asset.assetId : undefined,
           status: asset.generating ? "running" : undefined,
-          character: asset.character,
+          character,
           voiceTaskId: asset.voiceTaskId,
         },
         asset.voiceTaskStatus,
@@ -141,7 +145,7 @@ function toLink(asset: RefAsset): IncomingLink {
 
 /** 引用已经不可用：节点没了，或角色卡节点缺少角色数据（异常数据；空节点没有形象不算失效） */
 const isDead = (asset: RefAsset | undefined): boolean =>
-  !asset || (asset.kind === "character" && !asset.character);
+  !asset || asset.audioUnavailable === true || (asset.kind === "character" && !asset.character);
 
 type Linked = { links: IncomingLink[]; cited: Cited[] };
 
@@ -160,7 +164,9 @@ function linkRefs(prompt: string, assets: readonly RefAsset[]): Linked {
 }
 
 const deadLabelsOf = (linked: Linked): string[] =>
-  linked.cited.filter(({ asset }) => isDead(asset)).map(({ label }) => label);
+  linked.cited
+    .filter(({ asset }) => isDead(asset) || hasInvalidVoice(asset))
+    .map(({ label }) => label);
 
 /** 参考素材条的每一项：按 bindings 看这个资产实际带了几张图、声音去哪了 */
 function refViews(linked: Linked, bindings: Bindings): RefView[] {
@@ -200,8 +206,9 @@ function refViews(linked: Linked, bindings: Bindings): RefView[] {
     const droppedVoice = bindings.dropped.some(
       (link) => link.sourceId === id && link.fromCharacter?.part === "voice",
     );
-    const voice: RefView["voice"] =
-      countOf(bindings.audios, id) > 0
+    const voice: RefView["voice"] = hasInvalidVoice(asset)
+      ? "invalid"
+      : countOf(bindings.audios, id) > 0
         ? "used"
         : countOf(bindings.ignored, id) > 0
           ? "ignored"

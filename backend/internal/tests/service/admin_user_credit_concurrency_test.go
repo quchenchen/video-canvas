@@ -198,7 +198,7 @@ func TestAdminUser_CreditAdjust_Integration(t *testing.T) {
 					t.Errorf("MarkSubmitted：%v %v", ok, err)
 					return
 				}
-				if ok, err := e.svc.MarkFinalizing(ctx, task); err != nil || !ok {
+				if ok, err := e.svc.MarkFinalizing(ctx, task, nil); err != nil || !ok {
 					t.Errorf("MarkFinalizing：%v %v", ok, err)
 					return
 				}

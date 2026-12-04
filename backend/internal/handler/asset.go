@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
 	"video-canvas/internal/pkg/logger"
 	"video-canvas/internal/pkg/response"
@@ -128,6 +129,47 @@ func (h *AssetHandler) Download(c *gin.Context) {
 		err = errcode.ErrAssetNotFound
 	}
 	serveCanvasMedia(c, file, err)
+}
+
+// References 返回音频素材在当前用户未删除画布中的引用影响。
+func (h *AssetHandler) References(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	v, err := h.svc.References(c.Request.Context(), currentUserID(c), id)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, v)
+}
+
+// AudioAvailability 返回当前用户自有或官方音色中不可用的素材 ID，不暴露素材归属。
+func (h *AssetHandler) AudioAvailability(c *gin.Context) {
+	var req model.AssetAudioAvailabilityReq
+	if !BindJSON(c, &req) {
+		return
+	}
+	view, err := h.svc.AudioAvailability(c.Request.Context(), currentUserID(c), req.AssetIDs)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, view)
+}
+
+// Delete 删除当前用户上传的音频素材；有引用时须提交 references 返回的 confirmation_token。
+func (h *AssetHandler) Delete(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	if err := h.svc.Delete(c.Request.Context(), currentUserID(c), id, c.Query("confirmation_token")); err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, nil)
 }
 
 // ListOfficial 官方参考音色列表：?kind=audio&offset=0&limit=100。

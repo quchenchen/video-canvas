@@ -11,6 +11,7 @@ import {
   fillAccept,
   fillAssetPatch,
   fillStartPatch,
+  isImageAsset,
   replaceImagePatch,
   takeFillFile,
 } from "@/utils/canvas/fill-upload";
@@ -30,6 +31,10 @@ export type FillUploadActions = {
   fillAsset: (id: string, asset: AssetDto) => void;
   /** 打开素材库给已有主图的图片节点选一张图换主图；节点不能换图（生成中等）时提示并作罢 */
   pickReplace: (id: string) => void;
+  /** 打开系统文件框给已有主图的图片节点选本地图片替换 */
+  pickReplaceFile: (id: string) => void;
+  /** 把本地图片上传后追加为当前版本，原版本和节点其他字段保留 */
+  replaceFile: (id: string, file: File) => void;
   /** 把素材库里选好的图换成图片节点的主图，旧图留在节点历史里 */
   replaceAsset: (id: string, asset: AssetDto) => void;
   /** 每个文件新建一个指定种类的节点并放进去，从视口中心起按网格排开；返回建出的节点 id */
@@ -205,11 +210,64 @@ export function useFillUpload({
     [openAssetPicker, replaceableNode],
   );
 
+  const replaceFile = useCallback(
+    (id: string, file: File) => {
+      const node = replaceableNode(id);
+      if (!node) return;
+      const taken = takeFillFile("image", file);
+      if ("error" in taken) {
+        warn(taken.error);
+        return;
+      }
+      patchNode(id, { uploadProgress: 0 });
+      void (async () => {
+        try {
+          const asset = await uploadAsset(file, {
+            onProgress: (percent) => patchNode(id, { uploadProgress: percent }),
+          });
+          const current = getNode(id);
+          if (!current || isGroupNode(current)) return;
+          if (!isImageAsset(asset)) {
+            patchNode(id, { uploadProgress: undefined });
+            warn("节点只收图片");
+            return;
+          }
+          if (!canReplaceImage({ ...current.data, uploadProgress: undefined })) {
+            patchNode(id, { uploadProgress: undefined });
+            return;
+          }
+          patchNode(id, {
+            ...replaceImagePatch(current.data, asset),
+            uploadProgress: undefined,
+          });
+        } catch {
+          patchNode(id, { uploadProgress: undefined });
+        }
+      })();
+    },
+    [getNode, patchNode, replaceableNode],
+  );
+
+  const pickReplaceFile = useCallback(
+    (id: string) => {
+      if (!replaceableNode(id)) return;
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = fillAccept("image");
+      input.onchange = () => {
+        const file = input.files?.[0];
+        if (file) replaceFile(id, file);
+      };
+      input.click();
+    },
+    [replaceFile, replaceableNode],
+  );
+
   const replaceAsset = useCallback(
     (id: string, asset: AssetDto) => {
       const node = replaceableNode(id);
       if (!node) return;
-      if (asset.kind !== "image") return warn("素材种类和节点对不上");
+      if (!isImageAsset(asset)) return warn("素材种类和节点对不上");
       // 换图不动接进来的线：生成节点换了主图，仍可以接着用它的提示词和参考图重新生成
       patchNode(id, replaceImagePatch(node.data, asset));
     },
@@ -259,9 +317,21 @@ export function useFillUpload({
       pickAsset,
       fillAsset,
       pickReplace,
+      pickReplaceFile,
+      replaceFile,
       replaceAsset,
       createFilled,
     }),
-    [createFilled, fillAsset, fillFile, pickAsset, pickFile, pickReplace, replaceAsset],
+    [
+      createFilled,
+      fillAsset,
+      fillFile,
+      pickAsset,
+      pickFile,
+      pickReplace,
+      pickReplaceFile,
+      replaceAsset,
+      replaceFile,
+    ],
   );
 }

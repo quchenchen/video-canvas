@@ -1,7 +1,11 @@
 import type { LoginResponse } from "@/api/auth";
+import { mapCreditUsage } from "@/api/project-credit-usage";
 import service from "@/utils/requests/service";
 import type {
   ActivityDto,
+  ActivityPeriod,
+  ActivityPeriodDto,
+  BackendActivityPeriodUsageDto,
   BackendLedgerItemDto,
   BackendLedgerPageDto,
   BackendMeDto,
@@ -154,6 +158,39 @@ export const getMeActivity = async (year?: number | null) => {
     ...(year ? { year } : {}),
   });
   return { ...data, years: data.years ?? [], days: data.days ?? [] };
+};
+
+function periodParams(period: ActivityPeriod) {
+  return /^\d{4}$/.test(period) ? { period: "year", year: Number(period) } : { period };
+}
+
+export const getMePeriodSummary = (period: ActivityPeriod, signal: AbortSignal) =>
+  service.get<ActivityPeriodDto>(
+    "/me/period-summary",
+    { ...periodParams(period), tz: browserTimeZone() },
+    { signal, silent: true },
+  );
+
+/**
+ * 查询所选时段的积分明细和同一快照的周期汇总。
+ * @param period 当前周期
+ * @param data 周期汇总中的时区和统计时刻
+ * @param bucket 时间桶序号，null 表示整个周期
+ * @param signal 请求取消信号
+ * @returns 模型积分明细与周期汇总
+ */
+export const getMePeriodUsage = async (
+  period: ActivityPeriod,
+  data: Pick<ActivityPeriodDto, "tz" | "as_of">,
+  bucket: number | null,
+  signal: AbortSignal,
+) => {
+  const response = await service.get<BackendActivityPeriodUsageDto>(
+    "/me/period-usage",
+    { ...periodParams(period), tz: data.tz, as_of: data.as_of, bucket: bucket ?? undefined },
+    { signal, silent: true },
+  );
+  return { usage: mapCreditUsage(response), summary: response.summary };
 };
 
 /**

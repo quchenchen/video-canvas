@@ -55,8 +55,8 @@ func (s *AIChannelService) filingView(ctx context.Context, ch *model.AIChannel) 
 }
 
 // applyFiling 校验并套用虚拟人像库配置，返回校验问题；查库失败才返回 error。
-// 启用时素材组 ID 必填、渠道必须是方舟 / BytePlus 官方地址；整个平台只允许一个渠道启用——真人图片只备案到一个渠道，两个都启用就说不清该备案到哪。
-func (s *AIChannelService) applyFiling(ctx context.Context, next *model.AIChannel, in model.ChannelFiling) ([]string, error) {
+// 启用时要求使用方舟或 BytePlus 官方地址。
+func (s *AIChannelService) applyFiling(_ context.Context, next *model.AIChannel, in model.ChannelFiling) ([]string, error) {
 	f := model.ChannelFiling{
 		Enabled: in.Enabled, GroupID: strings.TrimSpace(in.GroupID), ProjectName: strings.TrimSpace(in.ProjectName),
 	}
@@ -64,20 +64,8 @@ func (s *AIChannelService) applyFiling(ctx context.Context, next *model.AIChanne
 	if utf8.RuneCountInString(f.GroupID) > filingGroupIDMaxLen || utf8.RuneCountInString(f.ProjectName) > filingProjectNameMaxLen {
 		problems = append(problems, "虚拟人像库的素材组 ID 不超过 128 字、项目名不超过 64 字")
 	}
-	if f.Enabled {
-		if f.GroupID == "" {
-			problems = append(problems, "启用虚拟人像库时必须填写素材组 ID")
-		}
-		if !provider.IsOfficialFilingHost(next.BaseURL) {
-			problems = append(problems, "虚拟人像库只支持方舟 / BytePlus 官方渠道（Base URL 为 ark.cn-beijing.volces.com 或 ark.ap-southeast.bytepluses.com）")
-		}
-		other, err := s.otherFilingChannel(ctx, next.Key)
-		if err != nil {
-			return nil, err
-		}
-		if other != "" {
-			problems = append(problems, "渠道「"+other+"」已启用虚拟人像库，同一时间只能有一个渠道启用")
-		}
+	if f.Enabled && !provider.IsOfficialFilingHost(next.BaseURL) {
+		problems = append(problems, "虚拟人像库只支持方舟 / BytePlus 官方渠道（Base URL 为 ark.cn-beijing.volces.com 或 ark.ap-southeast.bytepluses.com）")
 	}
 	raw, err := json.Marshal(f)
 	if err != nil {
@@ -87,18 +75,10 @@ func (s *AIChannelService) applyFiling(ctx context.Context, next *model.AIChanne
 	return problems, nil
 }
 
-// otherFilingChannel 返回除 self 之外已启用虚拟人像库的渠道名，没有返回空串。
-func (s *AIChannelService) otherFilingChannel(ctx context.Context, self string) (string, error) {
-	chans, err := s.repo.ListChannels(ctx)
-	if err != nil {
-		return "", err
-	}
-	for i := range chans {
-		if chans[i].Key != self && decodeFiling(chans[i].FilingJSON).Enabled {
-			return chans[i].Name, nil
-		}
-	}
-	return "", nil
+// UseFilingGroups 注入方舟素材组目录和创建器，供管理员显式初始化 AIGC 素材组。
+func (s *AIChannelService) UseFilingGroups(catalog FilingGroupCatalog, creator provider.FilingGroupCreator) {
+	s.filing = catalog
+	s.filingCreator = creator
 }
 
 // SetFilingSecret 设置渠道虚拟人像库的 Access Key 与 Secret Key（火山引擎 / BytePlus IAM 凭证，存 ai_secrets），只写。
@@ -124,35 +104,52 @@ func (s *AIChannelService) SetFilingSecret(ctx context.Context, actorID uint64, 
 	return nil
 }
 
-// FilingTarget 返回当前的备案目标：启用了虚拟人像库、素材组 ID 与 AK/SK 都已配齐的那个渠道。
-// 没有这样的渠道返回 nil, nil（真人库据此提示“管理员尚未配置”）。凭证明文只用于签名，调用方不得写进日志或响应。
+// FilingTarget 返回第一个可用备案渠道，供旧调用方使用。
 func (s *AIChannelService) FilingTarget(ctx context.Context) (*provider.FilingTarget, error) {
-	chans, err := s.repo.ListChannels(ctx)
+	targets, err := s.FilingTargets(ctx, "")
+	if err != nil || len(targets) == 0 {
+		return nil, err
+	}
+	return &targets[0], nil
+}
+
+// FilingTargets 按渠道键加载可备案目标。空键返回所有已配置渠道。
+func (s *AIChannelService) FilingTargets(ctx context.Context, key string) ([]provider.FilingTarget, error) {
+	channels, err := s.repo.ListChannels(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for i := range chans {
-		f := decodeFiling(chans[i].FilingJSON)
-		if !f.Enabled || f.GroupID == "" {
+	var targets []provider.FilingTarget
+	for _, channel := range channels {
+		if key != "" && channel.Key != key {
 			continue
 		}
-		ak, err := s.secretOrEmpty(ctx, model.ChannelFilingAccessKeyName(chans[i].Key))
+		target, err := s.loadFilingTarget(ctx, channel)
 		if err != nil {
 			return nil, err
 		}
-		sk, err := s.secretOrEmpty(ctx, model.ChannelFilingSecretKeyName(chans[i].Key))
-		if err != nil {
-			return nil, err
+		if target != nil {
+			targets = append(targets, *target)
 		}
-		if ak == "" || sk == "" {
-			return nil, nil
-		}
-		return &provider.FilingTarget{
-			ChannelKey: chans[i].Key, BaseURL: chans[i].BaseURL, GroupID: f.GroupID, ProjectName: f.ProjectName,
-			AccessKey: ak, SecretKey: sk,
-		}, nil
 	}
-	return nil, nil
+	return targets, nil
+}
+
+func (s *AIChannelService) loadFilingTarget(ctx context.Context, channel model.AIChannel) (*provider.FilingTarget, error) {
+	f := decodeFiling(channel.FilingJSON)
+	if !f.Enabled || f.GroupID == "" || !provider.IsOfficialFilingHost(channel.BaseURL) {
+		return nil, nil
+	}
+	ak, err := s.secretOrEmpty(ctx, model.ChannelFilingAccessKeyName(channel.Key))
+	if err != nil || ak == "" {
+		return nil, err
+	}
+	sk, err := s.secretOrEmpty(ctx, model.ChannelFilingSecretKeyName(channel.Key))
+	if err != nil || sk == "" {
+		return nil, err
+	}
+	return &provider.FilingTarget{ChannelKey: channel.Key, BaseURL: channel.BaseURL, GroupID: f.GroupID,
+		ProjectName: f.ProjectName, AccessKey: ak, SecretKey: sk}, nil
 }
 
 // secretOrEmpty 读凭证明文，没设置返回空串。服务端没配主密钥时同样按没设置处理：

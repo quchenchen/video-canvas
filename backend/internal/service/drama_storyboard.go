@@ -139,6 +139,8 @@ func (s *DramaService) runStoryboard(ctx context.Context, run *dramaRun, vars ma
 		return nil, err
 	}
 	vars["script_md"], vars["episode_no"], vars["assets"], vars["max_seconds"], vars["max_audios"] = ep.ScriptMD, ep.No, assets, input.MaxSeconds, input.MaxAudios
+	// 分镜时长由剧本内容决定：建剧时的单集时长不给分镜，模型会把它当目标，把整集压进几十秒、丢掉大部分台词。
+	delete(vars, "episode_seconds")
 	// 创作段：写法都在这一段（内置正文是即梦 / Seedance 分栏，用户可以整段换掉），输出纯文本分镜稿，不解析结构。
 	draft, draftCost, err := s.callDrama(ctx, run.job, &run.snapshot, "storyboard", "", vars, nil)
 	if err != nil {

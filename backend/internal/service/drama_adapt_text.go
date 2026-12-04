@@ -24,16 +24,16 @@ const adaptTimeout = 50 * time.Second
 // AdaptSegment 用项目文本模型把片段原稿转写成 format 写法，输出不合格时带校验反馈重写一次；
 // 返回转写稿和应收积分。计费口径与其他短剧文本步骤相同：按模型定价和实际用量，只算通过校验的那一次。
 // 这里只算钱不动账户：扣费和写回转写稿在片段服务的同一个事务里完成，转写失败就不扣。
-func (s *DramaService) AdaptSegment(ctx context.Context, p *model.DramaProject, format string, in drama.AdaptInput) (string, int, error) {
+func (s *DramaService) AdaptSegment(ctx context.Context, p *model.DramaProject, format string, in drama.AdaptInput) (string, int, string, error) {
 	// 1. 跟随项目文本模型；选的模型停用时回落到第一个可用的 Agent 模型（与流水线一致）
 	snap, err := s.resolveModel(ctx, p.TextModel)
 	if err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
 	in.Style = s.dramaVariables(p)["style"].(string)
 	// 2. 调模型前按预估费用检查可用积分：不够就不调，免得做完了扣不到钱
 	if err = s.checkAdaptCredits(ctx, p.UserID, snap, format, in); err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, adaptTimeout)
 	defer cancel()
@@ -41,11 +41,11 @@ func (s *DramaService) AdaptSegment(ctx context.Context, p *model.DramaProject, 
 	for try := 1; try <= 2; try++ {
 		prompt, err := drama.AdaptPrompt(format, in)
 		if err != nil {
-			return "", 0, errcode.ErrDramaAdaptFormat
+			return "", 0, "", errcode.ErrDramaAdaptFormat
 		}
 		chars := utf8.RuneCountInString(prompt)
 		if chars > dramaContextLimit(snap) {
-			return "", 0, errcode.ErrDramaContext
+			return "", 0, "", errcode.ErrDramaContext
 		}
 		tryCtx, callID := logger.WithCall(callCtx, "drama.adapt", zap.Int("try", try), zap.String("format", format), zap.String("model_key", snap.Model.Key))
 		logger.RunOf(ctx).NoteCall(callID)
@@ -57,20 +57,20 @@ func (s *DramaService) AdaptSegment(ctx context.Context, p *model.DramaProject, 
 				msg = up
 			}
 			cause := &dramaCallFailure{err: err}
-			return "", 0, withCause(errcode.ErrDramaAdaptFailed.WithMsg("转写失败："+msg), cause, dramaErrorType(cause))
+			return "", 0, "", withCause(errcode.ErrDramaAdaptFailed.WithMsg("转写失败："+msg), cause, dramaErrorType(cause))
 		}
 		decoded, err := drama.DecodeOutput("adapt", []byte(res.Text))
 		if err == nil {
 			out := decoded.(drama.AdaptOutput).Prompt
 			if err = drama.ValidateAdapt(format, in.Source, out, in.Seconds); err == nil {
-				return out, adaptCost(snap, chars, res), nil
+				return out, adaptCost(snap, chars, res), snap.Model.Key, nil
 			}
 		}
 		logger.Ctx(ctx).Warn("片段转写输出不合格", logger.Event(logger.EventRunStep), zap.String("call_id", callID), zap.Int("try", try),
 			zap.String("error_type", "invalid_output"), zap.String("validation_error", err.Error()))
 		in.ValidationError = err.Error()
 	}
-	return "", 0, errcode.ErrDramaAdaptFailed
+	return "", 0, "", errcode.ErrDramaAdaptFailed
 }
 
 // checkAdaptCredits 按提示词字数预估一次调用的费用，可用积分（余额减冻结）不够返回积分不足；

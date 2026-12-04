@@ -1,5 +1,5 @@
 import { useCallback, useRef } from "react";
-import { useReactFlow, type OnNodeDrag } from "@xyflow/react";
+import { useReactFlow, useStoreApi, type OnNodeDrag } from "@xyflow/react";
 
 import type { CanvasEdge, FlowNode } from "@/types";
 import { isGroupNode, resolveParent, setParent } from "@/utils/canvas/group";
@@ -17,7 +17,8 @@ const nodeElement = (id: string) =>
  * - 拖的是组本身时，通知界面状态收起工具条。
  */
 export function useGroupDrag(ui: Pick<GroupUi, "setDraggingId">) {
-  const { getNodes, setNodes } = useReactFlow<FlowNode, CanvasEdge>();
+  const { setNodes } = useReactFlow<FlowNode, CanvasEdge>();
+  const store = useStoreApi<FlowNode, CanvasEdge>();
   const { setDraggingId } = ui;
   const lit = useRef<ReadonlySet<string>>(new Set());
 
@@ -32,7 +33,7 @@ export function useGroupDrag(ui: Pick<GroupUi, "setDraggingId">) {
   /** 被拖节点各自会落进哪个组；拖动中的位置取 xyflow 传来的最新值 */
   const dropTargets = useCallback(
     (dragged: FlowNode[]) => {
-      const all = getNodes();
+      const all = store.getState().nodes;
       if (!all.some(isGroupNode)) return new Set<string>();
       const live = new Map(dragged.map((node) => [node.id, node]));
       const merged = all.map((node) => live.get(node.id) ?? node);
@@ -45,7 +46,7 @@ export function useGroupDrag(ui: Pick<GroupUi, "setDraggingId">) {
       }
       return out;
     },
-    [getNodes],
+    [store],
   );
 
   const onNodeDragStart = useCallback<OnNodeDrag<FlowNode>>(

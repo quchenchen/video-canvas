@@ -83,6 +83,71 @@ describe("assetsFromGraph：短剧画布上的资产节点", () => {
     ).toBeNull();
   });
 
+  test("资产主图读取 activeOutputId 指向的版本（旧画布和镜像字段不一致时）", () => {
+    const [asset] = assetsFromGraph([
+      node("s2", {
+        label: "夜巷",
+        src: "https://cdn/old.png",
+        assetId: "old",
+        outputs: [
+          {
+            id: "old",
+            src: "https://cdn/old.png",
+            mediaType: "image",
+            assetId: "old",
+            createdAt: 1,
+          },
+          {
+            id: "current",
+            src: "https://cdn/current.png",
+            mediaType: "image",
+            assetId: "current",
+            createdAt: 2,
+          },
+        ],
+        activeOutputId: "current",
+        drama: { type: "scene", name: "夜巷", episodes: [1] },
+      }),
+    ]);
+    expect(asset).toMatchObject({ src: "https://cdn/current.png", assetId: "current" });
+  });
+
+  test("场景和道具资产都取 activeOutputId 指向的当前版本", () => {
+    for (const type of ["scene", "prop"] as const) {
+      const [asset] = assetsFromGraph([
+        node(type, {
+          src: "https://cdn/old.png",
+          assetId: "old",
+          mediaType: "image",
+          outputs: [
+            {
+              id: "old",
+              src: "https://cdn/old.png",
+              mediaType: "image",
+              assetId: "old",
+              createdAt: 1,
+            },
+            {
+              id: "current",
+              src: "https://cdn/current.png",
+              mediaType: "image",
+              assetId: "current",
+              createdAt: 2,
+            },
+          ],
+          activeOutputId: "current",
+          drama: { type, name: type, episodes: [] },
+        }),
+      ]);
+      expect(asset).toMatchObject({
+        type,
+        src: "https://cdn/current.png",
+        assetId: "current",
+        mediaType: "image",
+      });
+    }
+  });
+
   test("只取有 drama.type 的节点，跳过组、导演台和未分类节点", () => {
     expect(assets.map((a) => a.id)).toEqual(["c1", "s1", "p1", "run"]);
   });

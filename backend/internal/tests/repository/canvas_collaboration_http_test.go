@@ -64,11 +64,13 @@ func TestCanvasCollaborationHTTP(t *testing.T) {
 	send(http.MethodPut, "/mode", `{"active":true,"revision":1}`, 1, http.StatusNotFound)
 	confirmCollaborationHTTPMode(t, send)
 	send(http.MethodGet, "", "", 1, http.StatusNotFound)
+	send(http.MethodGet, "?view=metadata", "", 1, http.StatusNotFound)
 	send(http.MethodPut, "/member", `{"email":"recv@test.example","role":"editor"}`, 42, http.StatusNoContent)
 	joined := send(http.MethodGet, "", "", 1, http.StatusOK)
 	if body := joined.Body.String(); !strings.Contains(body, `"role":"editor"`) || strings.Contains(body, "/files/source") || !strings.Contains(body, "/api/v1/canvas-media/") || len(joined.Result().Cookies()) != 1 {
 		t.Fatalf("编辑成员快照应含当前角色、受保护的媒体地址和访问票据: %s", body)
 	}
+	assertCanvasCollaborationMetadata(t, send)
 	op := `{"opId":"change","epoch":1,"baseRevision":2,"changes":[{"kind":"node","id":"n","fields":{"data.label":"协作成员"}}]}`
 	send(http.MethodPost, "/ops", op, 1, http.StatusOK)
 	assertCanvasCollaborationReceipt(t, send)
@@ -83,6 +85,9 @@ func TestCanvasCollaborationHTTP(t *testing.T) {
 		t.Fatalf("编辑成员应通过同一增量视图看到独立生成授权: %s", body)
 	}
 	send(http.MethodPut, "/member", `{"email":"recv@test.example","role":"viewer"}`, 42, http.StatusNoContent)
+	if body := send(http.MethodGet, "?view=metadata", "", 1, http.StatusOK).Body.String(); !strings.Contains(body, `"role":"viewer"`) {
+		t.Fatalf("轻量读取应反映角色变化: %s", body)
+	}
 	send(http.MethodPut, memberGeneration, `{"enabled":true}`, 42, http.StatusNotFound)
 	send(http.MethodPost, "/ops", op, 1, http.StatusNotFound)
 	send(http.MethodGet, "/ops/change?epoch=1", "", 1, http.StatusNotFound)
@@ -90,6 +95,25 @@ func TestCanvasCollaborationHTTP(t *testing.T) {
 	send(http.MethodGet, "/comments?epoch=1&nodeId=n", "", 1, http.StatusNotFound)
 	send(http.MethodGet, "/comments/events?epoch=1&after=0", "", 1, http.StatusNotFound)
 	send(http.MethodGet, "/history?epoch=1", "", 1, http.StatusNotFound)
+}
+
+func assertCanvasCollaborationMetadata(t *testing.T, send collaborationHTTPSender) {
+	t.Helper()
+	res := send(http.MethodGet, "?view=metadata", "", 1, http.StatusOK)
+	var envelope struct {
+		Data service.CanvasCollaborationSnapshot `json:"data"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	data := envelope.Data
+	if data.Canvas == nil || uint64(data.Canvas.ID) != 8 || data.Canvas.Revision != 2 || data.Epoch != 1 ||
+		data.Role != model.CanvasRoleEditor || data.Capabilities.MaxRecordsPerBatch == 0 {
+		t.Fatalf("轻量读取缺少画布身份、版本或能力: %s", res.Body.String())
+	}
+	if string(data.Canvas.PayloadJSON) != "null" || len(res.Result().Cookies()) != 0 || res.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("轻量读取应跳过图谱和媒体票据且禁止缓存: %s", res.Body.String())
+	}
 }
 
 func confirmCollaborationHTTPMode(t *testing.T, send collaborationHTTPSender) {

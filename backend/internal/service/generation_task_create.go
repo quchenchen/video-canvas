@@ -204,6 +204,7 @@ func (s *GenerationTaskService) createOne(ctx context.Context, task *model.Gener
 		task.CanvasProjectID = &canvasID
 	}
 	task.AgentRunID = req.AgentRunID
+	task.AgentInputFingerprint = req.AgentInputFingerprint
 	task.EditorPrompt = req.EditorPrompt
 	if req.Collaboration != nil {
 		task.CollaborationEpoch = req.Collaboration.Epoch

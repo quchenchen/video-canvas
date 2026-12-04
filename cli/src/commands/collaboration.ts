@@ -110,10 +110,15 @@ async function scopedAutomationRequest<Result>(
   }
 }
 
-export async function getCollaboration(ctx: Ctx, code: string): Promise<CollaborationSnapshot> {
+export async function getCollaboration(
+  ctx: Ctx,
+  code: string,
+  view?: "metadata",
+): Promise<CollaborationSnapshot> {
   const snapshot = await collaborationRequest<CollaborationSnapshot>(
     ctx,
     `${canvasPath(code)}/collaboration`,
+    { query: view ? { view } : undefined },
   );
   if (
     !snapshot?.canvas ||
@@ -130,9 +135,10 @@ export async function getCollaboration(ctx: Ctx, code: string): Promise<Collabor
 export async function tryCollaboration(
   ctx: Ctx,
   code: string,
+  view?: "metadata",
 ): Promise<CollaborationSnapshot | null> {
   try {
-    return await getCollaboration(ctx, code);
+    return await getCollaboration(ctx, code, view);
   } catch (err) {
     if (err instanceof APIError && (err.status === 404 || [30018, 30019].includes(err.code)))
       return null;
@@ -152,7 +158,7 @@ export function snapshotCanvas(snapshot: CollaborationSnapshot): Canvas {
 export async function canvasStatus(ctx: Ctx, args: Args): Promise<void> {
   const code = args.positional[0];
   if (!code) throw new APIError(-1, "用法：canvas status <画布>", 2);
-  const snapshot = await tryCollaboration(ctx, code);
+  const snapshot = await tryCollaboration(ctx, code, "metadata");
   const canvas =
     snapshot?.canvas ?? (await readOwnedCanvas(ctx, code)) ?? (await readSharedCanvas(ctx, code));
   if (!snapshot && canvas.collaboration_active && canvas.collaboration_role !== "viewer") {

@@ -4,7 +4,13 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { MAX_FADE_MS, findClip, snapTargets, updateClip } from "../model";
 import { moveClipTo } from "../move";
 import { SNAP_PX } from "../types";
-import type { EditorClip, EditorTimeline, PlayerHandle, TimelineEditorHost } from "../types";
+import type {
+  EditorClip,
+  EditorTimeline,
+  PlayerHandle,
+  TimelineClipDraft,
+  TimelineEditorHost,
+} from "../types";
 import { planMove, relocate, sourceMaxOf, trimDraft, type MovePlan } from "./drag-logic";
 
 /** 片段上可以按下去拖的部位：本体（移动）、左右边（裁剪）、淡入淡出手柄 */
@@ -22,6 +28,7 @@ export type Drag =
       x0: number;
       orig: EditorClip;
       sourceMax: number;
+      base: EditorTimeline;
       draft: EditorTimeline;
       snapAt: number | null;
     }
@@ -32,6 +39,7 @@ export type Drag =
       side: "in" | "out";
       x0: number;
       orig: EditorClip;
+      base: EditorTimeline;
       draft: EditorTimeline;
     }
   /**
@@ -96,6 +104,7 @@ interface DragInput {
   snapOn: boolean;
   /** 时间线被改 */
   onChange: (next: EditorTimeline) => void;
+  onClipDraft: (draft: TimelineClipDraft) => void;
   /** 编辑失败 */
   onError: (message: string) => void;
   /** 选中片段 */
@@ -174,6 +183,7 @@ export function useTimelineDrag(input: DragInput) {
         x0,
         orig: clip,
         sourceMax,
+        base: input.timeline,
         draft: input.timeline,
         snapAt: null,
       });
@@ -184,6 +194,7 @@ export function useTimelineDrag(input: DragInput) {
         side: part === "fadeIn" ? "in" : "out",
         x0,
         orig: clip,
+        base: input.timeline,
         draft: input.timeline,
       });
     } else {
@@ -239,7 +250,7 @@ function applyMove(drag: Drag, event: PointerEvent, ctx: DragInput): Drag {
   if (drag.mode === "trim") {
     const targets = snapTargets(timeline, ctx.player.time(), drag.id);
     const result = trimDraft(
-      timeline,
+      drag.base,
       drag.orig,
       drag.side,
       deltaMs,
@@ -255,7 +266,7 @@ function applyMove(drag: Drag, event: PointerEvent, ctx: DragInput): Drag {
       drag.side === "in"
         ? { fadeInMs: Math.min(MAX_FADE_MS, drag.orig.fadeInMs + deltaMs) }
         : { fadeOutMs: Math.min(MAX_FADE_MS, drag.orig.fadeOutMs - deltaMs) };
-    return { ...drag, draft: updateClip(timeline, drag.id, patch) };
+    return { ...drag, draft: updateClip(drag.base, drag.id, patch) };
   }
   const pointer = { x: event.clientX, y: event.clientY };
   if (!drag.moving && Math.hypot(pointer.x - drag.x0, pointer.y - drag.y0) < MOVE_THRESHOLD) {
@@ -307,9 +318,12 @@ const changed = (a: EditorClip | undefined, b: EditorClip | undefined) =>
 
 /** 指针松手：把拖动结果一次性写进时间线；不合法就回退并提示 */
 function commit(drag: Drag, ctx: DragInput): void {
+  if (ctx.readOnly) return;
   if (drag.mode === "trim" || drag.mode === "fade") {
     const after = findClip(drag.draft, drag.id)?.clip;
-    if (changed(after, drag.orig)) ctx.onChange(drag.draft);
+    if (changed(after, drag.orig)) {
+      ctx.onClipDraft({ base: drag.base, value: drag.draft, clipId: drag.id });
+    }
     return;
   }
   if (drag.mode === "move" && drag.moving && drag.plan) {

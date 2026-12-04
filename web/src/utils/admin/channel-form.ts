@@ -59,7 +59,7 @@ export type ChannelFormState = {
   maxRunning: string;
   /** 是否启用虚拟人像库（方舟真人素材备案），只在编辑渠道时可改 */
   filingEnabled: boolean;
-  /** 虚拟人像库的方舟素材组 ID */
+  /** 虚拟人像库的方舟素材组 ID，由方舟初始化或组选择得到 */
   filingGroupId: string;
   /** 虚拟人像库的方舟项目名，空表示 default */
   filingProjectName: string;
@@ -213,9 +213,6 @@ export function buildChannelRequest(
     group_id: form.filingGroupId.trim(),
     project_name: form.filingProjectName.trim(),
   };
-  if (original && filing.enabled && !filing.group_id) {
-    errors.filingGroupId = "启用虚拟人像库时必须填写素材组 ID";
-  }
   if (filing.enabled && !errors.baseUrl && !isOfficialFilingHost(form.baseUrl)) {
     errors.baseUrl =
       "虚拟人像库只支持方舟 / BytePlus 官方地址（ark.cn-beijing.volces.com、ark.ap-southeast.bytepluses.com）";
@@ -307,6 +304,19 @@ export function filingSiteOf(baseUrl: string): string {
     // 地址还没填完整，按原文判断
   }
   return host.toLowerCase().includes("byteplus") ? "ap-southeast-1" : "cn-beijing";
+}
+
+export function patchChannelForm(form: ChannelFormState, patch: Partial<ChannelFormState>) {
+  const next = { ...form, ...patch };
+  const project = (value: string) => value.trim() || "default";
+  if (
+    patch.filingGroupId === undefined &&
+    (project(form.filingProjectName) !== project(next.filingProjectName) ||
+      filingSiteOf(form.baseUrl) !== filingSiteOf(next.baseUrl))
+  ) {
+    next.filingGroupId = "";
+  }
+  return next;
 }
 
 /** 虚拟人像库只对方舟官方渠道开放：国内站和 BytePlus 国际站各一个推理域名，与后端 provider.IsOfficialFilingHost 一致。 */

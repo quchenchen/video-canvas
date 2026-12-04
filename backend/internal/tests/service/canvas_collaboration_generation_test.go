@@ -331,7 +331,7 @@ func completeCollaborationOutputs(t *testing.T, env *gtiEnv, id uint64, outputs 
 	if applied, err := env.svc.MarkSubmitted(ctx, task, "collab-provider", nil, time.Now()); err != nil || !applied {
 		t.Fatalf("提交模型任务失败: %v", err)
 	}
-	if applied, err := env.svc.MarkFinalizing(ctx, task); err != nil || !applied {
+	if applied, err := env.svc.MarkFinalizing(ctx, task, nil); err != nil || !applied {
 		t.Fatalf("进入转存失败: %v", err)
 	}
 	if applied, err := env.svc.Complete(ctx, task, outputs, nil); err != nil || !applied {

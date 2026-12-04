@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -244,6 +245,115 @@ func TestCanvasCollaborationAgentMemberRead(t *testing.T) {
 	}
 	if err := repo.CheckAgentCanvasEpoch(ctx, editor, project.ID, run.CollaborationEpoch); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("撤权应立即限制小镜: %v", err)
+	}
+}
+
+func TestCanvasCollaborationAgentUsesReadFieldVersion(t *testing.T) {
+	db, canvas, owner, editor, agentUser, project := newCollaborationFixtureWithPayload(t, imageCollaborationFixture)
+	ctx := t.Context()
+	if err := db.AutoMigrate(&model.AgentMutation{}, &model.AgentCanvasRead{}); err != nil {
+		t.Fatal(err)
+	}
+	shares := repository.NewCanvasShareRepository(db)
+	for _, actor := range []uint64{editor, agentUser} {
+		if err := shares.GrantRole(ctx, owner, project.ID, actor, model.CanvasRoleEditor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := shares.SetGenerationPermission(ctx, owner, project.ID, agentUser, true); err != nil {
+		t.Fatal(err)
+	}
+	run := &model.AgentRun{ID: 101, UserID: agentUser, CanvasID: project.ID, CollaborationEpoch: project.CollaborationEpoch}
+	svc := agentsvc.NewAgentCanvasService(repository.NewAgentRepository(db), nil)
+	read := func() {
+		t.Helper()
+		if _, err := svc.ReadDetail(ctx, run, []string{"node"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := func(actor uint64, id, field, value string) uint64 {
+		t.Helper()
+		batch := collaborationEdit(project, id, field, value)
+		current, _, err := canvas.Snapshot(ctx, owner, project.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch.BaseRevision = current.Revision
+		result, err := canvas.Commit(ctx, actor, project.ID, batch)
+		if err != nil || len(result.Conflicts) != 0 {
+			t.Fatalf("%s: %+v, %v", id, result, err)
+		}
+		return result.Revision
+	}
+	update := func(id, fields string) error {
+		_, err := svc.ApplyOps(ctx, run, id, fmt.Appendf(nil, `[{"op":"update_node","id":"node",%s}]`, fields))
+		return err
+	}
+	read()
+	commit(editor, "cli-move", "position", `{"x":42,"y":9}`)
+	webRevision := commit(owner, "web-prompt", "data.prompt", `"网页新稿"`)
+	if err := update("agent-rename", `"label":"小镜新标题"`); err != nil {
+		t.Fatalf("允许编辑未变动的字段: %v", err)
+	}
+	if err := update("agent-stale", `"prompt":"小镜旧计划"`); err == nil || !strings.Contains(err.Error(), "data.prompt") || !strings.Contains(err.Error(), "已保存为协作建议") {
+		t.Fatalf("应拒绝过期提示词并指出冲突字段: %v", err)
+	}
+	if err := update("agent-stale", `"prompt":"小镜旧计划"`); err == nil {
+		t.Fatal("重复请求应保留同一建议")
+	}
+	items, err := canvas.ListAgentSuggestions(ctx, agentUser, project.ID, project.CollaborationEpoch)
+	if err != nil || len(items) != 1 || !items[0].Available {
+		t.Fatalf("应保存一次可比较的建议: %+v, %v", items, err)
+	}
+	fields := items[0].Fields
+	if len(fields) != 1 || fields[0].Field != "data.prompt" || string(fields[0].Current) != `"网页新稿"` || string(fields[0].Proposed) != `"小镜旧计划"` {
+		t.Fatalf("提示词建议只应包含真正改变的字段: %+v", fields)
+	}
+	after, err := canvas.Replay(ctx, owner, project.ID, project.CollaborationEpoch, webRevision, 10)
+	if err != nil || len(after.Events) != 1 || after.Events[0].Changes[0].Fields["data.prompt"] != nil {
+		t.Fatalf("只应回放独立改名操作: %+v, %v", after, err)
+	}
+	read()
+	if err := update("agent-refreshed", `"prompt":"看过新稿再编辑"`); err != nil {
+		t.Fatalf("重新阅读后应允许编辑: %v", err)
+	}
+	if err := update("agent-own-write", `"prompt":"继续同一轮编辑"`); err != nil {
+		t.Fatalf("同一运行应能继续编辑自己提交的字段: %v", err)
+	}
+	verifyAgentSuggestionDecision(t, canvas, shares, owner, agentUser, project, items[0], commit)
+}
+
+func verifyAgentSuggestionDecision(t *testing.T, canvas *repository.CanvasCollaborationRepository, shares *repository.CanvasShareRepository, owner, actor uint64, project *model.CanvasProject, item repository.CanvasAgentSuggestionReview, edit func(uint64, string, string, string) uint64) {
+	t.Helper()
+	ctx := t.Context()
+	apply := true
+	req := model.CanvasAgentSuggestionDecision{Epoch: project.CollaborationEpoch, Revision: item.Revision, Apply: &apply}
+	if _, err := canvas.DecideAgentSuggestion(ctx, owner, project.ID, item.ID, req); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("其他账号不能应用建议: %v", err)
+	}
+	if _, err := canvas.DecideAgentSuggestion(ctx, actor, project.ID, item.ID, req); !errors.Is(err, repository.ErrRevisionConflict) {
+		t.Fatalf("正文变化后应重新比较: %v", err)
+	}
+	items, err := canvas.ListAgentSuggestions(ctx, actor, project.ID, project.CollaborationEpoch)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("冲突后建议应可恢复: %+v, %v", items, err)
+	}
+	req.Revision = items[0].Revision
+	edit(owner, "after-suggestion-preview", "position", `{"x":70,"y":8}`)
+	changedOption := edit(owner, "change-model-options", "data.params", `{"aspectRatio":"16:9"}`)
+	result, err := canvas.DecideAgentSuggestion(ctx, actor, project.ID, item.ID, req)
+	if err != nil || result.Status != "applied" || result.Revision != changedOption+1 {
+		t.Fatalf("移动和参数变化后仍可应用仅修改提示词的建议: %+v, %v", result, err)
+	}
+	repeated, err := canvas.DecideAgentSuggestion(ctx, actor, project.ID, item.ID, req)
+	if err != nil || *repeated != *result {
+		t.Fatalf("重复应用应返回原确认版本: %+v, %v", repeated, err)
+	}
+	if err := shares.SetGenerationPermission(ctx, owner, project.ID, actor, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := canvas.DecideAgentSuggestion(ctx, actor, project.ID, item.ID, req); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("撤销小镜权限后不能应用或读取处理结果: %v", err)
 	}
 }
 

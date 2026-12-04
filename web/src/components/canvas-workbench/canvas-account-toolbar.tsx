@@ -28,6 +28,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ProjectCreditUsagePill } from "@/components/project-credit-usage";
 import { UserAvatar } from "@/components/user-avatar";
 import { cn } from "@/lib/utils";
 import { openPaymentStore } from "@/components/payment/payment-dialog";
@@ -39,6 +40,7 @@ import { canEnterAdmin } from "@/utils/admin/role";
 import { displayName } from "@/utils/profile/profile-rules";
 import { logout } from "@/utils/storage/session";
 import { getRole, getToken } from "@/utils/storage/token";
+import { getCurrentUserId } from "@/utils/storage/user-id";
 
 const WS_TEXT: Record<ConnectionState, string> = {
   idle: "实时进度未连接",
@@ -193,10 +195,16 @@ export function CanvasAccountToolbar({
   onOpenSettings,
   onOpenShortcuts,
   showCredits,
+  usageCanvasId,
+  usageRoom,
+  usageCollaborationRole,
 }: {
   onOpenSettings: () => void;
   onOpenShortcuts?: () => void;
   showCredits: boolean;
+  usageCanvasId?: string;
+  usageRoom?: string;
+  usageCollaborationRole?: "owner" | "editor";
 }) {
   const navigate = useNavigate();
   const tokenUsername = useUsername();
@@ -229,6 +237,15 @@ export function CanvasAccountToolbar({
         </DropdownMenu>
       </ChromePill>
 
+      {usageCanvasId && (
+        <ProjectCreditUsagePill
+          scope="canvas"
+          projectId={usageCanvasId}
+          room={usageRoom}
+          collaborationRole={usageCollaborationRole}
+          accountId={getCurrentUserId() ?? undefined}
+        />
+      )}
       {/* 积分和头像合在一个胶囊里，头像 32px，比原来的 40px 小一圈，不抢积分的视线（设计稿 6.15） */}
       <ChromePill>
         {showCredits && (

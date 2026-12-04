@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>短剧工作室 · 资产管理原型</title>
+    <style>
+      /* 语义颜色取自 web/src/index.css；浅色值沿用 .drama-theme，深色值沿用 .dark .drama-theme。 */
+      :root {
+        color-scheme: light;
+        --background: oklch(0.95 0.007 85);
+        --foreground: oklch(0.22 0.01 85);
+        --card: oklch(1 0 0);
+        --card-foreground: oklch(0.22 0.01 85);
+        --popover: oklch(0.985 0.004 85);
+        --primary: oklch(0.67 0.14 78);
+        --primary-foreground: oklch(1 0 0);
+        --muted: oklch(0.92 0.008 85);
+        --muted-foreground: oklch(0.5 0.015 85);
+        --border: oklch(0.22 0.02 85 / 0.1);
+        --ring: oklch(0.67 0.14 78);
+        --destructive: oklch(0.58 0.2 28);
+        --chrome: oklch(0.95 0.007 85 / 0.78);
+        --chrome-border: oklch(0.22 0.02 85 / 0.1);
+        --chrome-hover: oklch(0.22 0.02 85 / 0.06);
+        --status-running: oklch(0.67 0.14 78);
+        --status-success: oklch(0.6 0.13 160);
+        --status-warning: oklch(0.67 0.14 78);
+        --beam: oklch(0.62 0.16 55);
+        --preset: oklch(0.55 0.2 295);
+        --group-blue: oklch(0.55 0.18 255);
+        --group-green: oklch(0.6 0.17 150);
+        --group-purple: oklch(0.55 0.2 295);
+        --stage: oklch(0.13 0 0);
+        --cover-scrim: oklch(0 0 0 / 0.62);
+        --elevation-near: oklch(0 0 0 / 0.06);
+        --elevation-far: oklch(0 0 0 / 0.18);
+        --ease-out: cubic-bezier(0.2, 0, 0, 1);
+        --duration-fast: 120ms;
+        --duration-base: 180ms;
+        --duration-exit: 126ms;
+        --duration-slow: 240ms;
+        --duration-slow-exit: 168ms;
+        --radius: 0.625rem;
+      }
+      .dark {
+        color-scheme: dark;
+        --background: oklch(0.145 0.002 286);
+        --foreground: oklch(0.955 0.008 85);
+        --card: oklch(0.19 0.004 286);
+        --card-foreground: oklch(0.955 0.008 85);
+        --popover: oklch(0.225 0.006 286);
+        --primary: oklch(0.81 0.15 82);
+        --primary-foreground: oklch(0.2 0.03 85);
+        --muted: oklch(0.275 0.01 286);
+        --muted-foreground: oklch(0.75 0.015 85);
+        --border: oklch(1 0 0 / 0.08);
+        --ring: oklch(0.81 0.15 82);
+        --destructive: oklch(0.68 0.2 28);
+        --chrome: oklch(0.145 0.002 286 / 0.72);
+        --chrome-border: oklch(1 0 0 / 0.08);
+        --chrome-hover: oklch(1 0 0 / 0.06);
+        --status-running: oklch(0.81 0.15 82);
+        --status-success: oklch(0.8 0.15 160);
+        --status-warning: oklch(0.81 0.15 82);
+        --beam: oklch(0.78 0.15 70);
+        --preset: oklch(0.6 0.19 295);
+        --group-blue: oklch(0.72 0.15 255);
+        --group-green: oklch(0.76 0.17 150);
+        --group-purple: oklch(0.7 0.16 295);
+        --cover-scrim: oklch(0 0 0 / 0.7);
+        --elevation-near: oklch(0 0 0 / 0.1);
+        --elevation-far: oklch(0 0 0 / 0.42);
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--background);
+        color: var(--foreground);
+        font-family: "Geist Variable", Geist, "PingFang SC", "Microsoft YaHei", sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+      button, input { color: inherit; font: inherit; }
+      button { border: 0; cursor: pointer; }
+      button:disabled { cursor: not-allowed; opacity: 0.46; }
+      :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+      [hidden] { display: none !important; }
+      .icon { width: 16px; height: 16px; flex: none; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .icon.small { width: 14px; height: 14px; }
+      .num { font-variant-numeric: tabular-nums; }
+      .muted { color: var(--muted-foreground); }
+      .prototype-bar {
+        position: sticky; top: 0; z-index: 20; display: flex; min-height: 36px; align-items: center; gap: 10px;
+        padding: 5px 18px; background: var(--preset); color: var(--primary-foreground); font-size: 12px;
+      }
+      .prototype-bar button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 10px; border-radius: 999px; background: var(--chrome-hover); }
+      .prototype-bar button:hover { background: var(--chrome-border); }
+      .prototype-actions { display: flex; gap: 6px; margin-left: auto; }
+      .app { min-height: calc(100vh - 36px); }
+      .topbar {
+        position: sticky; top: 36px; z-index: 10; display: flex; height: 56px; align-items: center; gap: 12px;
+        padding: 0 max(24px, calc((100vw - 1240px) / 2)); border-bottom: 1px solid var(--border);
+        background: color-mix(in oklch, var(--background) 88%, transparent); backdrop-filter: blur(12px);
+      }
+      .brand { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 650; white-space: nowrap; }
+      .brand-mark { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 10px; background: var(--primary); color: var(--primary-foreground); }
+      .crumb { color: var(--muted-foreground); }
+      .top-spacer { flex: 1; }
+      .project-chip { display: flex; align-items: center; gap: 7px; padding: 6px 12px; border: 1px solid var(--chrome-border); border-radius: 999px; background: var(--chrome); backdrop-filter: blur(16px); }
+      .main { max-width: 1240px; margin: 0 auto; padding: 34px 24px 56px; }
+      .heading { display: flex; align-items: end; gap: 16px; }
+      .heading h1 { margin: 0; font-size: 25px; font-weight: 650; letter-spacing: -0.025em; }
+      .heading p { margin: 5px 0 0; color: var(--muted-foreground); }
+      .heading .top-spacer { min-width: 12px; }
+      .count-chip, .badge, .source-tag { display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding: 0 9px; border: 1px solid var(--chrome-border); border-radius: 999px; background: var(--chrome); color: var(--muted-foreground); font-size: 11px; white-space: nowrap; }
+      .toolbar { display: flex; align-items: center; gap: 10px; margin-top: 23px; }
+      .tabs { display: flex; max-width: 100%; gap: 3px; overflow: auto; padding: 3px; border-radius: 999px; background: var(--muted); }
+      .tab { min-height: 34px; padding: 0 13px; border-radius: 999px; background: transparent; color: var(--muted-foreground); white-space: nowrap; }
+      .tab:hover { background: var(--chrome-hover); color: var(--foreground); }
+      .tab[aria-selected="true"] { background: var(--card); color: var(--foreground); box-shadow: 0 1px 4px var(--elevation-near); }
+      .toolbar-spacer { flex: 1; }
+      .search { display: flex; width: min(240px, 32vw); height: 36px; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--chrome-border); border-radius: 999px; background: var(--chrome); color: var(--muted-foreground); }
+      .search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--foreground); }
+      .search input::placeholder { color: var(--muted-foreground); }
+      .asset-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 17px; margin-top: 20px; }
+      .asset-card { min-width: 0; text-align: left; border-radius: 16px; background: transparent; transition: transform var(--duration-fast) var(--ease-out); }
+      .asset-card:active { transform: scale(0.985); }
+      .asset-art {
+        position: relative; aspect-ratio: 3 / 4; overflow: hidden; border: 1px solid var(--chrome-border); border-radius: 16px;
+        background: var(--muted); box-shadow: 0 1px 2px var(--elevation-near); isolation: isolate;
+      }
+      .asset-art::before, .version-art::before { position: absolute; inset: 0; z-index: -1; content: ""; background: var(--art); }
+      .asset-art::after { position: absolute; inset: 45% 0 0; content: ""; background: linear-gradient(transparent, var(--cover-scrim)); }
+      .asset-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      .art-character { --art: radial-gradient(ellipse at 50% 36%, color-mix(in oklch, var(--beam) 55%, var(--muted)), transparent 27%), radial-gradient(ellipse at 50% 76%, color-mix(in oklch, var(--group-purple) 66%, var(--stage)), transparent 44%), linear-gradient(145deg, var(--group-blue), var(--stage)); }
+      .art-character-young { --art: radial-gradient(ellipse at 50% 34%, color-mix(in oklch, var(--status-warning) 45%, var(--muted)), transparent 25%), radial-gradient(ellipse at 50% 76%, color-mix(in oklch, var(--group-blue) 65%, var(--stage)), transparent 45%), linear-gradient(145deg, var(--group-green), var(--stage)); }
+      .art-scene { --art: radial-gradient(ellipse at 75% 28%, color-mix(in oklch, var(--beam) 48%, transparent), transparent 28%), linear-gradient(180deg, color-mix(in oklch, var(--group-blue) 60%, var(--stage)), var(--stage)); }
+      .art-prop { --art: radial-gradient(ellipse at 50% 50%, color-mix(in oklch, var(--beam) 60%, var(--stage)) 0 16%, transparent 17%), radial-gradient(ellipse at 50% 52%, color-mix(in oklch, var(--group-purple) 48%, var(--stage)), transparent 35%), linear-gradient(150deg, var(--stage), var(--group-blue)); }
+      .art-image { --art: radial-gradient(ellipse at 68% 38%, color-mix(in oklch, var(--group-green) 56%, transparent), transparent 32%), radial-gradient(ellipse at 26% 70%, color-mix(in oklch, var(--group-purple) 52%, transparent), transparent 36%), linear-gradient(150deg, var(--stage), var(--group-blue)); }
+      .art-new { --art: radial-gradient(ellipse at 70% 32%, color-mix(in oklch, var(--group-green) 56%, transparent), transparent 30%), linear-gradient(140deg, var(--group-purple), var(--group-blue), var(--stage)); }
+      .art-preview { --art: radial-gradient(ellipse at 50% 36%, color-mix(in oklch, var(--beam) 65%, var(--muted)), transparent 24%), radial-gradient(ellipse at 50% 78%, color-mix(in oklch, var(--group-green) 58%, var(--stage)), transparent 44%), linear-gradient(145deg, var(--group-purple), var(--stage)); }
+      .art-label { position: absolute; z-index: 1; right: 10px; bottom: 10px; left: 10px; color: var(--cover-foreground, oklch(0.985 0 0)); font-size: 12px; font-weight: 600; text-shadow: 0 1px 5px var(--stage); }
+      .art-mark { position: absolute; z-index: 2; top: 10px; left: 10px; }
+      .asset-meta { display: flex; align-items: start; gap: 5px; padding: 9px 2px 0; }
+      .asset-name { min-width: 0; flex: 1; font-weight: 550; }
+      .asset-subtitle { overflow: hidden; padding: 0 2px; color: var(--muted-foreground); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+      .audio-art { display: grid; aspect-ratio: 3 / 4; place-items: center; overflow: hidden; border: 1px solid var(--chrome-border); border-radius: 16px; background: radial-gradient(ellipse at center, color-mix(in oklch, var(--beam) 19%, var(--card)), var(--muted)); }
+      .wave { display: flex; height: 44px; align-items: center; gap: 3px; }
+      .wave i { width: 3px; border-radius: 999px; background: var(--beam); }
+      .audio-glyph { display: grid; width: 62px; height: 62px; place-items: center; border: 1px solid var(--chrome-border); border-radius: 20px; background: var(--chrome); box-shadow: 0 8px 24px var(--elevation-near); }
+      .asset-status { margin-top: 5px; color: var(--muted-foreground); font-size: 11px; }
+      .asset-status.invalid { color: var(--destructive); }
+      .section-title { display: flex; align-items: center; gap: 10px; margin: 38px 0 12px; font-size: 14px; font-weight: 600; }
+      .state-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+      .state-card { min-width: 0; padding: 12px; border: 1px solid var(--chrome-border); border-radius: 16px; background: var(--chrome); }
+      .state-title { margin-bottom: 10px; color: var(--muted-foreground); font-size: 11px; }
+      .state-visual { display: grid; min-height: 108px; place-items: center; overflow: hidden; border-radius: 11px; background: var(--muted); }
+      .state-loading { width: 70%; height: 12px; border-radius: 999px; background: color-mix(in oklch, var(--muted-foreground) 17%, var(--muted)); }
+      .empty-state { display: grid; justify-items: center; gap: 7px; color: var(--muted-foreground); }
+      .processing-state { display: grid; justify-items: center; gap: 7px; color: var(--status-running); }
+      .spinner { width: 19px; height: 19px; border: 2px solid color-mix(in oklch, var(--status-running) 25%, transparent); border-top-color: var(--status-running); border-radius: 50%; animation: spin var(--duration-slow) linear infinite; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      .failure-state { display: grid; justify-items: center; gap: 5px; color: var(--destructive); }
+      .state-footer { display: flex; justify-content: center; gap: 6px; padding-top: 8px; }
+      .btn { display: inline-flex; min-height: 36px; align-items: center; justify-content: center; gap: 7px; padding: 0 14px; border: 1px solid var(--chrome-border); border-radius: 999px; background: var(--chrome); font-weight: 550; white-space: nowrap; }
+      .btn:hover:not(:disabled) { background: var(--chrome-hover); }
+      .btn-primary { border-color: transparent; background: var(--primary); color: var(--primary-foreground); }
+      .btn-primary:hover:not(:disabled) { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
+      .btn-danger { border-color: transparent; background: var(--destructive); color: var(--primary-foreground); }
+      .btn-quiet { border-color: transparent; background: transparent; color: var(--muted-foreground); }
+      .btn-small { min-height: 30px; padding: 0 11px; font-size: 12px; }
+      .detail-layer {
+        position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px;
+        background: color-mix(in oklch, var(--stage) 56%, transparent); opacity: 0; transition: opacity var(--duration-slow) var(--ease-out);
+      }
+      .detail-layer.open { opacity: 1; }
+      .detail-layer.closing { opacity: 0; transition-duration: var(--duration-slow-exit); }
+      .dialog {
+        display: flex; width: min(900px, 100%); max-height: min(88vh, 780px); flex-direction: column; overflow: hidden;
+        border: 1px solid var(--chrome-border); border-radius: 26px; background: var(--chrome); box-shadow: 0 24px 72px var(--elevation-far);
+        backdrop-filter: blur(28px) saturate(150%); transform: translateY(8px) scale(0.96); transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-slow) var(--ease-out); opacity: 0;
+      }
+      .detail-layer.open .dialog { transform: none; opacity: 1; }
+      .detail-layer.closing .dialog { transform: scale(0.97); opacity: 0; transition-duration: var(--duration-slow-exit); }
+      .dialog-header { display: flex; min-height: 58px; align-items: center; gap: 9px; padding: 0 22px; border-bottom: 1px solid var(--chrome-border); }
+      .dialog-header h2 { margin: 0; font-size: 15px; font-weight: 650; }
+      .dialog-header .top-spacer { flex: 1; }
+      .close-btn { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 999px; background: transparent; }
+      .close-btn:hover { background: var(--chrome-hover); }
+      .dialog-content { min-height: 0; overflow: auto; padding: 20px; }
+      .detail-grid { display: grid; grid-template-columns: minmax(230px, 0.84fr) minmax(0, 1.16fr); gap: 24px; }
+      .preview-column { min-width: 0; }
+      .preview-stage { position: relative; overflow: hidden; aspect-ratio: 3 / 4; max-height: 440px; border: 1px solid var(--chrome-border); border-radius: 20px; background: var(--muted); isolation: isolate; }
+      .preview-stage::before { position: absolute; inset: 0; z-index: -1; content: ""; background: var(--art); }
+      .preview-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+      .preview-caption { position: absolute; right: 13px; bottom: 13px; left: 13px; display: flex; align-items: center; gap: 8px; }
+      .glass-tag { display: inline-flex; min-height: 25px; align-items: center; gap: 5px; padding: 0 10px; border: 1px solid var(--chrome-border); border-radius: 999px; background: var(--chrome); backdrop-filter: blur(16px); font-size: 11px; }
+      .replacement-actions { display: flex; gap: 7px; margin-top: 11px; }
+      .replacement-actions .btn { flex: 1; }
+      .detail-info { min-width: 0; }
+      .detail-title { margin: 1px 0 2px; font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
+      .detail-description { margin: 0; color: var(--muted-foreground); }
+      .detail-kv { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 13px; }
+      .detail-section { margin-top: 20px; }
+      .section-heading { display: flex; align-items: center; gap: 7px; margin-bottom: 9px; font-size: 12px; font-weight: 600; }
+      .section-heading .top-spacer { flex: 1; }
+      .version-list { display: grid; max-height: 214px; gap: 6px; overflow: auto; padding-right: 3px; }
+      .version-row { display: flex; min-height: 58px; align-items: center; gap: 9px; padding: 5px 9px 5px 5px; border: 1px solid transparent; border-radius: 14px; background: color-mix(in oklch, var(--foreground) 3%, transparent); text-align: left; }
+      .version-row:hover { background: var(--chrome-hover); }
+      .version-row.previewing { border-color: var(--ring); }
+      .version-art { position: relative; width: 38px; height: 46px; flex: none; overflow: hidden; border-radius: 9px; background: var(--muted); isolation: isolate; }
+      .version-copy { min-width: 0; flex: 1; }
+      .version-copy b { display: block; overflow: hidden; font-size: 12px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+      .version-copy span { display: block; color: var(--muted-foreground); font-size: 10.5px; }
+      .version-state { color: var(--status-success); font-size: 10.5px; white-space: nowrap; }
+      .history-footer { display: flex; align-items: center; gap: 9px; margin-top: 10px; }
+      .history-footer .muted { min-width: 0; flex: 1; font-size: 11px; }
+      .voice-panel { display: flex; align-items: center; gap: 10px; padding: 11px; border: 1px solid var(--chrome-border); border-radius: 16px; background: color-mix(in oklch, var(--foreground) 3%, transparent); }
+      .voice-panel.invalid { border-color: color-mix(in oklch, var(--destructive) 38%, transparent); }
+      .voice-icon { display: grid; width: 40px; height: 40px; flex: none; place-items: center; border-radius: 12px; background: var(--chrome); color: var(--beam); }
+      .voice-copy { min-width: 0; flex: 1; }
+      .voice-copy b { display: block; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+      .voice-copy span { color: var(--muted-foreground); font-size: 10.5px; }
+      .inline-alert { display: flex; align-items: start; gap: 8px; margin-top: 10px; padding: 10px 11px; border: 1px solid color-mix(in oklch, var(--destructive) 32%, transparent); border-radius: 13px; background: color-mix(in oklch, var(--destructive) 7%, transparent); color: var(--destructive); font-size: 11px; }
+      .busy-row { display: flex; align-items: center; gap: 7px; margin-top: 9px; color: var(--status-running); font-size: 11px; }
+      .dialog-footer { display: flex; min-height: 62px; align-items: center; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--chrome-border); }
+      .dialog-footer .top-spacer { flex: 1; }
+      .picker-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+      .picker-item { padding: 7px; border: 1px solid var(--chrome-border); border-radius: 16px; background: var(--chrome); text-align: left; }
+      .picker-item:hover { border-color: var(--ring); }
+      .picker-item .asset-art { aspect-ratio: 4 / 3; border-radius: 11px; }
+      .picker-item b { display: block; overflow: hidden; padding: 7px 3px 1px; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+      .impact-summary { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 12px; border: 1px solid color-mix(in oklch, var(--status-warning) 32%, transparent); border-radius: 15px; background: color-mix(in oklch, var(--status-warning) 7%, transparent); }
+      .impact-summary p { margin: 0; font-size: 12px; }
+      .impact-summary span { color: var(--muted-foreground); font-size: 10.5px; }
+      .impact-list { display: grid; gap: 7px; }
+      .impact-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; min-height: 54px; align-items: center; gap: 9px; padding: 8px 10px; border: 1px solid var(--chrome-border); border-radius: 13px; background: color-mix(in oklch, var(--foreground) 2.5%, transparent); }
+      .impact-icon { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 9px; background: var(--muted); color: var(--muted-foreground); }
+      .impact-copy { min-width: 0; }
+      .impact-copy b { display: block; overflow: hidden; font-size: 11.5px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+      .impact-copy span { display: block; overflow: hidden; color: var(--muted-foreground); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+      .impact-type { color: var(--muted-foreground); font-size: 10px; }
+      .dialog-warning { margin-top: 12px; color: var(--muted-foreground); font-size: 11px; }
+      .toast-host { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: grid; gap: 8px; pointer-events: none; }
+      .toast { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border: 1px solid var(--chrome-border); border-radius: 999px; background: var(--chrome); box-shadow: 0 12px 32px var(--elevation-far); backdrop-filter: blur(18px); animation: toast-in var(--duration-base) var(--ease-out) both; }
+      .toast.out { animation: toast-out var(--duration-exit) var(--ease-out) both; }
+      @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+      @keyframes toast-out { to { opacity: 0; transform: translateY(6px); } }
+      @media (max-width: 1000px) {
+        .asset-grid, .state-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      }
+      @media (max-width: 767px) {
+        .topbar { padding: 0 14px; }
+        .main { padding: 24px 14px 40px; }
+        .heading { align-items: start; flex-direction: column; gap: 7px; }
+        .heading .top-spacer { display: none; }
+        .toolbar { align-items: stretch; flex-direction: column; }
+        .tabs { order: 1; }
+        .toolbar-spacer { display: none; }
+        .search { width: 100%; }
+        .asset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+        .state-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .detail-layer { place-items: stretch; padding: 0; }
+        .dialog { width: 100%; max-height: 100dvh; height: 100dvh; border-radius: 0; }
+        .dialog-header { min-height: 54px; padding: 0 15px; }
+        .dialog-content { padding: 14px; }
+        .detail-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+        .preview-column { display: grid; grid-template-columns: minmax(110px, 0.72fr) minmax(0, 1fr); align-items: start; gap: 10px; }
+        .preview-stage { max-height: 250px; }
+        .replacement-actions { align-items: stretch; flex-direction: column; margin-top: 0; }
+        .replacement-actions .btn { min-height: 38px; }
+        .detail-title { font-size: 18px; }
+        .detail-section { margin-top: 16px; }
+        .version-list { max-height: 190px; }
+        .dialog-footer { position: sticky; bottom: -14px; margin: 14px -14px -14px; padding: 10px 14px; background: var(--popover); }
+        .picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .prototype-bar { padding-inline: 10px; }
+        .prototype-note { display: none; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
+        .detail-layer, .dialog, .toast { transition-duration: 1ms !important; }
+        .dialog, .detail-layer.closing .dialog { transform: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="prototype-bar">
+      <span class="icon" aria-hidden="true">✦</span>
+      <b>资产管理 · 可交互原型</b>
+      <span class="prototype-note">原型数据仅在当前页面生效</span>
+      <div class="prototype-actions">
+        <button type="button" data-action="theme">切换明暗</button>
+        <button type="button" data-action="reset">重置示例</button>
+      </div>
+    </div>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand"><span class="brand-mark">镜</span><span>短剧工作室</span></div>
+        <span class="crumb">/ 资产管理</span>
+        <span class="top-spacer"></span>
+        <span class="project-chip"><span class="muted">项目</span><b>双鱼玉佩</b></span>
+      </header>
+      <main class="main">
+        <section class="heading">
+          <div><h1>资产库</h1><p>角色、场景、道具与参考素材</p></div>
+          <span class="top-spacer"></span>
+          <span class="count-chip"><span class="num" id="assetCount">5</span> 项资产</span>
+        </section>
+        <div class="toolbar">
+          <div class="tabs" role="tablist" aria-label="资产类型" id="assetTabs"></div>
+          <span class="toolbar-spacer"></span>
+          <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg><input id="searchInput" type="search" placeholder="搜索资产" aria-label="搜索资产" /></label>
+        </div>
+        <section class="asset-grid" id="assetGrid" aria-label="资产列表"></section>
+        <h2 class="section-title">状态预览 <span class="badge">加载 · 空 · 处理中 · 失败 · 禁用</span></h2>
+        <section class="state-grid" aria-label="资产状态样例">
+          <article class="state-card"><div class="state-title">加载中</div><div class="state-visual"><div class="state-loading"></div></div><div class="state-footer"><span class="muted">正在读取版本</span></div></article>
+          <article class="state-card"><div class="state-title">空状态</div><div class="state-visual"><div class="empty-state"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"></rect><path d="M12 8v8m-4-4h8"></path></svg><span>还没有形象</span></div></div><div class="state-footer"><button class="btn btn-small" type="button" data-action="open-first">上传</button><button class="btn btn-small" type="button" data-action="open-first">素材库</button></div></article>
+          <article class="state-card"><div class="state-title">处理中</div><div class="state-visual"><div class="processing-state"><span class="spinner"></span><span>上传中 68%</span></div></div><div class="state-footer"><button class="btn btn-small" type="button" disabled>处理中</button></div></article>
+          <article class="state-card"><div class="state-title">失败</div><div class="state-visual"><div class="failure-state"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="m9 9 6 6m0-6-6 6"></path></svg><span>上传失败</span><span class="muted">网络连接中断</span></div></div><div class="state-footer"><button class="btn btn-small" type="button" data-action="retry-state">重试</button></div></article>
+          <article class="state-card"><div class="state-title">禁用</div><div class="state-visual"><div class="empty-state"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3 3 20h18L12 3Z"></path><path d="M12 9v4m0 3h.01"></path></svg><span>资产正在生成</span></div></div><div class="state-footer"><button class="btn btn-small" type="button" disabled>暂不可替换</button></div></article>
+        </section>
+      </main>
+    </div>
+    <input id="localFile" type="file" accept="image/*" hidden />
+    <div id="dialogRoot"></div>
+    <div class="toast-host" id="toastHost" aria-live="polite"></div>
+    <script>
+      const iconPaths = {
+        image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
+        audio: '<path d="M2 10v4m4-7v10m4-13v16m4-12v8m4-11v14m4-9v4"/>',
+        scene: '<path d="m3 20 7-11 4 6 3-4 4 9H3Z"/><path d="M3 20h18"/>',
+        prop: '<path d="M12 3 4 7v10l8 4 8-4V7l-8-4Z"/><path d="m4 7 8 4 8-4m-8 4v10"/>',
+        user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+        check: '<path d="m5 12 4 4L19 6"/>',
+        close: '<path d="m18 6-12 12M6 6l12 12"/>',
+        upload: '<path d="M12 16V4m-4 4 4-4 4 4"/><path d="M4 16v4h16v-4"/>',
+        folder: '<path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z"/><path d="M3 9h18"/>',
+        trash: '<path d="M3 6h18m-2 0-.9 14H5.9L5 6m4 0V4h6v2m-5 4v6m4-6v6"/>',
+        play: '<path d="m8 5 12 7-12 7V5Z"/>',
+        refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 6M4 12l2 6a7 7 0 0 0 12.4-3"/>',
+        clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+        alert: '<path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 9v4m0 3h.01"/>',
+        search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+        back: '<path d="m15 18-6-6 6-6"/><path d="M9 12h12"/>',
+      };
+      const icon = (name, size = 16) => `<svg class="icon${size === 14 ? ' small' : ''}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${iconPaths[name] ?? ''}</svg>`;
+      const cloneSeed = () => [
+        {
+          id: 'mother', type: '角色', kind: 'image', name: '母亲', subtitle: '基础形象', art: 'art-character',
+          description: '三十多岁农村妇女，灰蓝斜襟衣。', episodes: '第 1–4 集', voiceId: 'voice-mother', active: 'm2', preview: 'm2',
+          versions: [
+            { id: 'm2', label: '版本 2 · AI 生成', date: '今天 10:42', source: 'AI 生成', art: 'art-preview' },
+            { id: 'm1', label: '版本 1 · 本地上传', date: '昨天 18:16', source: '本地上传', art: 'art-character' },
+          ],
+        },
+        {
+          id: 'linchuan', type: '角色', kind: 'image', name: '林川', subtitle: '童年', art: 'art-character-young',
+          description: '七八岁男孩，背军绿色帆布书包。', episodes: '第 1–3 集', active: 'l1', preview: 'l1',
+          versions: [{ id: 'l1', label: '版本 1 · 素材库', date: '今天 09:18', source: '素材库', art: 'art-character-young' }],
+        },
+        {
+          id: 'street', type: '场景', kind: 'image', name: '山村街道', subtitle: '入口全景 · 黄昏', art: 'art-scene',
+          description: '北方山村土路，两侧土坯房门窗紧闭。', episodes: '第 1、2 集', active: 's1', preview: 's1',
+          versions: [{ id: 's1', label: '版本 1 · AI 生成', date: '今天 08:56', source: 'AI 生成', art: 'art-scene' }],
+        },
+        {
+          id: 'pendant', type: '道具', kind: 'image', name: '双鱼玉佩', subtitle: '残缺 · 近景', art: 'art-prop',
+          description: '一枚磨损的双鱼玉佩，边缘有一道裂痕。', episodes: '第 2、5 集', active: 'p2', preview: 'p2',
+          versions: [
+            { id: 'p2', label: '版本 2 · AI 生成', date: '今天 08:22', source: 'AI 生成', art: 'art-prop' },
+            { id: 'p1', label: '版本 1 · 素材库', date: '昨天 20:11', source: '素材库', art: 'art-image' },
+          ],
+        },
+        {
+          id: 'mood', type: '图片', kind: 'image', name: '氛围参考', subtitle: '冷暖对照', art: 'art-image',
+          description: '用于保持夜景冷暖关系的参考图。', episodes: '未分类', active: 'i1', preview: 'i1',
+          versions: [{ id: 'i1', label: '版本 1 · 本地上传', date: '昨天 17:05', source: '本地上传', art: 'art-image' }],
+        },
+        {
+          id: 'voice-mother', type: '音色', kind: 'audio', name: '母亲 · 低沉女声', subtitle: 'AI 生成 · 3 处引用', art: 'art-character',
+          description: '低沉、克制，带一点疲惫感。', episodes: '角色卡与镜头引用', active: 'v2', preview: 'v2', deleted: false,
+          versions: [
+            { id: 'v2', label: '版本 2 · AI 生成', date: '今天 10:26', source: 'AI 生成', art: 'art-character' },
+            { id: 'v1', label: '版本 1 · AI 生成', date: '昨天 16:40', source: 'AI 生成', art: 'art-character-young' },
+          ],
+          refs: [
+            { type: '角色卡', title: '母亲 · 基础形象', location: '角色详情 · 当前音色', icon: 'user' },
+            { type: '音频节点', title: '母亲试音 · 音频节点', location: '短剧画布 · 节点 A-018', icon: 'audio' },
+            { type: '镜头位置', title: '第 1 集 · 镜头 03', location: '00:42–00:49 · 母亲对白', icon: 'scene' },
+          ],
+        },
+        {
+          id: 'voice-draft', type: '音色', kind: 'audio', name: '临时试音', subtitle: '尚未引用', art: 'art-preview',
+          description: '一条还没有绑定角色或镜头的试音素材。', episodes: '未引用', active: 'd1', preview: 'd1', deleted: false,
+          versions: [{ id: 'd1', label: '版本 1 · 本地上传', date: '今天 11:08', source: '本地上传', art: 'art-preview' }],
+          refs: [],
+        },
+      ];
+      let assets = cloneSeed();
+      let activeTab = '角色';
+      let currentAssetId = null;
+      let returnMode = 'detail';
+      let busy = false;
+      let uploadTarget = null;
+      let toastTimer;
+      const dialogRoot = document.getElementById('dialogRoot');
+      const fileInput = document.getElementById('localFile');
+      const assetById = (id) => assets.find((item) => item.id === id);
+      const versionById = (item, id) => item?.versions.find((version) => version.id === id);
+      const activeVersion = (item) => versionById(item, item.active) ?? item?.versions[0];
+      const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+
+      function showToast(message, tone = 'success') {
+        const host = document.getElementById('toastHost');
+        host.innerHTML = `<div class="toast">${icon(tone === 'error' ? 'alert' : 'check')}<span>${escapeHtml(message)}</span></div>`;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          const toastEl = host.firstElementChild;
+          if (!toastEl) return;
+          toastEl.classList.add('out');
+          setTimeout(() => { if (toastEl.isConnected) toastEl.remove(); }, 126);
+        }, 2300);
+      }
+
+      function renderTabs() {
+        const types = ['角色', '场景', '道具', '图片', '音色'];
+        document.getElementById('assetTabs').innerHTML = types.map((type) => {
+          const count = assets.filter((item) => item.type === type && !(item.deleted && item.refs.length === 0)).length;
+          return `<button type="button" class="tab" role="tab" aria-selected="${activeTab === type}" data-action="tab" data-tab="${type}">${type}<span class="num">${count}</span></button>`;
+        }).join('');
+      }
+
+      function renderAssets() {
+        renderTabs();
+        const query = document.getElementById('searchInput').value.trim().toLowerCase();
+        const visible = assets.filter((item) => item.type === activeTab && !(item.deleted && item.refs.length === 0) && `${item.name} ${item.subtitle}`.toLowerCase().includes(query));
+        document.getElementById('assetCount').textContent = String(visible.length);
+        const grid = document.getElementById('assetGrid');
+        if (!visible.length) {
+          grid.innerHTML = `<div class="muted">这个筛选下还没有资产</div>`;
+          return;
+        }
+        grid.innerHTML = visible.map((item) => {
+          const status = item.kind === 'audio'
+            ? item.deleted ? item.refs.length ? '<div class="asset-status invalid">引用已失效</div>' : '<div class="asset-status invalid">已删除</div>' : `<div class="asset-status">${item.refs.length ? `${item.refs.length} 处引用` : '尚未引用'}</div>`
+            : item.voiceId && assetById(item.voiceId)?.deleted ? '<div class="asset-status invalid">音色引用已失效</div>' : '';
+          const mark = item.kind === 'audio'
+            ? `<div class="audio-art"><div class="audio-glyph">${icon('audio', 25)}</div></div>`
+            : `<div class="asset-art ${item.art}">${item.fileUrl ? `<img src="${item.fileUrl}" alt="" />` : ''}<span class="badge art-mark">${escapeHtml(item.type)}</span><span class="art-label">${escapeHtml(item.name)}</span></div>`;
+          return `<button type="button" class="asset-card" data-action="open-detail" data-id="${item.id}" aria-label="打开${escapeHtml(item.name)}详情"><span>${mark}<span class="asset-meta"><span class="asset-name">${escapeHtml(item.name)}</span><span class="muted">${icon('back', 14)}</span></span><span class="asset-subtitle">${escapeHtml(item.subtitle)}</span>${status}</span></button>`;
+        }).join('');
+      }
+
+      function openDialog(content, mode = 'detail') {
+        returnMode = mode;
+        const existingLayer = document.getElementById('dialogLayer');
+        if (existingLayer) {
+          const active = document.activeElement?.closest('button[data-action]');
+          const focusTarget = active ? { action: active.dataset.action, id: active.dataset.id, version: active.dataset.version } : null;
+          const dialog = existingLayer.querySelector('.dialog');
+          dialog.innerHTML = content;
+          if (focusTarget) {
+            const target = [...dialog.querySelectorAll('button[data-action]')].find((button) =>
+              !button.disabled && button.dataset.action === focusTarget.action && button.dataset.id === focusTarget.id && button.dataset.version === focusTarget.version,
+            );
+            (target ?? dialog.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
+          }
+          document.body.style.overflow = 'hidden';
+          return;
+        }
+        dialogRoot.innerHTML = `<div class="detail-layer" id="dialogLayer"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">${content}</section></div>`;
+        const layer = document.getElementById('dialogLayer');
+        requestAnimationFrame(() => layer?.classList.add('open'));
+        document.body.style.overflow = 'hidden';
+        layer?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+      }
+
+      function closeDialog() {
+        const layer = document.getElementById('dialogLayer');
+        if (!layer || layer.classList.contains('closing')) return;
+        layer.classList.remove('open');
+        layer.classList.add('closing');
+        setTimeout(() => {
+          if (layer.isConnected) layer.remove();
+          document.body.style.overflow = '';
+          currentAssetId = null;
+          busy = false;
+        }, 168);
+      }
+
+      function dialogHeader(title, trailing = '') {
+        return `<header class="dialog-header"><span class="muted">资产详情</span><span class="muted">/</span><h2 id="dialogTitle">${escapeHtml(title)}</h2><span class="top-spacer"></span>${trailing}<button type="button" class="close-btn" data-action="close-dialog" aria-label="关闭">${icon('close')}</button></header>`;
+      }
+
+      function renderDetail() {
+        const item = assetById(currentAssetId);
+        if (!item) return closeDialog();
+        if (item.kind === 'audio') return renderVoiceDetail(item);
+        const preview = versionById(item, item.preview) ?? activeVersion(item);
+        const current = activeVersion(item);
+        const voice = item.voiceId ? assetById(item.voiceId) : null;
+        const versions = item.versions.map((version) => {
+          const isCurrent = version.id === item.active;
+          const isPreview = version.id === item.preview;
+          return `<button type="button" class="version-row${isPreview ? ' previewing' : ''}" data-action="preview-version" data-version="${version.id}" aria-pressed="${isPreview}"><span class="version-art ${version.art}">${version.fileUrl ? `<img src="${version.fileUrl}" alt="" />` : ''}</span><span class="version-copy"><b>${escapeHtml(version.label)}</b><span>${escapeHtml(version.date)}</span></span>${isCurrent ? '<span class="version-state">当前版本</span>' : ''}</button>`;
+        }).join('');
+        const voiceBlock = voice ? `
+          <section class="detail-section"><div class="section-heading">${icon('audio')}声音</div>
+            <div class="voice-panel${voice.deleted ? ' invalid' : ''}"><span class="voice-icon">${icon(voice.deleted ? 'alert' : 'audio')}</span><span class="voice-copy"><b>${escapeHtml(voice.deleted ? `${voice.name} · 已删除` : voice.name)}</b><span>${voice.deleted ? '角色卡音色引用已失效' : `${voice.refs.length} 处引用 · ${voice.refs[0]?.location ?? ''}`}</span></span><button class="btn btn-small" type="button" data-action="delete-voice" data-id="${voice.id}"${voice.deleted || busy ? ' disabled' : ''}>${voice.deleted ? '已删除' : '删除音色'}</button></div>
+            ${voice.deleted ? '<div class="inline-alert" role="status">音色已删除，角色卡仍保留。生成语音时需要重新绑定音色。</div>' : ''}
+          </section>` : '';
+        const busyLine = busy ? `<div class="busy-row"><span class="spinner"></span>${escapeHtml(busy)}</div>` : '';
+        const setCurrent = item.preview !== item.active;
+        openDialog(`${dialogHeader(`${item.name} · ${item.subtitle}`)}
+          <div class="dialog-content"><div class="detail-grid">
+            <div class="preview-column"><div class="preview-stage ${preview.art}">${preview.fileUrl ? `<img src="${preview.fileUrl}" alt="${escapeHtml(item.name)}" />` : ''}<div class="preview-caption"><span class="glass-tag">${isPreviewCurrent(item) ? '当前版本' : '历史版本预览'}</span><span class="glass-tag">${escapeHtml(preview.source)}</span></div></div>
+              <div class="replacement-actions"><button type="button" class="btn" data-action="upload"${busy ? ' disabled' : ''}>${icon('upload')}本地上传</button><button type="button" class="btn" data-action="open-library"${busy ? ' disabled' : ''}>${icon('folder')}素材库</button></div>${busyLine}</div>
+            <div class="detail-info"><h3 class="detail-title">${escapeHtml(item.name)} <span class="muted">· ${escapeHtml(item.subtitle)}</span></h3><p class="detail-description">${escapeHtml(item.description)}</p><div class="detail-kv"><span class="badge">${escapeHtml(item.type)}</span><span class="badge">${escapeHtml(item.episodes)}</span><span class="badge">${item.versions.length} 个版本</span></div>
+              <section class="detail-section"><div class="section-heading">${icon('clock')}历史版本<span class="top-spacer"></span><span class="muted num">${item.versions.length}</span></div><div class="version-list" role="list">${versions}</div><div class="history-footer"><span class="muted">${setCurrent ? '正在预览历史版本' : `当前：${escapeHtml(current.label)}`}</span><button class="btn btn-small btn-primary" type="button" data-action="set-current"${!setCurrent || busy ? ' disabled' : ''}>${setCurrent ? '设为当前版本' : '当前版本'}</button></div></section>${voiceBlock}
+              <footer class="dialog-footer"><button class="btn btn-quiet" type="button" data-action="close-dialog">返回资产列表</button><span class="top-spacer"></span><button class="btn" type="button" data-action="close-dialog">完成</button></footer>
+            </div></div></div>`, 'detail');
+      }
+
+      function isPreviewCurrent(item) { return item.preview === item.active; }
+
+      function renderLibraryPicker() {
+        const item = assetById(currentAssetId);
+        if (!item) return closeDialog();
+        const options = [
+          { name: '山村街道 · 黄昏光', art: 'art-scene', source: '素材库' },
+          { name: '夜色人物参考', art: 'art-character-young', source: '素材库' },
+          { name: '冷暖氛围图', art: 'art-image', source: '素材库' },
+        ];
+        const cards = options.map((option, index) => `<button type="button" class="picker-item" data-action="choose-library" data-index="${index}"><span class="asset-art ${option.art}"></span><b>${escapeHtml(option.name)}</b></button>`).join('');
+        openDialog(`${dialogHeader('从素材库替换')}<div class="dialog-content"><div class="section-heading">选择图片素材 <span class="muted">· ${escapeHtml(item.name)}</span></div><div class="picker-grid">${cards}</div><footer class="dialog-footer"><button class="btn btn-quiet" type="button" data-action="back-detail">${icon('back')}返回详情</button><span class="top-spacer"></span><button class="btn" type="button" data-action="close-dialog">取消</button></footer></div>`, 'library');
+      }
+
+      function renderVoiceDetail(item) {
+        const versionRows = item.versions.map((version) => `<button type="button" class="version-row${item.preview === version.id ? ' previewing' : ''}" data-action="preview-version" data-version="${version.id}" aria-pressed="${item.preview === version.id}"><span class="version-art art-image" style="display:grid;place-items:center;color:var(--beam)">${icon('audio')}</span><span class="version-copy"><b>${escapeHtml(version.label)}</b><span>${escapeHtml(version.date)}</span></span>${item.active === version.id ? '<span class="version-state">当前版本</span>' : ''}</button>`).join('');
+        const refs = item.refs.map((ref) => `<div class="impact-row"><span class="impact-icon">${icon(ref.icon, 14)}</span><span class="impact-copy"><b>${escapeHtml(ref.title)}</b><span>${escapeHtml(ref.location)}</span></span><span class="impact-type">${escapeHtml(ref.type)}</span></div>`).join('');
+        const invalidRefs = item.deleted ? `<div class="detail-section"><div class="section-heading">${icon('alert')}失效引用 <span class="badge">${item.refs.length} 处</span></div><div class="impact-list">${item.refs.map((ref) => `<div class="impact-row"><span class="impact-icon" style="color:var(--destructive)">${icon('alert', 14)}</span><span class="impact-copy"><b>${escapeHtml(ref.title)}</b><span>${escapeHtml(ref.location)}</span></span><span class="impact-type" style="color:var(--destructive)">引用失效</span></div>`).join('')}</div></div>` : '';
+        const deletedAlert = item.deleted ? '<div class="inline-alert" role="status">音色已删除，历史记录仍保留；下游生成不会再使用这段音频。</div>' : '';
+        const deleteButton = item.deleted ? '<button class="btn" type="button" disabled>已删除</button>' : `<button class="btn btn-danger" type="button" data-action="delete-voice" data-id="${item.id}"${busy ? ' disabled' : ''}>${icon('trash')}删除音色</button>`;
+        openDialog(`${dialogHeader(item.name)}<div class="dialog-content"><div class="detail-grid"><div class="preview-column"><div class="preview-stage art-image" style="display:grid;place-items:center"><div class="audio-glyph">${icon('audio', 28)}</div><div class="preview-caption"><span class="glass-tag">${item.deleted ? '已删除' : '音色素材'}</span></div></div><div class="detail-section"><div class="section-heading">${icon('clock')}历史版本</div><div class="version-list">${versionRows}</div></div></div><div class="detail-info"><h3 class="detail-title">${escapeHtml(item.name)}</h3><p class="detail-description">${escapeHtml(item.description)}</p><div class="detail-kv"><span class="badge">音频素材</span><span class="badge">${item.deleted ? '已删除' : `${item.refs.length} 处引用`}</span></div>${deletedAlert}<section class="detail-section"><div class="section-heading">${icon('alert')}引用位置 <span class="badge">${item.refs.length}</span></div>${item.refs.length ? `<div class="impact-list">${refs}</div>` : '<div class="voice-panel"><span class="muted">暂无角色卡、音频节点或镜头引用</span></div>'}</section>${invalidRefs}<footer class="dialog-footer"><button class="btn btn-quiet" type="button" data-action="close-dialog">返回资产列表</button><span class="top-spacer"></span>${deleteButton}</footer></div></div>`, 'detail');
+      }
+
+      function renderDeleteConfirm(item) {
+        const references = item.refs;
+        const title = references.length ? '删除音色并使引用失效？' : '确认删除音色？';
+        const impact = references.length
+          ? `<div class="impact-summary"><span class="impact-icon">${icon('alert')}</span><div><p>以下 <b class="num">${references.length}</b> 处引用将变为失效</p><span>引用文字会保留，后续生成不再使用这段音频。</span></div></div><div class="impact-list">${references.map((ref) => `<div class="impact-row"><span class="impact-icon">${icon(ref.icon, 14)}</span><span class="impact-copy"><b>${escapeHtml(ref.title)}</b><span>${escapeHtml(ref.location)}</span></span><span class="impact-type">${escapeHtml(ref.type)}</span></div>`).join('')}</div>`
+          : '<div class="voice-panel"><span class="voice-icon">' + icon('check') + '</span><span class="voice-copy"><b>未发现引用</b><span>没有角色卡、音频节点或镜头使用这段音色</span></span></div>';
+        const loading = busy ? `<div class="busy-row"><span class="spinner"></span>${escapeHtml(busy)}</div>` : '';
+        openDialog(`${dialogHeader(title)}<div class="dialog-content"><div class="detail-kv" style="margin:0 0 14px"><span class="badge">${escapeHtml(item.name)}</span><span class="badge">${references.length} 处引用</span></div>${impact}${loading}<p class="dialog-warning">删除后不可恢复。已生成记录保留，引用项会显示“引用失效”。</p><footer class="dialog-footer"><button class="btn" type="button" data-action="back-detail"${busy ? ' disabled' : ''}>取消</button><span class="top-spacer"></span><button class="btn btn-danger" type="button" data-action="confirm-delete" data-id="${item.id}"${busy ? ' disabled' : ''}>${icon('trash')}确认删除</button></footer></div>`, 'delete');
+      }
+
+      function startDelete(id) {
+        const item = assetById(id);
+        if (!item || item.deleted || busy) return;
+        currentAssetId = id;
+        busy = false;
+        renderDeleteConfirm(item);
+      }
+
+      function confirmDelete(id) {
+        const item = assetById(id);
+        if (!item || busy) return;
+        busy = '正在删除音色…';
+        renderDeleteConfirm(item);
+        setTimeout(() => {
+          item.deleted = true;
+          busy = false;
+          const role = assets.find((entry) => entry.voiceId === item.id);
+          if (role) role.voiceMissing = true;
+          renderAssets();
+          renderDetail();
+          showToast(`音色已删除，${item.refs.length} 处引用已失效`);
+        }, 650);
+      }
+
+      function beginReplacement(source, filename = '', libraryChoice = null) {
+        const item = assetById(currentAssetId);
+        if (!item || busy) return;
+        busy = source === '本地上传' ? '正在上传并生成新版本…' : '正在应用素材库版本…';
+        renderDetail();
+        setTimeout(() => {
+          const versionId = `new-${Date.now()}`;
+          const version = {
+            id: versionId,
+            label: source === '本地上传' ? `版本 ${item.versions.length + 1} · ${filename || '本地上传'}` : `版本 ${item.versions.length + 1} · ${libraryChoice?.name || '素材库'}`,
+            date: '刚刚', source, art: libraryChoice?.art ?? (source === '本地上传' ? 'art-new' : 'art-preview'),
+            fileUrl: source === '本地上传' && uploadTarget?.url ? uploadTarget.url : undefined,
+          };
+          item.versions.unshift(version);
+          item.active = versionId;
+          item.preview = versionId;
+          item.fileUrl = version.fileUrl;
+          item.art = version.art;
+          busy = false;
+          uploadTarget = null;
+          renderAssets();
+          renderDetail();
+          showToast('替换完成，新版本已设为当前版本');
+        }, 650);
+      }
+
+      document.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-action]');
+        if (!button || button.disabled) return;
+        const action = button.dataset.action;
+        if (action === 'theme') {
+          document.documentElement.classList.toggle('dark');
+          return;
+        }
+        if (action === 'reset') {
+          assets = cloneSeed(); activeTab = '角色'; currentAssetId = null; busy = false;
+          document.getElementById('searchInput').value = '';
+          closeDialog(); renderAssets(); showToast('示例已重置'); return;
+        }
+        if (action === 'tab') { activeTab = button.dataset.tab; renderAssets(); return; }
+        if (action === 'open-detail') { currentAssetId = button.dataset.id; renderDetail(); return; }
+        if (action === 'open-first') { currentAssetId = 'mother'; renderDetail(); return; }
+        if (action === 'close-dialog') { closeDialog(); return; }
+        if (action === 'preview-version') {
+          const item = assetById(currentAssetId);
+          if (!item) return;
+          item.preview = button.dataset.version;
+          renderDetail(); return;
+        }
+        if (action === 'set-current') {
+          const item = assetById(currentAssetId);
+          if (!item || busy) return;
+          item.active = item.preview;
+          renderAssets(); renderDetail(); showToast('历史版本已设为当前'); return;
+        }
+        if (action === 'upload') {
+          const item = assetById(currentAssetId);
+          if (!item || busy) return;
+          fileInput.accept = item.kind === 'audio' ? 'audio/*' : 'image/*';
+          fileInput.click(); return;
+        }
+        if (action === 'open-library') { renderLibraryPicker(); return; }
+        if (action === 'back-detail') { renderDetail(); return; }
+        if (action === 'choose-library') {
+          const choices = [
+            { name: '山村街道 · 黄昏光', art: 'art-scene' },
+            { name: '夜色人物参考', art: 'art-character-young' },
+            { name: '冷暖氛围图', art: 'art-image' },
+          ];
+          const choice = choices[Number(button.dataset.index)];
+          if (!choice) return;
+          const item = assetById(currentAssetId);
+          if (!item) return;
+          beginReplacement('素材库', '', choice);
+          return;
+        }
+        if (action === 'delete-voice') { startDelete(button.dataset.id); return; }
+        if (action === 'confirm-delete') { confirmDelete(button.dataset.id); return; }
+        if (action === 'retry-state') { showToast('已重新开始上传'); return; }
+      });
+
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files?.[0];
+        if (!file) return;
+        uploadTarget = { url: URL.createObjectURL(file), name: file.name };
+        beginReplacement('本地上传', file.name);
+        fileInput.value = '';
+      });
+      document.getElementById('searchInput').addEventListener('input', renderAssets);
+      dialogRoot.addEventListener('click', (event) => {
+        if (event.target.id === 'dialogLayer') closeDialog();
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && document.getElementById('dialogLayer')) closeDialog();
+      });
+      renderAssets();
+    </script>
+  </body>
+</html>

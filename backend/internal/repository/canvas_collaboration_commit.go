@@ -101,7 +101,7 @@ func (r *CanvasCollaborationRepository) CommitWithImports(ctx context.Context, a
 		operationDuration = time.Since(operationStart)
 		return err
 	})
-	logger.Ctx(ctx).Debug("画布协作事务耗时", zap.Uint64("canvas_id", canvasID),
+	logger.Ctx(ctx).Debug("画布协作事务耗时", zap.Uint64("canvas_id", canvasID), zap.String("op_id", batch.OpID),
 		zap.Duration("lock_query", lockQuery), zap.Duration("apply_operation", operationDuration),
 		zap.Duration("transaction", time.Since(transactionStart)), zap.Bool("committed", err == nil))
 	if err == nil && (actorID != projectOwner || scoped) {
@@ -171,6 +171,17 @@ func applyCollaborationBatch(tx *gorm.DB, project *model.CanvasProject, batch Ca
 	if batch.RequireBaseRevision && batch.BaseRevision != project.Revision {
 		result.Conflicts = []CanvasCollaborationConflict{{Kind: "canvas", ID: "revision", Revision: project.Revision}}
 		return result, storeCollaborationReceipt(tx, receipt, result)
+	}
+	if batch.GuardGenerationInputs {
+		change := batch.Changes[0]
+		current, err := generationDependenciesCurrent(tx, project, change.ID, batch.BaseRevision)
+		if err != nil {
+			return nil, err
+		}
+		if !current {
+			result.Conflicts = []CanvasCollaborationConflict{{Kind: change.Kind, ID: change.ID, Field: collaborationGenerationInputField, Revision: project.Revision}}
+			return result, storeCollaborationReceipt(tx, receipt, result)
+		}
 	}
 	return commitCollaborationRecords(tx, project, batch, receipt, imports, result)
 }
@@ -311,14 +322,14 @@ func applyRequestedCollaborationChange(tx *gorm.DB, canvasID, actor uint64, batc
 		}
 		change = resolved
 	}
-	return applyCollaborationChange(canvasID, actor, batch.BaseRevision, record, change, result)
+	return applyCollaborationChange(canvasID, actor, batch, record, change, result)
 }
 
 func isCollaborationObjectAction(action string) bool {
 	return action == collaborationShotAction || action == collaborationDirectorAction
 }
 
-func applyCollaborationChange(canvasID, actor, base uint64, record *model.CanvasCollaborationRecord, change CanvasCollaborationChange, result *CanvasCollaborationCommit) (*CanvasCollaborationChange, error) {
+func applyCollaborationChange(canvasID, actor uint64, batch CanvasCollaborationBatch, record *model.CanvasCollaborationRecord, change CanvasCollaborationChange, result *CanvasCollaborationCommit) (*CanvasCollaborationChange, error) {
 	if change.Action == "create" && record.RecordID == "" {
 		created, err := createCollaborationRecord(canvasID, result.Revision+1, change)
 		if err != nil {
@@ -328,7 +339,7 @@ func applyCollaborationChange(canvasID, actor, base uint64, record *model.Canvas
 		change.Value = json.RawMessage(created.Body)
 		return &change, nil
 	}
-	if change.Action == "create" || record.RecordID == "" || record.Deleted || (change.Action == "delete" && record.Revision > max(base, change.RecordBase)) {
+	if change.Action == "create" || record.RecordID == "" || record.Deleted || (change.Action == "delete" && record.Revision > max(batch.BaseRevision, change.RecordBase)) {
 		result.Conflicts = append(result.Conflicts, CanvasCollaborationConflict{Kind: change.Kind, ID: change.ID, Revision: record.Revision})
 		return nil, nil
 	}
@@ -338,7 +349,7 @@ func applyCollaborationChange(canvasID, actor, base uint64, record *model.Canvas
 		return &change, nil
 	}
 	previousRevision := record.Revision
-	fields, err := editCollaborationRecord(record, change, actor, base, result)
+	fields, err := editCollaborationRecord(record, change, actor, batch, result)
 	if len(fields) == 0 || err != nil {
 		return nil, err
 	}
@@ -349,7 +360,7 @@ func applyCollaborationChange(canvasID, actor, base uint64, record *model.Canvas
 	return &change, nil
 }
 
-func editCollaborationRecord(record *model.CanvasCollaborationRecord, change CanvasCollaborationChange, actor, base uint64, result *CanvasCollaborationCommit) (map[string]json.RawMessage, error) {
+func editCollaborationRecord(record *model.CanvasCollaborationRecord, change CanvasCollaborationChange, actor uint64, batch CanvasCollaborationBatch, result *CanvasCollaborationCommit) (map[string]json.RawMessage, error) {
 	fields, err := decodeCollaborationFields(record.Body, record.FieldVersions)
 	if err != nil {
 		return nil, err
@@ -357,10 +368,7 @@ func editCollaborationRecord(record *model.CanvasCollaborationRecord, change Can
 	accepted := make(map[string]json.RawMessage)
 	for _, field := range slices.Sorted(maps.Keys(change.Fields)) {
 		value := change.Fields[field]
-		if expected := collaborationStructuredKinds[field]; expected != "" && collaborationString(fields.data["kind"]) != expected {
-			return nil, ErrCanvasCollaborationInvalidBatch
-		}
-		if field == "data.params" && !fields.allowsCollaborationParams(value) {
+		if !fields.validEdit(field, value) {
 			return nil, ErrCanvasCollaborationInvalidBatch
 		}
 		if field == collaborationGenerationInputField {
@@ -368,26 +376,46 @@ func editCollaborationRecord(record *model.CanvasCollaborationRecord, change Can
 			input.Actor = actor
 			value, _ = json.Marshal(generationInputDigest(input))
 		}
-		if fields.equal(field, value) {
+		guarded := batch.GuardGenerationInputs && field == collaborationGenerationInputField
+		if fields.equal(field, value) && !guarded {
 			continue
 		}
-		if conflict := fields.editConflict(change, field, base); conflict != nil {
+		if conflict := fields.editConflict(change, field, batch.BaseRevision); conflict != nil {
 			result.Conflicts = append(result.Conflicts, *conflict)
 			continue
 		}
-		if field == "data.character" && collaborationVoiceChanged(fields.get(field), value) {
-			fields.versions["$voice"] = result.Revision + 1
-		}
-		if !fields.applyClientField(change, field, value) {
+		if !fields.applyVersionedEdit(change, field, value, result.Revision+1, guarded) {
 			return nil, ErrCanvasCollaborationInvalidBatch
 		}
-		fields.versions[field] = result.Revision + 1
 		accepted[field] = value
 	}
 	if len(accepted) == 0 {
 		return nil, nil
 	}
 	return accepted, fields.save(record, result.Revision+1)
+}
+
+func (fields *collaborationFields) validEdit(field string, value json.RawMessage) bool {
+	expected := collaborationStructuredKinds[field]
+	return (expected == "" || collaborationString(fields.data["kind"]) == expected) &&
+		(field != "data.params" || fields.allowsCollaborationParams(value))
+}
+
+func (fields *collaborationFields) applyVersionedEdit(change CanvasCollaborationChange, field string, value json.RawMessage, revision uint64, guarded bool) bool {
+	if field == "data.character" && collaborationVoiceChanged(fields.get(field), value) {
+		fields.versions["$voice"] = revision
+	}
+	if !fields.applyClientField(change, field, value) {
+		return false
+	}
+	fields.versions[field] = revision
+	if field == collaborationGenerationInputField {
+		delete(fields.versions, generationDependencyGuard)
+		if guarded {
+			fields.versions[generationDependencyGuard] = revision
+		}
+	}
+	return true
 }
 
 func (fields *collaborationFields) editConflict(change CanvasCollaborationChange, field string, base uint64) *CanvasCollaborationConflict {

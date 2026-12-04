@@ -182,7 +182,7 @@ export function TaskPromptPanel({
   /** 发送键旁边的第二种生成（角色卡的「生成（含音色）」） */
   secondarySubmit?: SecondarySubmit;
 }) {
-  const { beginTextEdit } = useNodeExtensions();
+  const { promptEditing } = useNodeExtensions();
   const canvasId = useCurrentCanvasId();
   const generation = useCanvasGeneration();
   const meta = NODE_META.get(kind);
@@ -273,15 +273,8 @@ export function TaskPromptPanel({
         className={className}
         value={typeof vm.params.prompt === "string" ? vm.params.prompt : ""}
         onValueChange={vm.setPrompt}
-        presenceNode={beginTextEdit && canvasId ? { canvasId, nodeId } : undefined}
-        beginComposition={(value) => {
-          const mark = beginTextEdit?.(nodeId, "data.prompt", value);
-          if (!mark) return;
-          return (confirmed) => {
-            mark(confirmed);
-            vm.setPrompt(confirmed);
-          };
-        }}
+        presenceNode={promptEditing && canvasId ? { canvasId, nodeId } : undefined}
+        beginComposition={(value) => promptEditing?.begin(nodeId, value)}
         models={vm.modelOptions}
         modelId={vm.modelKey ?? ""}
         onModelChange={vm.setModel}

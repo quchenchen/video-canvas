@@ -3,6 +3,7 @@ package repository_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -194,11 +195,16 @@ func TestAssetRepository_HideGeneratedFromHistory(t *testing.T) {
 }
 
 func TestAssetFolderRepository(t *testing.T) {
-	db := isolatedDB(t, &model.AssetFolder{}, &model.AssetLibraryItem{})
+	db := isolatedDB(t, &model.Asset{}, &model.AssetFolder{}, &model.AssetLibraryItem{})
 	fr := NewAssetFolderRepository(db)
 	ir := NewAssetLibraryRepository(db)
 	ctx := context.Background()
 	const me, other = uint64(1), uint64(2)
+	for _, id := range []uint64{101, 102, 103} {
+		if err := db.Create(&model.Asset{ID: id, UserID: me, Kind: "image", Source: model.AssetSourceUpload, StorageKey: fmt.Sprintf("asset/%d", id), MimeType: "image/png"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	f1 := &model.AssetFolder{UserID: me, Name: "角色"}
 	if err := fr.Create(ctx, f1); err != nil {
@@ -264,11 +270,18 @@ func TestAssetFolderRepository(t *testing.T) {
 		if err := ir.Create(ctx, &model.AssetLibraryItem{UserID: me, AssetID: 101}); !errors.Is(err, ErrDuplicate) {
 			t.Fatalf("期望 ErrDuplicate，实际 %v", err)
 		}
-		if err := ir.Create(ctx, &model.AssetLibraryItem{UserID: other, AssetID: 101}); err != nil {
-			t.Fatalf("别的用户加同一素材应可：%v", err)
+		if err := ir.Create(ctx, &model.AssetLibraryItem{UserID: other, AssetID: 101}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("他人不能把不属于自己的素材加入资产库，应返回 ErrNotFound，实际 %v", err)
 		}
 	})
 	t.Run("删除事务：回调出错整体回滚，成功则归属行与文件夹一起删、返回行数", func(t *testing.T) {
+		otherAsset := &model.Asset{ID: 104, UserID: other, Kind: "image", Source: model.AssetSourceUpload, StorageKey: "asset/104", MimeType: "image/png"}
+		if err := db.Create(otherAsset).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := ir.Create(ctx, &model.AssetLibraryItem{UserID: other, AssetID: otherAsset.ID}); err != nil {
+			t.Fatal(err)
+		}
 		boom := errors.New("boom")
 		err := fr.WithTx(ctx, func(tx AssetFolderTx) error {
 			if _, err := tx.DeleteItems(ctx, me, f1.ID); err != nil {
@@ -302,7 +315,7 @@ func TestAssetFolderRepository(t *testing.T) {
 		if _, err := ir.GetByAssetID(ctx, me, 103); err != nil {
 			t.Fatalf("根目录归属应保留：%v", err)
 		}
-		if _, err := ir.GetByAssetID(ctx, other, 101); err != nil {
+		if _, err := ir.GetByAssetID(ctx, other, otherAsset.ID); err != nil {
 			t.Fatalf("别人的归属应保留：%v", err)
 		}
 	})

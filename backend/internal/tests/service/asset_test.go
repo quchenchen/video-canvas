@@ -137,6 +137,30 @@ func (f *fakeAssetRepo) SetSha256IfEmpty(ctx context.Context, id uint64, sha str
 	return nil
 }
 
+func (f *fakeAssetRepo) ListAudioAvailableForUser(_ context.Context, userID uint64, ids []uint64) ([]uint64, error) {
+	allowed := make([]uint64, 0, len(ids))
+	for _, id := range ids {
+		a, ok := f.rows[id]
+		if !ok || a.Kind != "audio" {
+			continue
+		}
+		if (a.UserID == userID && (a.Source == model.AssetSourceUpload || a.Source == model.AssetSourceGenerated)) ||
+			(a.UserID == 0 && a.Source == model.AssetSourceOfficial) {
+			allowed = append(allowed, id)
+		}
+	}
+	return allowed, nil
+}
+
+func (f *fakeAssetRepo) DeleteOwned(ctx context.Context, userID, id uint64) error {
+	a, ok := f.rows[id]
+	if !ok || a.UserID != userID || a.Source != model.AssetSourceUpload || a.Kind != "audio" {
+		return repository.ErrNotFound
+	}
+	delete(f.rows, id)
+	return nil
+}
+
 // fakeAssetStore 实现 storage.Storage，记录写入 / 删除，可注入各种失败。
 type fakeAssetStore struct {
 	objects   map[string][]byte

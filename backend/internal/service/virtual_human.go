@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -32,7 +33,7 @@ type VirtualHumanRepo interface {
 	// CreateHumanWithImage 在一个事务里新建真人和第一张图片；素材已在真人库里返回 repository.ErrDuplicate。
 	CreateHumanWithImage(ctx context.Context, h *model.VirtualHuman, img *model.VirtualHumanImage) error
 	// DeleteHuman 在一个事务里删除真人和它的全部图片行，不存在返回 repository.ErrNotFound。
-	DeleteHuman(ctx context.Context, userID, id uint64) error
+	DeleteHuman(ctx context.Context, userID, id uint64, images []model.VirtualHumanImage) error
 	// ListImages 返回用户全部真人图片，按真人、sort、id 升序。
 	ListImages(ctx context.Context, userID uint64) ([]model.VirtualHumanImage, error)
 	// ListImagesByHuman 返回一个真人的图片，按 sort、id 升序。
@@ -47,8 +48,8 @@ type VirtualHumanRepo interface {
 	UpdateImageFiling(ctx context.Context, img *model.VirtualHumanImage) error
 	// SetImageSort 修改图片顺序，不存在返回 repository.ErrNotFound。
 	SetImageSort(ctx context.Context, userID, id uint64, sort int) error
-	// DeleteImage 删除一张图片行，不存在返回 repository.ErrNotFound。
-	DeleteImage(ctx context.Context, userID, id uint64) error
+	// DeleteImage 删除指定备案版本的图片行。
+	DeleteImage(ctx context.Context, userID, id uint64, filingRevision int64) error
 }
 
 // VirtualHumanCanvases 查哪些画布的角色卡用到了某些素材（真实实现是 repository.CanvasProjectRepository）。
@@ -88,6 +89,8 @@ type VirtualHumanDeps struct {
 	Views     AssetLibraryViewer
 	Filing    FilingTargetSource
 	Client    FilingClient
+	Workflow  *FilingWorkflow
+	Batches   FilingBatchStore
 	Now       func() time.Time // 刷新节流用，测试里可替换；nil 用 time.Now
 }
 
@@ -101,6 +104,8 @@ type VirtualHumanService struct {
 	views     AssetLibraryViewer
 	filing    FilingTargetSource
 	client    FilingClient
+	workflow  *FilingWorkflow
+	batches   FilingBatchStore
 	now       func() time.Time
 
 	mu          sync.Mutex
@@ -115,7 +120,7 @@ func NewVirtualHumanService(d VirtualHumanDeps) *VirtualHumanService {
 	}
 	return &VirtualHumanService{
 		repo: d.Repo, canvases: d.Canvases, assets: d.Assets, assetRows: d.AssetRows, views: d.Views,
-		filing: d.Filing, client: d.Client, now: now, lastRefresh: map[uint64]time.Time{},
+		filing: d.Filing, client: d.Client, workflow: d.Workflow, batches: d.Batches, now: now, lastRefresh: map[uint64]time.Time{},
 	}
 }
 
@@ -133,13 +138,13 @@ const (
 // refresh 为真时先向方舟刷新审核中的图片（同一用户 3 秒内只刷新一次）；方舟没有回调，页面靠轮询它拿到结果。
 func (s *VirtualHumanService) List(ctx context.Context, userID uint64, refresh bool) (*model.VirtualHumanListView, error) {
 	// 1. 备案目标：决定能不能刷新、页面上能不能加入新图片
-	target, err := s.filing.FilingTarget(ctx)
+	targets, err := availableFilingTargets(ctx, s.filing, "")
 	if err != nil {
 		return nil, err
 	}
 	// 2. 刷新审核中的图片；单张查询失败只记日志、保持审核中，不影响列表
-	if refresh && target != nil && s.takeRefreshSlot(userID) {
-		if err := s.refreshPending(ctx, userID, target); err != nil {
+	if refresh && len(targets) > 0 && s.takeRefreshSlot(userID) {
+		if err := s.refreshPending(ctx, userID, targets); err != nil {
 			return nil, err
 		}
 	}
@@ -156,7 +161,11 @@ func (s *VirtualHumanService) List(ctx context.Context, userID uint64, refresh b
 	if err != nil {
 		return nil, err
 	}
-	return &model.VirtualHumanListView{Items: items, FilingReady: target != nil}, nil
+	channels := make([]model.VirtualHumanFilingChannel, 0, len(targets))
+	for _, target := range targets {
+		channels = append(channels, model.VirtualHumanFilingChannel{Key: target.ChannelKey, Site: provider.FilingSiteFor(target.BaseURL).Name})
+	}
+	return &model.VirtualHumanListView{Items: items, FilingReady: len(targets) > 0, FilingChannels: channels}, nil
 }
 
 // takeRefreshSlot 判断这个用户现在能不能刷新：距上次超过 refreshInterval 才放行，并记下这次的时间。
@@ -172,39 +181,53 @@ func (s *VirtualHumanService) takeRefreshSlot(userID uint64) bool {
 }
 
 // refreshPending 逐张查询审核中的图片并写回结果。备案渠道不是当前渠道的图片拿不到凭证，跳过。
-func (s *VirtualHumanService) refreshPending(ctx context.Context, userID uint64, target *provider.FilingTarget) error {
+func (s *VirtualHumanService) refreshPending(ctx context.Context, userID uint64, targets []provider.FilingTarget) error {
 	images, err := s.repo.ListImages(ctx, userID)
 	if err != nil {
 		return err
 	}
-	for i := range images {
-		img := &images[i]
-		if img.Status != model.FilingPending || img.ArkAssetID == "" || img.ChannelKey != target.ChannelKey {
-			continue
+	byKey := make(map[string]provider.FilingTarget, len(targets))
+	for _, target := range targets {
+		byKey[target.ChannelKey] = target
+	}
+	for _, img := range images {
+		for _, job := range imageFilingJobs(img) {
+			if target, ok := byKey[job.ChannelKey]; ok {
+				if err := s.refreshLegacyJob(ctx, &job, target); err != nil {
+					return err
+				}
+			}
 		}
-		status, err := s.client.GetAsset(ctx, *target, img.ArkAssetID)
-		if err != nil {
-			logger.Warn("查询方舟素材状态失败", zap.Uint64("image_id", img.ID), zap.Error(err))
-			continue
-		}
-		switch status {
-		case provider.FilingAssetActive:
-			img.Status, img.Error = model.FilingActive, ""
-		case provider.FilingAssetFailed:
-			img.Status, img.Error = model.FilingFailed, filingRejectedMsg
-		default:
-			continue
-		}
-		if err := s.repo.UpdateImageFiling(ctx, img); err != nil && !errors.Is(err, repository.ErrNotFound) {
-			return err
-		}
+	}
+	return nil
+}
+
+func (s *VirtualHumanService) refreshLegacyJob(ctx context.Context, img *model.VirtualHumanImage, target provider.FilingTarget) error {
+	if img.FilingPhase != "" || img.Status != model.FilingPending || img.ArkAssetID == "" {
+		return nil
+	}
+	status, err := s.client.GetAsset(ctx, target, img.ArkAssetID)
+	if err != nil {
+		logger.Warn("查询方舟素材状态失败", zap.Uint64("image_id", img.ID), zap.Error(err))
+		return nil
+	}
+	switch status {
+	case provider.FilingAssetActive:
+		img.Status, img.Error = model.FilingActive, ""
+	case provider.FilingAssetFailed:
+		img.Status, img.Error = model.FilingFailed, filingRejectedMsg
+	default:
+		return nil
+	}
+	if err := s.repo.UpdateImageFiling(ctx, img); err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return err
 	}
 	return nil
 }
 
 // Create 用一张图片新建真人并立即提交备案，返回新真人。名称去首尾空白后 1–30 字，每用户最多 200 个真人。
 // 提交方舟失败不算创建失败：图片标记为失败并写明原因，用户可以重新提交。
-func (s *VirtualHumanService) Create(ctx context.Context, userID uint64, name string, assetID uint64) (*model.VirtualHumanView, error) {
+func (s *VirtualHumanService) Create(ctx context.Context, userID uint64, name string, assetID uint64, channels ...string) (*model.VirtualHumanView, error) {
 	// 1. 校验名称与数量上限；上限先查再建，并发下可能略微超出，可接受（防滥用，不是计费约束）
 	name, err := normalizeHumanName(name)
 	if err != nil {
@@ -218,27 +241,30 @@ func (s *VirtualHumanService) Create(ctx context.Context, userID uint64, name st
 		return nil, errcode.ErrVirtualHumanLimit
 	}
 	// 2. 虚拟人像库要已配置，素材要是自己的、在对象存储里的图片
-	target, file, err := s.prepareFiling(ctx, userID, assetID)
+	targets, file, err := s.prepareImageFilings(ctx, userID, assetID, channels)
 	if err != nil {
 		return nil, err
 	}
 	// 3. 建真人和图片（审核中）；素材已在真人库里由唯一索引兜底
 	h := &model.VirtualHuman{UserID: userID, Name: name}
-	img := &model.VirtualHumanImage{UserID: userID, AssetID: assetID, Status: model.FilingPending, ChannelKey: target.ChannelKey}
+	img := &model.VirtualHumanImage{UserID: userID, AssetID: assetID, Status: model.FilingPending, ChannelKey: targets[0].ChannelKey}
+	s.queueImageFilings(img, targets)
 	if err := s.repo.CreateHumanWithImage(ctx, h, img); errors.Is(err, repository.ErrDuplicate) {
 		return nil, errcode.ErrVirtualHumanImageDup
+	} else if errors.Is(err, repository.ErrVirtualHumanCapacity) {
+		return nil, errcode.ErrVirtualHumanLimit
 	} else if err != nil {
 		return nil, err
 	}
 	// 4. 事务外提交方舟（网络调用不进事务）
-	if err := s.submit(ctx, img, target, file.URL, name); err != nil {
+	if err := s.submitLegacy(ctx, img, &targets[0], file.URL, name); err != nil {
 		return nil, err
 	}
 	return s.humanView(ctx, userID, h.ID)
 }
 
 // AddImage 给真人加一张图片并立即提交备案，返回更新后的真人。每个真人最多 5 张图。
-func (s *VirtualHumanService) AddImage(ctx context.Context, userID, humanID, assetID uint64) (*model.VirtualHumanView, error) {
+func (s *VirtualHumanService) AddImage(ctx context.Context, userID, humanID, assetID uint64, channels ...string) (*model.VirtualHumanView, error) {
 	// 1. 真人要存在，图片没满；新图片排在最后
 	h, err := s.loadHuman(ctx, userID, humanID)
 	if err != nil {
@@ -256,38 +282,51 @@ func (s *VirtualHumanService) AddImage(ctx context.Context, userID, humanID, ass
 		sortNo = max(sortNo, img.Sort+1)
 	}
 	// 2. 校验备案配置与素材
-	target, file, err := s.prepareFiling(ctx, userID, assetID)
+	targets, file, err := s.prepareImageFilings(ctx, userID, assetID, channels)
 	if err != nil {
 		return nil, err
 	}
 	// 3. 建图片：真人刚被删掉返回不存在，素材已在真人库里返回重复
 	img := &model.VirtualHumanImage{
-		UserID: userID, HumanID: humanID, AssetID: assetID, Sort: sortNo, Status: model.FilingPending, ChannelKey: target.ChannelKey,
+		UserID: userID, HumanID: humanID, AssetID: assetID, Sort: sortNo, Status: model.FilingPending, ChannelKey: targets[0].ChannelKey,
 	}
+	s.queueImageFilings(img, targets)
 	switch err := s.repo.CreateImageInHuman(ctx, img); {
 	case errors.Is(err, repository.ErrNotFound):
 		return nil, errcode.ErrVirtualHumanNotFound
 	case errors.Is(err, repository.ErrDuplicate):
 		return nil, errcode.ErrVirtualHumanImageDup
+	case errors.Is(err, repository.ErrVirtualHumanCapacity):
+		return nil, errcode.ErrVirtualHumanImageLimit
 	case err != nil:
 		return nil, err
 	}
 	// 4. 提交方舟
-	if err := s.submit(ctx, img, target, file.URL, h.Name); err != nil {
+	if err := s.submitLegacy(ctx, img, &targets[0], file.URL, h.Name); err != nil {
 		return nil, err
 	}
 	return s.humanView(ctx, userID, humanID)
 }
 
 // RetryImage 重新提交一张备案失败的图片，返回更新后的真人。只有失败的图片可以重新提交（审核中、已可用的不行）。
-func (s *VirtualHumanService) RetryImage(ctx context.Context, userID, imageID uint64) (*model.VirtualHumanView, error) {
+func (s *VirtualHumanService) RetryImage(ctx context.Context, userID, imageID uint64, channels ...string) (*model.VirtualHumanView, error) {
 	// 1. 图片要存在且是失败状态
 	img, err := s.loadImage(ctx, userID, imageID)
 	if err != nil {
 		return nil, err
 	}
+	if len(channels) != 0 && channels[0] != "" {
+		job := matchImageFiling(img, channels[0])
+		if job == nil {
+			return s.enrollExistingInChannel(ctx, img, channels[0])
+		}
+		img = job
+	}
 	if img.Status != model.FilingFailed {
 		return nil, errcode.ErrVirtualHumanRetryInvalid
+	}
+	if s.workflow != nil {
+		return s.restartFiling(ctx, img)
 	}
 	h, err := s.loadHuman(ctx, userID, img.HumanID)
 	if err != nil {
@@ -299,7 +338,7 @@ func (s *VirtualHumanService) RetryImage(ctx context.Context, userID, imageID ui
 		return nil, err
 	}
 	img.ChannelKey = target.ChannelKey
-	if err := s.submit(ctx, img, target, file.URL, h.Name); err != nil {
+	if err := s.submitLegacy(ctx, img, target, file.URL, h.Name); err != nil {
 		return nil, err
 	}
 	return s.humanView(ctx, userID, img.HumanID)
@@ -349,29 +388,40 @@ func (s *VirtualHumanService) SetCover(ctx context.Context, userID, humanID, ima
 // prepareFiling 校验能否提交备案：虚拟人像库已配置，素材是当前用户的图片且地址方舟能从公网拉到。
 // 返回备案目标和打开的素材（只用它的地址，内容已关闭）。
 func (s *VirtualHumanService) prepareFiling(ctx context.Context, userID, assetID uint64) (*provider.FilingTarget, *provider.AssetFile, error) {
-	target, err := s.filing.FilingTarget(ctx)
+	return s.prepareFilingFor(ctx, userID, assetID, "")
+}
+
+func (s *VirtualHumanService) prepareImageFilings(ctx context.Context, userID, assetID uint64, channels []string) ([]provider.FilingTarget, *provider.AssetFile, error) {
+	targets, err := s.selectedFilingTargets(ctx, channels)
 	if err != nil {
 		return nil, nil, err
 	}
-	if target == nil {
-		return nil, nil, errcode.ErrFilingNotConfigured
-	}
+	file, err := s.prepareFilingAsset(ctx, userID, assetID)
+	return targets, file, err
+}
+
+func (s *VirtualHumanService) prepareFilingAsset(ctx context.Context, userID, assetID uint64) (*provider.AssetFile, error) {
 	file, err := s.assets.Open(ctx, userID, assetID)
 	if errors.Is(err, provider.ErrAssetNotFound) {
-		return nil, nil, errcode.ErrVirtualHumanInvalid.WithMsg("素材不存在")
+		return nil, errcode.ErrVirtualHumanInvalid.WithMsg("素材不存在")
 	} else if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	_ = file.Body.Close() // 只要地址，不读内容
 	if file.Asset.Kind != "image" {
-		return nil, nil, errcode.ErrVirtualHumanInvalid.WithMsg("只能把图片加入真人库")
+		return nil, errcode.ErrVirtualHumanInvalid.WithMsg("只能把图片加入真人库")
 	}
 	// 方舟要从公网拉图：对象存储的地址可以；本地存储配了公网 base_url 时也是绝对地址，同样可以。
 	// 相对地址（base_url 没配）指向本服务自己，方舟拉不到，提前拦下，免得提交后才失败
-	if !file.Remote && !isAbsoluteHTTPURL(file.URL) {
-		return nil, nil, errcode.ErrVirtualHumanImageNotPublic
+	if !file.Remote && !isAbsoluteHTTPURL(file.URL) || s.workflow != nil && !isFilingURL(file.URL) {
+		return nil, errcode.ErrVirtualHumanImageNotPublic
 	}
-	return target, file, nil
+	if s.workflow != nil {
+		if err := checkFilingImage(file.Asset); err != nil {
+			return nil, err
+		}
+	}
+	return file, nil
 }
 
 // isAbsoluteHTTPURL 判断地址是不是带主机名的 http(s) 绝对地址。
@@ -380,9 +430,28 @@ func isAbsoluteHTTPURL(raw string) bool {
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
+func isFilingURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		return addr.IsGlobalUnicast() && !addr.IsPrivate()
+	}
+	return true
+}
+
 // submit 把图片提交到方舟并写回结果：成功记下方舟素材 ID、进入审核中；失败标记失败并写用户看得懂的原因，
 // 上游原文只进日志。只有写库失败才返回错误。
-func (s *VirtualHumanService) submit(ctx context.Context, img *model.VirtualHumanImage, target *provider.FilingTarget, imageURL, name string) error {
+func (s *VirtualHumanService) submitLegacy(ctx context.Context, img *model.VirtualHumanImage, target *provider.FilingTarget, imageURL, name string) error {
+	if s.workflow != nil {
+		return nil
+	}
 	arkID, err := s.client.CreateAsset(ctx, *target, imageURL, name)
 	if err != nil {
 		logger.Warn("提交方舟虚拟人像库失败", zap.Uint64("image_id", img.ID), zap.Error(err))
@@ -439,9 +508,7 @@ func (s *VirtualHumanService) buildViews(ctx context.Context, userID uint64, hum
 	}
 	byHuman := map[uint64][]model.VirtualHumanImageView{}
 	for _, img := range images {
-		byHuman[img.HumanID] = append(byHuman[img.HumanID], model.VirtualHumanImageView{
-			ID: idcodec.ID(img.ID), Asset: assets[img.AssetID], Status: img.Status, Error: img.Error,
-		})
+		byHuman[img.HumanID] = append(byHuman[img.HumanID], filingImageView(img, assets[img.AssetID]))
 	}
 	out := make([]model.VirtualHumanView, 0, len(humans))
 	for _, h := range humans {

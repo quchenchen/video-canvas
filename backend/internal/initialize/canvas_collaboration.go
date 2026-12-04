@@ -29,7 +29,7 @@ func canvasRoomReaders(repo *repository.CanvasCollaborationRepository) ws.RoomRe
 		raw, isCanvas := ws.CanvasCollaborationID(channel)
 		id, valid := idcodec.Decode(raw)
 		if !isCanvas || !valid || idcodec.Encode(id) != raw {
-			return nil
+			return map[uint64]bool{}
 		}
 		return repo.RoomReaders(ctx, users, id)
 	}

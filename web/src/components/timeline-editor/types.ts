@@ -244,6 +244,8 @@ export type DropTarget =
   /** 附属轨的某个起点（毫秒） */
   | { kind: "track"; trackId: string; startMs: number };
 
+export type TimelineClipDraft = { base: EditorTimeline; value: EditorTimeline; clipId: string };
+
 /** 时间线面板（工具条 + 刻度尺 + 轨道区）的属性 */
 export interface TimelinePanelProps {
   /** 当前时间线 */
@@ -264,6 +266,7 @@ export interface TimelinePanelProps {
   canRedo: boolean;
   /** 时间线被改成了 next（一次完整的编辑，宿主负责记撤销和保存） */
   onChange: (next: EditorTimeline) => void;
+  onClipDraft: (draft: TimelineClipDraft) => void;
   /** 撤销 */
   onUndo: () => void;
   /** 重做 */

@@ -20,7 +20,7 @@ func TestDramaSegmentMigration_Upgrade(t *testing.T) {
 	}
 	for _, name := range names {
 		// 0027 给片段表加列，片段表要到升级步骤才建，所以一并留到后面
-		if strings.HasPrefix(name, "0018_") || strings.HasPrefix(name, "0027_") {
+		if strings.HasPrefix(name, "0018_") || strings.HasPrefix(name, "0027_") || strings.HasPrefix(name, "0090_") {
 			continue
 		}
 		data, err := migrations.FS.ReadFile(name)

@@ -114,6 +114,12 @@ var renamedMigrations = map[string]string{
 	"0076_canvas_automation_budget.sql":                "0077_canvas_automation_budget.sql",
 	"0073_canvas_collaboration_record_order.sql":       "0078_canvas_collaboration_record_order.sql",
 	"0077_canvas_collaboration_record_order.sql":       "0078_canvas_collaboration_record_order.sql",
+	"0079_virtual_human_filing_work.sql":               "0080_virtual_human_filing_work.sql",
+	"0080_virtual_human_filing_batches.sql":            "0081_virtual_human_filing_batches.sql",
+	"0081_virtual_human_filing_metrics.sql":            "0082_virtual_human_filing_metrics.sql",
+	"0080_agent_canvas_read_versions.sql":              "0083_agent_canvas_read_versions.sql",
+	"0081_canvas_agent_suggestions.sql":                "0084_canvas_agent_suggestions.sql",
+	"0082_canvas_collaboration_redo_index.notx.sql":    "0085_canvas_collaboration_redo_index.notx.sql",
 }
 
 // Run 执行全部未执行的迁移。任何一步失败都返回错误，调用方应中止启动。

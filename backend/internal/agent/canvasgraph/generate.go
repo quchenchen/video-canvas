@@ -1,6 +1,7 @@
 package canvasgraph
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -24,6 +25,17 @@ type GenSource struct {
 	Pending    int            // 上游里还没有产物的素材节点数，只作提示
 	Status     string         // 节点当前状态
 	HasOutput  bool           // 节点是否已经有产物：生成不会覆盖已有产物
+}
+
+// InputFingerprint covers the node and upstream inputs used for generation.
+func (s GenSource) InputFingerprint() [sha256.Size]byte {
+	s.Label = ""
+	s.Pending = 0
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return [sha256.Size]byte{}
+	}
+	return sha256.Sum256(raw)
 }
 
 // GenText 是上游文本节点的正文。

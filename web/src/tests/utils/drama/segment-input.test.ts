@@ -299,6 +299,36 @@ describe("planSegmentInput：@ 解析与参考素材组装（契约 §13）", ()
     expect(plan.errors).toEqual({});
   });
 
+  test("音色素材已失效：保留角色文字引用，跳过音频并提示失效", () => {
+    const plan = planSegmentInput({
+      ...base,
+      caps: video(),
+      prompt: "@[林川](n1)",
+      assets: [character("n1", { voiceUnavailable: true })],
+    });
+    expect(plan.deadLabels).toEqual(["林川"]);
+    expect(plan.refs[0]?.voice).toBe("invalid");
+    expect(plan.input.audios).toBeUndefined();
+  });
+
+  test("已保存的失效标记也提示音色失效，同时保留角色图", () => {
+    const role = character("n1", { voice: { ...audio } });
+    const plan = planSegmentInput({
+      ...base,
+      caps: video(),
+      prompt: "@[林川](n1)",
+      assets: [
+        {
+          ...role,
+          character: { ...role.character!, voice: { ...role.character!.voice!, invalid: true } },
+        },
+      ],
+    });
+    expect(plan.deadLabels).toEqual(["林川"]);
+    expect(plan.refs[0]).toMatchObject({ state: "image", voice: "invalid" });
+    expect(plan.input.audios).toBeUndefined();
+  });
+
   test("角色节点正在生成形象：assetId 还指着上一版，不当参考图，只用文字", () => {
     const plan = planSegmentInput({
       ...base,

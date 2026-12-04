@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { useEffect } from "react";
 
 import type { Drama } from "@/api/drama/type";
-import { installDom, type DomEnv } from "@/tests/helpers/dom";
+import { installStaticMotionDom, type DomEnv } from "@/tests/helpers/dom";
 import type { StudioView as StudioViewType } from "@/pages/drama/studio/view";
 import type { DramaWorkspace } from "@/pages/drama/workspace/use-workspace";
 
@@ -53,7 +53,7 @@ let dom: DomEnv;
 let StudioView: typeof StudioViewType;
 let Context: typeof import("@/pages/drama/workspace/context").DramaWorkspaceContext;
 beforeAll(async () => {
-  dom = await installDom();
+  dom = await installStaticMotionDom();
   dom.win.matchMedia = (() => ({
     matches: true,
     addEventListener() {},

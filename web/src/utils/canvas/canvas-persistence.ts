@@ -117,6 +117,7 @@ export function serializeGraph(
         ...(rest.frameAspect !== undefined ? { frameAspect: rest.frameAspect } : {}),
         ...(rest.assetId !== undefined ? { assetId: rest.assetId } : {}),
         ...(rest.uploaded !== undefined ? { uploaded: rest.uploaded } : {}),
+        ...(rest.assetSource !== undefined ? { assetSource: rest.assetSource } : {}),
         ...(rest.fileName !== undefined ? { fileName: rest.fileName } : {}),
         ...(rest.text !== undefined ? { text: rest.text } : {}),
         ...(interrupted

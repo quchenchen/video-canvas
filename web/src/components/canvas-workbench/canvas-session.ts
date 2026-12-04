@@ -17,7 +17,7 @@ import type {
   CanvasDetailDto,
   CanvasModePreviewDto,
 } from "@/api/canvas/type";
-import type { PendingEdit } from "@/utils/canvas/collaboration-session";
+import type { ConflictReview } from "@/utils/canvas/collaboration-session";
 import type { SharingMode, Viewer } from "@/api/drama/share";
 
 export type CanvasPresenceAdapter = CanvasRoomPresence;
@@ -104,8 +104,8 @@ export type CanvasMembersAdapter = {
 };
 export type CanvasConflictAdapter = {
   open: () => void;
-  drafts: readonly PendingEdit[];
-  resolve: (opId: string, keepDraft: boolean) => void;
+  drafts: readonly ConflictReview[];
+  resolve: (opId: string, keepDraft: boolean, reviewRevision?: CanvasVersion) => void;
   undoResult: CollaborationResult | null;
   dismissUndo: () => void;
 };

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,79 @@ func TestWorker_FullFlow_SubmitPollFinalizeSucceed(t *testing.T) {
 	env.clock.Advance(time.Hour)
 	if n := env.runOnce(t); n != 0 {
 		t.Fatalf("终态任务不应再被领取：%d", n)
+	}
+}
+
+// 轮询时插件已用 binary 下载并由宿主存成素材（{type:"asset"}）：转入 finalizing 时把产物一并写进 provider_result，
+// 转存直接用它，不再查询上游。否则插件会在转存时再下载一遍，多出一份重复素材。
+func TestWorker_PolledAssetOutputsAreNotRefetched(t *testing.T) {
+	env := newWkEnv(nil)
+	env.task(1, model.TaskPending, nil)
+	asset := provider.Output{Type: provider.OutputAsset, AssetID: 501, AssetURL: "https://cdn.example.com/501", MediaType: model.KindVideo, Width: 864, Height: 480, DurationMs: 4459}
+	env.exec.queryFn = func(n int, ref provider.TaskRef) (*provider.QueryResult, error) {
+		if n == 1 {
+			return &provider.QueryResult{Status: provider.StatusRunning}, nil
+		}
+		return &provider.QueryResult{Status: provider.StatusSucceeded, Outputs: []provider.Output{asset}}, nil
+	}
+	env.runOnce(t) // 提交
+	env.clock.Advance(10 * time.Second)
+	env.runOnce(t) // running
+	env.clock.Advance(time.Minute)
+	env.runOnce(t) // 出片（插件这一轮已把成片存成素材）→ finalizing
+	if got := env.store.get(1); got.Status != model.TaskFinalizing || len(got.ProviderResult) == 0 {
+		t.Fatalf("带素材产物的成功结果应写进 provider_result 再转 finalizing：%+v", got)
+	}
+	env.runOnce(t) // 转存
+	if got := env.store.get(1); got.Status != model.TaskSucceeded {
+		t.Fatalf("应成功：%+v", got)
+	}
+	if _, q, d := env.exec.counts(); q != 2 || d != 0 {
+		t.Fatalf("素材产物不应在转存时重新查询或下载：查询 %d 次、下载 %d 次", q, d)
+	}
+	outs := env.store.completedOf(1)
+	if len(outs) != 1 || outs[0].AssetID != 501 || outs[0].URL != "https://cdn.example.com/501" || outs[0].Width != 864 {
+		t.Fatalf("应直接引用轮询时存好的素材：%+v", outs)
+	}
+}
+
+// 轮询结果里既有已存好的素材、又有临时 URL：URL 可能在转存前就过期，转存（含重试）必须重新查询拿最新地址，
+// 不能把这组产物写进 provider_result 一直复用。只有全部产物都已存成素材时才跳过查询。
+func TestWorker_MixedOutputsStillRefreshURLOnTransfer(t *testing.T) {
+	env := newWkEnv(nil)
+	env.task(1, model.TaskPending, nil)
+	asset := provider.Output{Type: provider.OutputAsset, AssetID: 501, AssetURL: "https://cdn.example.com/501", MediaType: model.KindVideo}
+	env.exec.queryFn = func(n int, ref provider.TaskRef) (*provider.QueryResult, error) {
+		if n == 1 {
+			return &provider.QueryResult{Status: provider.StatusRunning}, nil
+		}
+		url := "https://p.example.com/expired.mp4" // 轮询那一次拿到的地址，转存时已过期
+		if n > 2 {
+			url = "https://p.example.com/fresh.mp4" // 之后再查询拿到的新地址
+		}
+		return &provider.QueryResult{Status: provider.StatusSucceeded, Outputs: []provider.Output{asset, {Type: provider.OutputURL, URL: url, Mime: "video/mp4"}}}, nil
+	}
+	env.exec.dlFn = func(n int, url string) (*provider.Download, error) {
+		if strings.Contains(url, "expired") {
+			return nil, errors.New("链接已过期")
+		}
+		return &provider.Download{Body: io.NopCloser(strings.NewReader("video-bytes:" + url)), ContentType: "video/mp4", Size: 10}, nil
+	}
+	env.runOnce(t) // 提交
+	env.clock.Advance(10 * time.Second)
+	env.runOnce(t) // running
+	env.clock.Advance(time.Minute)
+	env.runOnce(t) // 出片 → finalizing
+	for i := 0; i < 4 && env.store.get(1).Status == model.TaskFinalizing; i++ {
+		env.runOnce(t) // 转存（失败则按退避重试）
+		env.clock.Advance(time.Hour)
+	}
+	if got := env.store.get(1); got.Status != model.TaskSucceeded {
+		t.Fatalf("混合产物应在转存时重新查询、用新地址完成：%+v", got)
+	}
+	outs := env.store.completedOf(1)
+	if len(outs) != 2 || outs[0].AssetID != 501 {
+		t.Fatalf("产物不对：%+v", outs)
 	}
 }
 

@@ -1,4 +1,5 @@
 import type { CanvasNodeData, FlowNode, NodeDrama } from "@/types";
+import { activeOutputIdOf, readOutputs } from "@/utils/canvas/outputs";
 import { characterImageUploaded } from "@/utils/characters/node-character";
 
 import { isBoardNode } from "./board";
@@ -103,7 +104,17 @@ export function toAssetItems(nodes: readonly FlowNode[], ctx: StatusContext = {}
   const items: AssetItem[] = [];
   for (const node of nodes) {
     if (node.type === "group") continue;
-    const data = node.data as CanvasNodeData;
+    const sourceData = node.data as CanvasNodeData;
+    const outputs = readOutputs(sourceData);
+    const active = outputs.find((output) => output.id === activeOutputIdOf(sourceData));
+    const data = active
+      ? {
+          ...sourceData,
+          src: active.src,
+          assetId: active.assetId,
+          mediaType: active.mediaType,
+        }
+      : sourceData;
     const type = assetTypeOf(data);
     if (!type) continue;
     items.push({

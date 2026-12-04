@@ -277,7 +277,7 @@ func (s *wkStore) MarkPolled(ctx context.Context, t *model.GenerationTask, statu
 	return true, nil
 }
 
-func (s *wkStore) MarkFinalizing(ctx context.Context, t *model.GenerationTask) (bool, error) {
+func (s *wkStore) MarkFinalizing(ctx context.Context, t *model.GenerationTask, outputs json.RawMessage) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur := s.cas(t.ID, model.TaskQueued, model.TaskRunning)
@@ -285,6 +285,9 @@ func (s *wkStore) MarkFinalizing(ctx context.Context, t *model.GenerationTask) (
 		return false, nil
 	}
 	cur.Status, cur.PollAttempts, cur.NextPollAt, cur.LeaseUntil = model.TaskFinalizing, 0, s.clock.Now(), nil
+	if len(outputs) > 0 {
+		cur.ProviderResult = datatypes.JSON(outputs)
+	}
 	s.rec("MarkFinalizing:%d", t.ID)
 	return true, nil
 }

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 
 	"gorm.io/gorm"
@@ -30,6 +31,35 @@ func (r *CanvasProjectRepository) GetByID(ctx context.Context, userID, id uint64
 	return readCanvasWithCollaboration(r.db.WithContext(ctx), func(db *gorm.DB, project *model.CanvasProject) error {
 		return db.Where("id = ? AND user_id = ?", id, userID).Take(project).Error
 	})
+}
+
+// CanvasesByIDs 按用户和画布 ID 返回当前图；协作画布在同一只读快照内组装活动节点，不包含已软删画布。
+func (r *CanvasProjectRepository) CanvasesByIDs(ctx context.Context, userID uint64, ids []uint64) ([]model.CanvasPayloadRow, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows := make([]model.CanvasPayloadRow, 0, len(ids))
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var projects []model.CanvasProject
+		if err := tx.Where("user_id = ? AND id IN ?", userID, ids).Order("id ASC").Find(&projects).Error; err != nil {
+			return err
+		}
+		for i := range projects {
+			if err := hydrateCollaborationProject(tx, &projects[i]); err != nil {
+				return err
+			}
+			rows = append(rows, canvasPayloadRow(&projects[i]))
+		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func canvasPayloadRow(project *model.CanvasProject) model.CanvasPayloadRow {
+	return model.CanvasPayloadRow{ID: project.ID, Title: project.Title, Payload: project.PayloadJSON}
 }
 
 // List 分页查询用户不属于短剧的画布列表，不查 payload_json 大字段；左联 assets 带出封面素材的存储 key（素材没了就是空）。

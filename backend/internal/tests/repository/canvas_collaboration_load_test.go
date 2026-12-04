@@ -22,6 +22,7 @@ import (
 	"gorm.io/gorm"
 
 	"video-canvas/internal/canvasdoc"
+	"video-canvas/internal/config"
 	"video-canvas/internal/handler"
 	"video-canvas/internal/middleware"
 	"video-canvas/internal/model"
@@ -31,6 +32,7 @@ import (
 	"video-canvas/internal/repository"
 	"video-canvas/internal/router"
 	"video-canvas/internal/service"
+	"video-canvas/internal/storage"
 )
 
 const canvasLoadDelay = 40 * time.Millisecond
@@ -46,6 +48,31 @@ type canvasLoadClient struct {
 	revision uint64
 	bytes    atomic.Int64
 	labels   map[string]string
+}
+
+func TestCanvasCollaborationLoadMetadata(t *testing.T) {
+	if os.Getenv("TEST_CANVAS_COLLABORATION_LOAD") != "1" || os.Getenv("TEST_REDIS_ADDR") == "" {
+		t.Skip("需设置 TEST_CANVAS_COLLABORATION_LOAD=1、TEST_REDIS_ADDR 和 TEST_DATABASE_DSN")
+	}
+	clients, _, _, _, _ := canvasLoadSetup(t, "long-prompt", nil)
+	client := clients[1]
+	var snapshot, metadata service.CanvasCollaborationSnapshot
+	if err := client.request(http.MethodGet, client.base, nil, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	fullBytes := client.bytes.Load()
+	if err := client.request(http.MethodGet, client.base+"?view=metadata", nil, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	metadataBytes := client.bytes.Load() - fullBytes
+	if snapshot.Canvas == nil || metadata.Canvas == nil || metadata.Canvas.ID != snapshot.Canvas.ID ||
+		metadata.Canvas.Revision != snapshot.Canvas.Revision || metadata.Epoch != snapshot.Epoch || metadata.Role != snapshot.Role {
+		t.Fatal("快照与元数据应返回相同的画布版本和角色")
+	}
+	if fullBytes < 1<<20 || metadataBytes > 2<<10 {
+		t.Fatalf("长提示词画布的完整快照或轻量视图大小超出预期：%d B / %d B", fullBytes, metadataBytes)
+	}
+	t.Logf("千节点编辑者响应体，完整快照 %d B，轻量元数据 %d B", fullBytes, metadataBytes)
 }
 
 func TestCanvasCollaborationLoad(t *testing.T) {
@@ -199,12 +226,14 @@ func canvasLoadSetup(t *testing.T, layout string, sample *canvasdoc.Document) ([
 func canvasLoadSetupFrom(t *testing.T, layout string, sample *canvasdoc.Document, revision, epoch uint64) ([]*canvasLoadClient, *gorm.DB, *repository.CanvasCollaborationRepository, *model.CanvasProject, uint64) {
 	t.Helper()
 	db, repo, owner, _, _, _ := newCollaborationFixture(t)
+	configureCanvasLoadDB(t, db)
 	if err := db.AutoMigrate(&model.CanvasCollaborationComment{}); err != nil {
 		t.Fatal(err)
 	}
+	payload, assets := canvasLoadPayload(t, db, owner, layout, sample)
 	project := &model.CanvasProject{
 		BaseModel: model.BaseModel{ID: 1<<60 + rand.Uint64N(1<<60)},
-		UserID:    owner, Revision: revision, CollaborationEpoch: epoch, Title: "协议容量测试", PayloadJSON: canvasLoadPayload(t, db, owner, layout, sample),
+		UserID:    owner, Revision: revision, CollaborationEpoch: epoch, Title: "协议容量测试", PayloadJSON: payload,
 	}
 	if err := db.Create(project).Error; err != nil {
 		t.Fatal(err)
@@ -220,7 +249,7 @@ func canvasLoadSetupFrom(t *testing.T, layout string, sample *canvasdoc.Document
 		name := fmt.Sprintf("canvas-load-%d-%d", project.ID, index)
 		upstream := redis.NewClient(&redis.Options{Addr: os.Getenv("TEST_REDIS_ADDR"), ClientName: name})
 		t.Cleanup(func() { _ = upstream.Close() })
-		servers[index] = canvasLoadServer(t, db, repo, shares, upstream, project.ID, room)
+		servers[index] = canvasLoadServer(t, db, repo, shares, upstream, project.ID, room, assets)
 		waitCanvasLoadRedis(t, upstream, name)
 	}
 	clients := make([]*canvasLoadClient, 10)
@@ -246,28 +275,56 @@ func canvasLoadSetupFrom(t *testing.T, layout string, sample *canvasdoc.Document
 	return clients, db, repo, project, owner
 }
 
-func canvasLoadPayload(t *testing.T, db *gorm.DB, owner uint64, layout string, sample *canvasdoc.Document) []byte {
+func configureCanvasLoadDB(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	if sample != nil {
-		return restoreCanvasLoadSample(t, db, owner, sample)
+	value := os.Getenv("TEST_CANVAS_LOAD_DB_IDLE_CONNS")
+	if value == "" {
+		return
 	}
-	var asset *model.Asset
-	if layout == "media" {
-		asset = seedCanvasLoadAsset(t, db, owner)
+	connections, err := strconv.Atoi(value)
+	if err != nil || connections < 0 {
+		t.Fatalf("无效的 TEST_CANVAS_LOAD_DB_IDLE_CONNS：%q", value)
 	}
-	return canvasLoadGraph(t, layout, asset)
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxIdleConns(connections)
+	t.Logf("试验环境允许保留 %d 个空闲数据库连接", connections)
 }
 
-func seedCanvasLoadAsset(t *testing.T, db *gorm.DB, owner uint64) *model.Asset {
+func canvasLoadPayload(t *testing.T, db *gorm.DB, owner uint64, layout string, sample *canvasdoc.Document) ([]byte, *service.AssetService) {
+	t.Helper()
+	if sample != nil {
+		return restoreCanvasLoadSample(t, db, owner, sample), nil
+	}
+	if layout != "media" {
+		return canvasLoadGraph(t, layout, nil), nil
+	}
+	asset, assets := seedCanvasLoadAsset(t, db, owner)
+	return canvasLoadGraph(t, layout, asset), assets
+}
+
+func seedCanvasLoadAsset(t *testing.T, db *gorm.DB, owner uint64) (*model.Asset, *service.AssetService) {
 	t.Helper()
 	if err := db.AutoMigrate(&model.Asset{}); err != nil {
 		t.Fatal(err)
 	}
-	asset := &model.Asset{UserID: owner, Kind: "image", Source: "upload", StorageKey: "capacity/fixture.png", MimeType: "image/png"}
+	stores := storage.NewRegistry(canvasImportStorage{dir: t.TempDir()}, 0)
+	store, err := stores.Default(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := draftPNG(t)
+	asset := &model.Asset{UserID: owner, Kind: "image", Source: "upload", StorageID: store.ID,
+		StorageKey: "capacity/fixture.png", MimeType: "image/png", ByteSize: int64(len(image)), Width: 1, Height: 1}
 	if err := db.Create(asset).Error; err != nil {
 		t.Fatal(err)
 	}
-	return asset
+	if err := store.Storage.Put(t.Context(), asset.StorageKey, bytes.NewReader(image), asset.ByteSize, asset.MimeType); err != nil {
+		t.Fatal(err)
+	}
+	return asset, service.NewAssetService(repository.NewAssetRepository(db), stores, config.Storage{})
 }
 
 func canvasLoadGraph(t *testing.T, layout string, asset *model.Asset) []byte {
@@ -318,14 +375,14 @@ func canvasLoadNode(layout string, index int, asset *model.Asset) map[string]any
 	return node
 }
 
-func canvasLoadServer(t *testing.T, db *gorm.DB, repo *repository.CanvasCollaborationRepository, shares *repository.CanvasShareRepository, upstream *redis.Client, canvas uint64, room string) *httptest.Server {
+func canvasLoadServer(t *testing.T, db *gorm.DB, repo *repository.CanvasCollaborationRepository, shares *repository.CanvasShareRepository, upstream *redis.Client, canvas uint64, room string, assets *service.AssetService) *httptest.Server {
 	t.Helper()
 	authorize := func(ctx context.Context, user uint64, channel string) bool {
 		return channel == room && repo.CanJoin(ctx, user, canvas)
 	}
 	readers := func(ctx context.Context, users []uint64, channel string) map[uint64]bool {
 		if channel != room {
-			return nil
+			return map[uint64]bool{}
 		}
 		return repo.RoomReaders(ctx, users, canvas)
 	}
@@ -345,7 +402,7 @@ func canvasLoadServer(t *testing.T, db *gorm.DB, repo *repository.CanvasCollabor
 	done := make(chan struct{})
 	go func() { defer close(done); bus.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	engine := router.New("test", canvasLoadSecret, router.Handlers{
+	handlers := router.Handlers{
 		Health:              &handler.HealthHandler{},
 		CanvasProject:       handler.NewCanvasProjectHandler(service.NewCanvasProjectService(repository.NewCanvasProjectRepository(db))),
 		Me:                  handler.NewMeHandler(service.NewMeService(service.MeDeps{Repo: repository.NewUserRepository(db)})),
@@ -357,7 +414,11 @@ func canvasLoadServer(t *testing.T, db *gorm.DB, repo *repository.CanvasCollabor
 			}
 			return &middleware.UserState{Status: model.UserStatusActive, Role: "user", TokenVersion: 1}, nil
 		},
-	})
+	}
+	if assets != nil {
+		handlers.CanvasShare = handler.NewCanvasShareHandler(service.NewCanvasShareService(shares, assets, nil))
+	}
+	engine := router.New("test", canvasLoadSecret, handlers)
 	server := httptest.NewServer(engine)
 	t.Cleanup(server.Close)
 	return server

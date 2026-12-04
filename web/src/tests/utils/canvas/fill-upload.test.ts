@@ -116,6 +116,47 @@ describe("canReplaceImage：已有主图的图片节点能从资产库换图", (
     expect(canReplaceImage(data({ ...done, uploaded: true }))).toBe(true);
   });
 
+  test.each(["scene", "prop"] as const)("短剧 %s 图片资产可以替换", (type) => {
+    expect(canReplaceImage(data({ ...done, drama: { type, episodes: [] } }))).toBe(true);
+  });
+
+  test("当前版本由 outputs 指针决定，镜像字段暂缺也能识别为可替换图片", () => {
+    expect(
+      canReplaceImage(
+        data({
+          src: undefined,
+          outputs: [
+            {
+              id: "a1",
+              src: "https://cdn/a.png",
+              mediaType: "image",
+              assetId: "a1",
+              createdAt: 1,
+            },
+          ],
+          activeOutputId: "a1",
+          status: "done",
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  test("当前主版本必须是图片；视频或音频版本不能走图片替换入口", () => {
+    const output = {
+      id: "v1",
+      src: "https://cdn/a.mp4",
+      mediaType: "video" as const,
+      assetId: "v1",
+      createdAt: 1,
+    };
+    expect(canReplaceImage(data({ ...done, mediaType: "video" }))).toBe(false);
+    expect(
+      canReplaceImage(
+        data({ ...done, outputs: [output], activeOutputId: output.id, mediaType: "image" }),
+      ),
+    ).toBe(false);
+  });
+
   test("空节点走「素材库」填充，不走换图", () => {
     expect(canReplaceImage(data({}))).toBe(false);
   });
@@ -190,6 +231,31 @@ describe("replaceImagePatch：换成资产库里的图", () => {
       1,
     );
     expect(patch.fileName).toBe("b.png");
+  });
+
+  test("换图只改素材镜像，保留提示词、模型、参数、短剧信息和其他节点字段", () => {
+    const patch = replaceImagePatch(
+      data({
+        src: "https://cdn/a.png",
+        assetId: "a1",
+        status: "done",
+        prompt: "雨夜，主角回家",
+        model: "image-model",
+        params: { seed: 4 },
+        drama: { type: "scene", episodes: [2] },
+      }),
+      asset,
+      1000,
+    );
+    expect(patch).toMatchObject({
+      src: "https://cdn/b.png",
+      assetId: "a2",
+      activeOutputId: "a2",
+    });
+    expect("prompt" in patch).toBe(false);
+    expect("model" in patch).toBe(false);
+    expect("params" in patch).toBe(false);
+    expect("drama" in patch).toBe(false);
   });
 
   test("素材没有宽高时不写 mediaAspect；换成已在历史里的同一张只切过去", () => {

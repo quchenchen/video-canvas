@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sync"
 	"time"
 
 	"video-canvas/internal/model"
@@ -62,13 +63,16 @@ type AIChannelModels interface {
 // AIChannelService 管理渠道：创建 / 更新 / 详情 / 列表 / 删除、设置 Key 与 Secret Key、渠道顺序、拉取并导入模型。
 // 渠道只管连接信息（地址、请求头、限流）；协议在模型里选。写操作只有 super_admin 能调（由路由的中间件保证），拉取与导入模型 admin 也能调。
 type AIChannelService struct {
-	repo     AIChannelRepo
-	secrets  AIChannelSecrets
-	models   AIChannelModels
-	lister   provider.ModelLister
-	audit    AIAuditWriter
-	notifier RegistryNotifier
-	genKey   func() string // 生成渠道 key，测试里可替换
+	repo          AIChannelRepo
+	secrets       AIChannelSecrets
+	models        AIChannelModels
+	lister        provider.ModelLister
+	audit         AIAuditWriter
+	notifier      RegistryNotifier
+	genKey        func() string // 生成渠道 key，测试里可替换
+	filing        FilingGroupCatalog
+	filingCreator provider.FilingGroupCreator
+	filingMu      sync.Mutex
 }
 
 // NewAIChannelService 创建渠道服务。notifier 为 nil 时不刷新 Registry（只有测试会这样）。

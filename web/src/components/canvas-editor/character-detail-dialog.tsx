@@ -2,6 +2,8 @@ import { Fragment, useEffect, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import {
   AudioLines,
+  AlertCircle,
+  Clock3,
   FolderOpen,
   Loader2,
   Pause,
@@ -10,6 +12,7 @@ import {
   Upload,
   UserRound,
   UsersRound,
+  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -32,6 +35,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useCharacterMedia } from "@/hooks/use-character-media";
+import { useCanvasAudioAvailability, useUploadedAudio } from "@/hooks/use-audio-availability";
 import type { VoiceGeneration } from "@/hooks/use-voice-generation";
 import { useVoiceHistory } from "@/hooks/use-voice-history";
 import { cn } from "@/lib/utils";
@@ -50,6 +54,10 @@ import { stripVoicePrefix } from "@/utils/assets/official-voices";
 import { setVoiceFromHistory } from "@/utils/characters/voice-history";
 import { episodesLabel } from "@/utils/drama/assets";
 
+import { DialogSession } from "@/components/dialog-session";
+import { useNodeHistoryStore } from "@/store/node-history";
+import { activeOutputIdOf, readOutputs } from "@/utils/canvas/outputs";
+import { AssetDeleteDialog } from "./character-voice-delete-dialog";
 import { HumanPickerDialog } from "@/components/virtual-human/human-picker-dialog";
 
 import { LibraryPickerForCharacter } from "./character-library-picker";
@@ -126,13 +134,27 @@ function VoicePlayer({
   src,
   origin,
   name,
+  invalid = false,
 }: {
   assetId: string;
   src: string;
   origin: string;
   name?: string;
+  invalid?: boolean;
 }) {
   const playing = useVoicePlaying(assetId);
+  if (invalid) {
+    return (
+      <div
+        role="status"
+        aria-label="音色引用已失效"
+        className="text-destructive flex h-12 items-center gap-2 px-4 text-xs"
+      >
+        <AlertCircle className="size-4" />
+        <span className="truncate">{name?.trim() || "音色引用已失效"} · 已失效</span>
+      </div>
+    );
+  }
   return (
     <div className="flex h-12 items-center gap-3 rounded-full pr-4 pl-1.5">
       <ChromeButton
@@ -183,6 +205,10 @@ export function CharacterDetailDialog({
 }) {
   const { updateNodeData, getNode } = useReactFlow<CanvasNode>();
   const character = data.character ?? emptyCharacter(data.label);
+  const outputs = readOutputs(data);
+  const activeOutput = outputs.find((output) => output.id === activeOutputIdOf(data));
+  const mainSrc = activeOutput?.src ?? data.src;
+  const hasVersionHistory = outputs.length > 1;
   /** 角色名输入框：允许暂时清空，失焦时空名恢复原名；有内容就实时写回 */
   const [name, setName] = useState(character.name);
   // 打开时以节点当前数据为准（节点在别处被改过、撤销过都要跟上）
@@ -205,11 +231,16 @@ export function CharacterDetailDialog({
     if (warnings.length > 0) toast.warning([...new Set(warnings)].join("；"));
   };
   const media = useCharacterMedia((asset, purpose) => apply([asset], purpose, "upload"));
+  const mainUploading = media.uploading === "main" || data.uploadProgress !== undefined;
 
   // 早年绑的音色没记名字（详情页此前只显示「素材库」）：打开时补查一次素材名，写回节点。
   // 查不到（素材被清理、没网）就算了，保持原样，不影响试听与生成。
   const voiceAssetId = character.voice?.assetId;
   const voiceName = character.voice?.name;
+  const unavailableAudioIds = useCanvasAudioAvailability();
+  const voiceInvalid =
+    character.voice?.invalid || (!!voiceAssetId && unavailableAudioIds.has(voiceAssetId));
+  const uploadedVoice = useUploadedAudio(open && !voiceInvalid ? voiceAssetId : undefined);
   useEffect(() => {
     if (!open || !voiceAssetId || voiceName?.trim()) return;
     let alive = true;
@@ -228,8 +259,18 @@ export function CharacterDetailDialog({
       alive = false;
     };
   }, [open, voiceAssetId, voiceName, id, getNode, updateNodeData]);
+
   /** 从真人库引入：真人的可用图片替换主图和补充图，之后照常可以换、删 */
   const [pickingHuman, setPickingHuman] = useState(false);
+  const [deleteVoiceTarget, setDeleteVoiceTarget] = useState<{
+    assetId: string;
+    name: string;
+  } | null>(null);
+  const openVoiceDelete = () => {
+    const voice = character.voice;
+    if (!voice || voiceInvalid || !uploadedVoice) return;
+    setDeleteVoiceTarget({ assetId: voice.assetId, name: voice.name?.trim() || "音色" });
+  };
   const applyHuman = (images: AssetDto[]) => {
     const current = getNode(id)?.data;
     if (!current) return;
@@ -248,8 +289,8 @@ export function CharacterDetailDialog({
   /** 放大预览：主图和补充图排成一组，点哪张从哪张开始，从被点的图的位置放大出来 */
   const [zoom, setZoom] = useState<LightboxTarget | null>(null);
   const zoomItems: PreviewItem[] = [
-    ...(data.src
-      ? [{ id: MAIN_ZOOM_ID, src: data.src, mediaType: "image" as const, label: character.name }]
+    ...(mainSrc
+      ? [{ id: MAIN_ZOOM_ID, src: mainSrc, mediaType: "image" as const, label: character.name }]
       : []),
     ...character.extras.map((extra, index) => ({
       id: extra.assetId,
@@ -291,318 +332,366 @@ export function CharacterDetailDialog({
           <DialogTitle>角色卡详情</DialogTitle>
           <DialogDescription>修改角色名称、形象名称、补充图和音色</DialogDescription>
         </DialogHeader>
-        <div className="grid min-h-0 flex-1 overflow-y-auto sm:grid-cols-[19rem_minmax(0,1fr)] sm:overflow-hidden">
-          {/* 左：形象舞台。主图完整显示（三视图不裁切），下面固定四格补充图 */}
-          <div className="flex flex-col gap-4 p-5 sm:overflow-y-auto">
-            <div className="bg-chrome-hover ring-chrome-border relative aspect-3/4 w-full overflow-hidden rounded-2xl ring-1">
-              {data.src ? (
-                <button
-                  type="button"
-                  aria-label="放大预览形象图"
-                  title="放大预览"
-                  onClick={(event) => openZoom(MAIN_ZOOM_ID, event)}
-                  className="focus-visible:ring-ring/60 size-full cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-inset"
-                >
-                  <img
-                    src={data.src}
-                    alt={character.name}
-                    draggable={false}
-                    className="size-full object-contain"
-                  />
-                </button>
-              ) : (
-                <div className="text-muted-foreground flex size-full flex-col items-center justify-center gap-2.5 px-6 text-sm">
-                  {media.uploading === "main" ? (
-                    <Loader2 className="size-6 animate-spin" />
-                  ) : (
-                    <UserRound className="size-7 stroke-[1.5]" />
-                  )}
-                  {media.uploading === "main" ? "上传中…" : "还没有形象"}
-                </div>
-              )}
-              {!data.src && media.uploading !== "main" && (
-                <SegmentedPill
-                  className="absolute inset-x-3 bottom-3"
-                  segments={[
-                    {
-                      icon: <Upload />,
-                      label: "上传",
-                      onClick: () => media.pickFile("image", "main"),
-                    },
-                    {
-                      icon: <FolderOpen />,
-                      label: "素材库",
-                      onClick: () => media.openLibrary("image", "main"),
-                    },
-                    {
-                      icon: <UsersRound />,
-                      label: "真人库",
-                      onClick: () => setPickingHuman(true),
-                    },
-                  ]}
-                />
-              )}
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <div className="flex h-8 items-center gap-1">
-                <span className={LABEL}>补充图</span>
-                <span className="text-muted-foreground/70 text-xs tabular-nums">
-                  {character.extras.length}/{MAX_EXTRAS}
-                </span>
-                <ChromeButton
-                  className="ml-auto"
-                  aria-label="从真人库引入"
-                  title="从真人库引入（替换主图和补充图）"
-                  onClick={() => setPickingHuman(true)}
-                >
-                  <UsersRound />
-                </ChromeButton>
-                <ChromeButton
-                  aria-label="从素材库选补充图"
-                  title={
-                    !data.src
-                      ? "先放一张主图"
-                      : extrasFull
-                        ? `补充图最多 ${MAX_EXTRAS} 张`
-                        : "从素材库选"
-                  }
-                  disabled={!data.src || extrasFull}
-                  onClick={() => media.openLibrary("image", "extra")}
-                >
-                  <FolderOpen />
-                </ChromeButton>
-              </div>
-              <div className="grid grid-cols-4 gap-2">
-                {Array.from({ length: MAX_EXTRAS }, (_, index) => {
-                  const extra = character.extras[index];
-                  if (extra) {
-                    return (
-                      <span
-                        key={extra.assetId}
-                        className="group/extra bg-chrome-hover ring-chrome-border relative aspect-3/4 overflow-hidden rounded-xl ring-1"
-                      >
-                        <button
-                          type="button"
-                          aria-label={`放大预览补充图 ${index + 1}`}
-                          onClick={(event) => openZoom(extra.assetId, event)}
-                          className="focus-visible:ring-ring/60 size-full cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-inset"
-                        >
-                          <img
-                            src={extra.src}
-                            alt=""
-                            draggable={false}
-                            className="size-full object-cover"
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="移除补充图"
-                          onClick={() => removeExtra(index)}
-                          className="focus-visible:ring-ring/60 absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-black/60 text-white opacity-0 backdrop-blur-sm transition-opacity duration-150 outline-none group-hover/extra:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 [@media(hover:none)]:opacity-100"
-                        >
-                          <X className="size-3" />
-                        </button>
-                      </span>
-                    );
-                  }
-                  // 只有第一个空格能点，后面的空格只占位
-                  const next = index === character.extras.length;
-                  return (
-                    <button
-                      key={`slot-${index}`}
-                      type="button"
-                      aria-label="上传补充图"
-                      disabled={!next || !data.src || media.uploading === "extra"}
-                      title={next && !data.src ? "先放一张主图" : undefined}
-                      onClick={() => media.pickFile("image", "extra")}
-                      className="border-chrome-border text-muted-foreground hover:bg-chrome-hover hover:text-foreground focus-visible:ring-ring/60 grid aspect-3/4 place-items-center rounded-xl border border-dashed transition-colors duration-150 outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40"
-                    >
-                      {next && media.uploading === "extra" ? (
-                        <Loader2 className="size-4 animate-spin" />
-                      ) : (
-                        next && <Plus className="size-4" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* 右：身份 + 声音 */}
-          <div className="border-chrome-border flex flex-col gap-6 border-t p-5 pt-6 sm:overflow-y-auto sm:border-t-0 sm:border-l sm:pr-6">
-            <div className="flex flex-col gap-3 pr-8">
-              <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-                <div className="flex min-w-0 flex-col gap-1.5">
-                  <label className={LABEL} htmlFor={`${id}-name`}>
-                    角色名称
-                  </label>
-                  <Input
-                    id={`${id}-name`}
-                    value={name}
-                    maxLength={MAX_NAME}
-                    className={FIELD_CLASS}
-                    onChange={(event) => {
-                      setName(event.target.value);
-                      const next = event.target.value.trim();
-                      if (next) updateNodeData(id, renameCharacter(data, next));
-                    }}
-                    onBlur={() => {
-                      if (!name.trim()) setName(character.name);
-                    }}
-                  />
-                </div>
-                <div className="flex min-w-0 flex-col gap-1.5">
-                  <label className={LABEL} htmlFor={`${id}-look`}>
-                    形象名称
-                  </label>
-                  <Input
-                    id={`${id}-look`}
-                    value={character.look}
-                    maxLength={MAX_NAME}
-                    className={FIELD_CLASS}
-                    onChange={(event) =>
-                      updateNodeData(id, { character: { ...character, look: event.target.value } })
-                    }
-                  />
-                </div>
-              </div>
-              {episodes && (
-                <div className="flex items-center gap-2">
-                  <span className={LABEL}>出现集数</span>
-                  <span className="bg-chrome-hover ring-chrome-border rounded-full px-2.5 text-xs leading-6 ring-1">
-                    {episodesLabel(episodes)}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <section className="bg-chrome-hover ring-chrome-border flex flex-col gap-4 rounded-xl p-4 ring-1 [corner-shape:squircle]">
-              <div className="flex items-center gap-2">
-                <AudioLines className="text-muted-foreground size-4" />
-                <h3 className="text-sm font-semibold">声音</h3>
-                <SegmentedPill
-                  className="ml-auto"
-                  segments={[
-                    {
-                      icon:
-                        media.uploading === "voice" ? (
-                          <Loader2 className="animate-spin" />
-                        ) : (
-                          <Upload />
-                        ),
-                      label: media.uploading === "voice" ? "上传中" : "上传",
-                      disabled: media.uploading === "voice",
-                      onClick: () => media.pickFile("audio", "voice"),
-                    },
-                    {
-                      icon: <FolderOpen />,
-                      label: "绑定已有",
-                      onClick: () => media.openLibrary("audio", "voice"),
-                    },
-                  ]}
-                />
-              </div>
-
-              {/* 当前声音 + 历史版本：生成记录就是这个声音的各个版本，和当前声音放在一起，一直展开、列表限高 */}
-              <div className="bg-chrome ring-chrome-border overflow-hidden rounded-2xl ring-1 [corner-shape:squircle]">
-                <div className="flex items-center gap-1 pr-1.5">
-                  <div className="min-w-0 flex-1">
-                    {character.voice ? (
-                      <VoicePlayer
-                        assetId={character.voice.assetId}
-                        src={character.voice.src}
-                        origin={character.voice.origin}
-                        name={character.voice.name}
-                      />
-                    ) : (
-                      <p className="text-muted-foreground flex h-12 items-center px-5 text-sm">
-                        还没有声音
-                      </p>
-                    )}
-                  </div>
-                </div>
-                {history.length > 0 && (
-                  <div className="border-chrome-border border-t">
-                    <VoiceHistoryList rows={history} onUse={applyHistoryVoice} />
-                  </div>
-                )}
-              </div>
-
-              {/* 生成新声音：输入框和底栏是一整块，模型和生成按钮收在底部 */}
-              <div className="flex flex-col gap-2">
-                <label className={LABEL} htmlFor={`${id}-voice-prompt`}>
-                  AI 生成
-                </label>
-                <div className="bg-chrome ring-chrome-border focus-within:ring-ring/50 flex flex-col rounded-2xl ring-1 transition-shadow duration-150 [corner-shape:squircle]">
-                  <Textarea
-                    id={`${id}-voice-prompt`}
-                    value={character.voicePrompt ?? ""}
-                    maxLength={MAX_TEXT}
-                    disabled={generating}
-                    placeholder="音色描述加一句试音台词，例如：年轻女声，偏低，语速慢，句尾轻：“我回来了。”"
-                    className="max-h-36 min-h-16 resize-none overflow-y-auto border-0 bg-transparent px-4 pt-3 pb-1 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
-                    onChange={(event) =>
-                      updateNodeData(id, {
-                        character: { ...character, voicePrompt: event.target.value },
-                      })
-                    }
-                  />
-                  <div className="flex items-center gap-2 p-2 pl-2.5">
-                    <ModelMenu
-                      models={voiceGen.options}
-                      model={voiceGen.options.find((item) => item.id === voiceGen.model?.key)}
-                      onModelChange={voiceGen.selectModel}
-                      placeholder={voiceGen.modelsStatus === "loading" ? "加载中…" : "没有音频模型"}
-                      disabled={generating || voiceGen.options.length === 0}
-                      className={cn(PANEL_CHIP_CLASS, "mr-auto")}
+        <DialogSession open={open}>
+          <div className="grid min-h-0 flex-1 overflow-y-auto sm:grid-cols-[19rem_minmax(0,1fr)] sm:overflow-hidden">
+            {/* 左：形象舞台。主图完整显示（三视图不裁切），下面固定四格补充图 */}
+            <div className="flex flex-col gap-4 p-5 sm:overflow-y-auto">
+              <div className="bg-chrome-hover ring-chrome-border relative aspect-3/4 w-full overflow-hidden rounded-2xl ring-1">
+                {mainSrc ? (
+                  <button
+                    type="button"
+                    aria-label="放大预览形象图"
+                    title="放大预览"
+                    onClick={(event) => openZoom(MAIN_ZOOM_ID, event)}
+                    className="focus-visible:ring-ring/60 size-full cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-inset"
+                  >
+                    <img
+                      src={mainSrc}
+                      alt={character.name}
+                      draggable={false}
+                      className="size-full object-contain"
                     />
-                    {generating ? (
-                      <Button
-                        variant="outline"
-                        className="h-9 rounded-full px-4"
-                        onClick={() => void voiceGen.cancel()}
-                      >
-                        <Loader2 className="animate-spin" />
-                        {voiceGen.task.phase === "generating" && voiceGen.task.progress !== null
-                          ? `${voiceGen.task.progress}% · 取消`
-                          : "取消"}
-                      </Button>
+                  </button>
+                ) : (
+                  <div className="text-muted-foreground flex size-full flex-col items-center justify-center gap-2.5 px-6 text-sm">
+                    {mainUploading ? (
+                      <Loader2 className="size-6 animate-spin" />
                     ) : (
-                      <Button
-                        className="h-9 rounded-full px-5"
-                        disabled={
-                          !!voiceGen.unavailable ||
-                          voiceGen.submitting ||
-                          !voiceGen.model ||
-                          !!data.voiceAfterImage?.length
-                        }
-                        title={
-                          voiceGen.unavailable ??
-                          (data.voiceAfterImage?.length ? "出图后会接着生成音色" : undefined)
-                        }
-                        onClick={() => void voiceGen.submit(character.voicePrompt ?? "")}
+                      <UserRound className="size-7 stroke-[1.5]" />
+                    )}
+                    {mainUploading ? "上传中…" : "还没有形象"}
+                  </div>
+                )}
+                {mainUploading && mainSrc && (
+                  <span className="bg-chrome ring-chrome-border text-foreground absolute top-3 right-3 z-10 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs ring-1 backdrop-blur-xl">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    上传中…
+                  </span>
+                )}
+                {!mainUploading && (
+                  <SegmentedPill
+                    className="absolute inset-x-3 bottom-3"
+                    segments={
+                      mainSrc
+                        ? [
+                            {
+                              icon: <Upload />,
+                              label: "上传替换",
+                              onClick: () => media.pickFile("image", "main"),
+                            },
+                            {
+                              icon: <FolderOpen />,
+                              label: "素材库替换",
+                              onClick: () => media.openLibrary("image", "main"),
+                            },
+                            ...(hasVersionHistory
+                              ? [
+                                  {
+                                    icon: <Clock3 />,
+                                    label: "历史",
+                                    onClick: () => useNodeHistoryStore.getState().open(id),
+                                  },
+                                ]
+                              : []),
+                          ]
+                        : [
+                            {
+                              icon: <Upload />,
+                              label: "上传",
+                              onClick: () => media.pickFile("image", "main"),
+                            },
+                            {
+                              icon: <FolderOpen />,
+                              label: "素材库",
+                              onClick: () => media.openLibrary("image", "main"),
+                            },
+                            {
+                              icon: <UsersRound />,
+                              label: "真人库",
+                              onClick: () => setPickingHuman(true),
+                            },
+                          ]
+                    }
+                  />
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <div className="flex h-8 items-center gap-1">
+                  <span className={LABEL}>补充图</span>
+                  <span className="text-muted-foreground/70 text-xs tabular-nums">
+                    {character.extras.length}/{MAX_EXTRAS}
+                  </span>
+                  <ChromeButton
+                    className="ml-auto"
+                    aria-label="从真人库引入"
+                    title="从真人库引入（替换主图和补充图）"
+                    onClick={() => setPickingHuman(true)}
+                  >
+                    <UsersRound />
+                  </ChromeButton>
+                  <ChromeButton
+                    aria-label="从素材库选补充图"
+                    title={
+                      !mainSrc
+                        ? "先放一张主图"
+                        : extrasFull
+                          ? `补充图最多 ${MAX_EXTRAS} 张`
+                          : "从素材库选"
+                    }
+                    disabled={!mainSrc || extrasFull}
+                    onClick={() => media.openLibrary("image", "extra")}
+                  >
+                    <FolderOpen />
+                  </ChromeButton>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {Array.from({ length: MAX_EXTRAS }, (_, index) => {
+                    const extra = character.extras[index];
+                    if (extra) {
+                      return (
+                        <span
+                          key={extra.assetId}
+                          className="group/extra bg-chrome-hover ring-chrome-border relative aspect-3/4 overflow-hidden rounded-xl ring-1"
+                        >
+                          <button
+                            type="button"
+                            aria-label={`放大预览补充图 ${index + 1}`}
+                            onClick={(event) => openZoom(extra.assetId, event)}
+                            className="focus-visible:ring-ring/60 size-full cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-inset"
+                          >
+                            <img
+                              src={extra.src}
+                              alt=""
+                              draggable={false}
+                              className="size-full object-cover"
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="移除补充图"
+                            onClick={() => removeExtra(index)}
+                            className="focus-visible:ring-ring/60 absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-black/60 text-white opacity-0 backdrop-blur-sm transition-opacity duration-150 outline-none group-hover/extra:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 [@media(hover:none)]:opacity-100"
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </span>
+                      );
+                    }
+                    // 只有第一个空格能点，后面的空格只占位
+                    const next = index === character.extras.length;
+                    return (
+                      <button
+                        key={`slot-${index}`}
+                        type="button"
+                        aria-label="上传补充图"
+                        disabled={!next || !mainSrc || media.uploading === "extra"}
+                        title={next && !mainSrc ? "先放一张主图" : undefined}
+                        onClick={() => media.pickFile("image", "extra")}
+                        className="border-chrome-border text-muted-foreground hover:bg-chrome-hover hover:text-foreground focus-visible:ring-ring/60 grid aspect-3/4 place-items-center rounded-xl border border-dashed transition-colors duration-150 outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40"
                       >
-                        {voiceGen.task.phase === "failed"
-                          ? "重试"
-                          : character.voice
-                            ? "重新生成"
-                            : "生成声音"}
+                        {next && media.uploading === "extra" ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          next && <Plus className="size-4" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* 右：身份 + 声音 */}
+            <div className="border-chrome-border flex flex-col gap-6 border-t p-5 pt-6 sm:overflow-y-auto sm:border-t-0 sm:border-l sm:pr-6">
+              <div className="flex flex-col gap-3 pr-8">
+                <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <label className={LABEL} htmlFor={`${id}-name`}>
+                      角色名称
+                    </label>
+                    <Input
+                      id={`${id}-name`}
+                      value={name}
+                      maxLength={MAX_NAME}
+                      className={FIELD_CLASS}
+                      onChange={(event) => {
+                        setName(event.target.value);
+                        const next = event.target.value.trim();
+                        if (next) updateNodeData(id, renameCharacter(data, next));
+                      }}
+                      onBlur={() => {
+                        if (!name.trim()) setName(character.name);
+                      }}
+                    />
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <label className={LABEL} htmlFor={`${id}-look`}>
+                      形象名称
+                    </label>
+                    <Input
+                      id={`${id}-look`}
+                      value={character.look}
+                      maxLength={MAX_NAME}
+                      className={FIELD_CLASS}
+                      onChange={(event) =>
+                        updateNodeData(id, {
+                          character: { ...character, look: event.target.value },
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+                {episodes && (
+                  <div className="flex items-center gap-2">
+                    <span className={LABEL}>出现集数</span>
+                    <span className="bg-chrome-hover ring-chrome-border rounded-full px-2.5 text-xs leading-6 ring-1">
+                      {episodesLabel(episodes)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <section className="bg-chrome-hover ring-chrome-border flex flex-col gap-4 rounded-xl p-4 ring-1 [corner-shape:squircle]">
+                <div className="flex items-center gap-2">
+                  <AudioLines className="text-muted-foreground size-4" />
+                  <h3 className="text-sm font-semibold">声音</h3>
+                  <SegmentedPill
+                    className="ml-auto"
+                    segments={[
+                      {
+                        icon:
+                          media.uploading === "voice" ? (
+                            <Loader2 className="animate-spin" />
+                          ) : (
+                            <Upload />
+                          ),
+                        label: media.uploading === "voice" ? "上传中" : "上传",
+                        disabled: media.uploading === "voice",
+                        onClick: () => media.pickFile("audio", "voice"),
+                      },
+                      {
+                        icon: <FolderOpen />,
+                        label: "绑定已有",
+                        onClick: () => media.openLibrary("audio", "voice"),
+                      },
+                    ]}
+                  />
+                </div>
+
+                {/* 当前声音 + 历史版本：生成记录就是这个声音的各个版本，和当前声音放在一起，一直展开、列表限高 */}
+                <div className="bg-chrome ring-chrome-border overflow-hidden rounded-2xl ring-1 [corner-shape:squircle]">
+                  <div className="flex items-center gap-1 pr-1.5">
+                    <div className="min-w-0 flex-1">
+                      {character.voice ? (
+                        <VoicePlayer
+                          assetId={character.voice.assetId}
+                          src={character.voice.src}
+                          origin={character.voice.origin}
+                          name={character.voice.name}
+                          invalid={voiceInvalid}
+                        />
+                      ) : (
+                        <p className="text-muted-foreground flex h-12 items-center px-5 text-sm">
+                          还没有声音
+                        </p>
+                      )}
+                    </div>
+                    {character.voice && !voiceInvalid && uploadedVoice && (
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="删除音色"
+                        title="删除音色"
+                        onClick={openVoiceDelete}
+                      >
+                        <Trash2 />
                       </Button>
                     )}
                   </div>
+                  {history.length > 0 && (
+                    <div className="border-chrome-border border-t">
+                      <VoiceHistoryList rows={history} onUse={applyHistoryVoice} />
+                    </div>
+                  )}
                 </div>
-                {(voiceGen.error || voiceGen.task.phase === "failed") && (
-                  <p className="text-destructive px-1 text-xs" role="alert">
-                    {voiceGen.error ??
-                      (voiceGen.task.phase === "failed" ? voiceGen.task.reason : null)}
-                  </p>
-                )}
-              </div>
-            </section>
+
+                {/* 生成新声音：输入框和底栏是一整块，模型和生成按钮收在底部 */}
+                <div className="flex flex-col gap-2">
+                  <label className={LABEL} htmlFor={`${id}-voice-prompt`}>
+                    AI 生成
+                  </label>
+                  <div className="bg-chrome ring-chrome-border focus-within:ring-ring/50 flex flex-col rounded-2xl ring-1 transition-shadow duration-150 [corner-shape:squircle]">
+                    <Textarea
+                      id={`${id}-voice-prompt`}
+                      value={character.voicePrompt ?? ""}
+                      maxLength={MAX_TEXT}
+                      disabled={generating}
+                      placeholder="音色描述加一句试音台词，例如：年轻女声，偏低，语速慢，句尾轻：“我回来了。”"
+                      className="max-h-36 min-h-16 resize-none overflow-y-auto border-0 bg-transparent px-4 pt-3 pb-1 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
+                      onChange={(event) =>
+                        updateNodeData(id, {
+                          character: { ...character, voicePrompt: event.target.value },
+                        })
+                      }
+                    />
+                    <div className="flex items-center gap-2 p-2 pl-2.5">
+                      <ModelMenu
+                        models={voiceGen.options}
+                        model={voiceGen.options.find((item) => item.id === voiceGen.model?.key)}
+                        onModelChange={voiceGen.selectModel}
+                        placeholder={
+                          voiceGen.modelsStatus === "loading" ? "加载中…" : "没有音频模型"
+                        }
+                        disabled={generating || voiceGen.options.length === 0}
+                        className={cn(PANEL_CHIP_CLASS, "mr-auto")}
+                      />
+                      {generating ? (
+                        <Button
+                          variant="outline"
+                          className="h-9 rounded-full px-4"
+                          onClick={() => void voiceGen.cancel()}
+                        >
+                          <Loader2 className="animate-spin" />
+                          {voiceGen.task.phase === "generating" && voiceGen.task.progress !== null
+                            ? `${voiceGen.task.progress}% · 取消`
+                            : "取消"}
+                        </Button>
+                      ) : (
+                        <Button
+                          className="h-9 rounded-full px-5"
+                          disabled={
+                            !!voiceGen.unavailable ||
+                            voiceGen.submitting ||
+                            !voiceGen.model ||
+                            !!data.voiceAfterImage?.length
+                          }
+                          title={
+                            voiceGen.unavailable ??
+                            (data.voiceAfterImage?.length ? "出图后会接着生成音色" : undefined)
+                          }
+                          onClick={() => void voiceGen.submit(character.voicePrompt ?? "")}
+                        >
+                          {voiceGen.task.phase === "failed"
+                            ? "重试"
+                            : character.voice
+                              ? "重新生成"
+                              : "生成声音"}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {(voiceGen.error || voiceGen.task.phase === "failed") && (
+                    <p className="text-destructive px-1 text-xs" role="alert">
+                      {voiceGen.error ??
+                        (voiceGen.task.phase === "failed" ? voiceGen.task.reason : null)}
+                    </p>
+                  )}
+                </div>
+              </section>
+            </div>
           </div>
-        </div>
+        </DialogSession>
         {/* 放大预览：复用画布的灯箱，主图 + 补充图一起翻看；放在详情弹框里面，Esc 先关预览 */}
         <MediaLightbox
           items={zoomItems}
@@ -622,6 +711,12 @@ export function CharacterDetailDialog({
           open={pickingHuman}
           onOpenChange={setPickingHuman}
           onConfirm={applyHuman}
+        />
+        <AssetDeleteDialog
+          open={deleteVoiceTarget !== null}
+          assetId={deleteVoiceTarget?.assetId ?? ""}
+          voiceName={deleteVoiceTarget?.name ?? "音色"}
+          onClose={() => setDeleteVoiceTarget(null)}
         />
       </DialogContent>
     </Dialog>

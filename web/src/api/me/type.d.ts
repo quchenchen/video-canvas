@@ -1,3 +1,5 @@
+import type { BackendProjectCreditUsage } from "@/api/project-credit-usage/type";
+
 /** 账号角色 */
 export type MeRole = "user" | "admin" | "super_admin";
 
@@ -103,6 +105,30 @@ export interface ActivityDto {
   total: number;
   /** 只含 count > 0 的日子，其余日期由前端补齐 */
   days: ActivityDay[];
+}
+
+export type ActivityPeriod = "today" | "24h" | "week" | "month" | "30d" | "recent" | `${number}`;
+
+export interface ActivityBucket extends Omit<ActivityDay, "date"> {
+  start: string;
+  end: string;
+  credits: number;
+}
+
+export interface ActivityPeriodDto {
+  tz: string;
+  as_of: string;
+  start: string;
+  end: string;
+  years: number[];
+  total_credits: number;
+  buckets: ActivityBucket[];
+}
+
+/** 积分明细与同一查询快照下的周期汇总。 */
+export interface BackendActivityPeriodUsageDto extends BackendProjectCreditUsage {
+  /** 全周期分桶，边界与入口汇总相同。 */
+  summary: ActivityPeriodDto;
 }
 
 /** 流水筛选：全部 / 生成任务 / 管理员调整 / 充值 */

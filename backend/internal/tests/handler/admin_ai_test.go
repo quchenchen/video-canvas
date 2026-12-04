@@ -368,6 +368,8 @@ func TestAdminAI_PermissionMatrix(t *testing.T) {
 		{http.MethodPut, "/channels/sort", true},
 		{http.MethodPut, "/channels/x/secret-key", true},
 		{http.MethodPut, "/channels/x/filing-secret", true},
+		{http.MethodPost, "/channels/x/filing-groups", true},
+		{http.MethodPost, "/channels/x/filing-test", true},
 		{http.MethodPost, "/channels/x/pull-models", false},
 		{http.MethodPost, "/channels/x/models/import", false},
 		{http.MethodPut, "/channels/x/models/sort", false},
@@ -1027,10 +1029,10 @@ func TestAdminChannelHandler_Filing(t *testing.T) {
 		if !strings.Contains(r.Raw, `"group_id":"group-1"`) || !strings.Contains(r.Raw, `"site":"cn-beijing"`) || !strings.Contains(r.Raw, `"access_key_set":false`) {
 			t.Fatalf("详情不符合预期：%s", r.Raw)
 		}
-		// 启用时缺素材组 ID：业务校验 50013
+		// 启用时允许先保存待初始化的空组配置
 		aicWant(t, env.super(http.MethodPut, aicBase+"/channels/ark-main", map[string]any{
 			"filing": map[string]any{"enabled": true, "group_id": ""},
-		}), http.StatusBadRequest, errcode.ErrChannelInvalid.Code)
+		}), http.StatusOK, 0)
 	})
 	t.Run("设置 AK/SK：只写不回显，详情显示已设置", func(t *testing.T) {
 		path := aicBase + "/channels/ark-main/filing-secret"

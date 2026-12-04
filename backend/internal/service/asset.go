@@ -56,6 +56,10 @@ type AssetRepo interface {
 	FindBySha256(ctx context.Context, sha string, byteSize int64) ([]model.Asset, error)
 	// SetSha256IfEmpty 给还没有哈希的素材回填 sha256，已有哈希时不覆盖（幂等），素材不存在也返回 nil。
 	SetSha256IfEmpty(ctx context.Context, id uint64, sha string) error
+	// DeleteOwned 删除当前用户上传音频的素材行及资产库归属；失败返回 repository.ErrNotFound。
+	DeleteOwned(ctx context.Context, userID, id uint64) error
+	// ListAudioAvailableForUser 返回当前用户自有音频与官方音频的 ID，不返回素材所有者信息。
+	ListAudioAvailableForUser(ctx context.Context, userID uint64, ids []uint64) ([]uint64, error)
 }
 
 // StoreRegistry 是素材服务依赖的存储解析接口，由 storage.Registry 实现。
@@ -75,16 +79,47 @@ type AssetService struct {
 	cfg    config.Storage
 	now    func() time.Time
 
-	redirects        redirectCache        // /files 跳转的签名结果缓存
-	intents          UploadIntentRepo     // 浏览器直传的上传意图；没有开启直传能力时为 nil
-	variants         AssetVariantResolver // 缩略图 / 封面的处理服务解析；没有配置时变体一律回退
-	avatars          AvatarLocator        // 头像反查（头像不在 assets 表里）；为 nil 时 /files/avatars/... 一律 404
-	canvasReferences *repository.CanvasCollaborationRepository
+	redirects            redirectCache        // /files 跳转的签名结果缓存
+	intents              UploadIntentRepo     // 浏览器直传的上传意图；没有开启直传能力时为 nil
+	variants             AssetVariantResolver // 缩略图 / 封面的处理服务解析；没有配置时变体一律回退
+	avatars              AvatarLocator        // 头像反查（头像不在 assets 表里）；为 nil 时 /files/avatars/... 一律 404
+	canvasReferences     *repository.CanvasCollaborationRepository
+	assetReferences      AssetReferenceRepo
+	dramaAssetReferences DramaAssetReferenceRepo
+	referenceCanvases    AssetReferenceCanvasRepo
 }
 
 // SetCanvasReferences 配置协作模型调用所需的素材授权来源。
 func (s *AssetService) SetCanvasReferences(repo *repository.CanvasCollaborationRepository) {
 	s.canvasReferences = repo
+}
+
+// AssetReferenceRepo 是素材删除服务扫描用户当前画布引用所需的最小仓储接口。
+type AssetReferenceRepo interface {
+	// CanvasesUsingAssetReferences 返回用户未删除画布中可能引用指定素材的内容。
+	CanvasesUsingAssetReferences(ctx context.Context, userID uint64, assetIDs []string) ([]model.CanvasPayloadRow, error)
+}
+
+// DramaAssetReferenceRepo 读取本人短剧里当前有效的片段文本引用；不读取任务历史快照。
+type DramaAssetReferenceRepo interface {
+	// AudioSegmentReferences 返回可能含 @ 引用的存活片段原稿与适配稿。
+	AudioSegmentReferences(ctx context.Context, userID uint64) ([]model.DramaSegmentReferenceRow, error)
+}
+
+// AssetReferenceCanvasRepo 读取短剧引用解析所需的本人当前画布图。
+type AssetReferenceCanvasRepo interface {
+	// CanvasesByIDs 按用户读取指定未删除画布，并组装活动协作画布的当前节点图。
+	CanvasesByIDs(ctx context.Context, userID uint64, ids []uint64) ([]model.CanvasPayloadRow, error)
+}
+
+// SetDramaAssetReferences 配置短剧片段引用扫描与画布图解析仓储。
+func (s *AssetService) SetDramaAssetReferences(segments DramaAssetReferenceRepo, canvases AssetReferenceCanvasRepo) {
+	s.dramaAssetReferences, s.referenceCanvases = segments, canvases
+}
+
+// SetAssetReferences 配置素材删除使用的画布引用仓储。
+func (s *AssetService) SetAssetReferences(repo AssetReferenceRepo) {
+	s.assetReferences = repo
 }
 
 // AvatarLocator 按头像 key 反查它所在的存储，由 repository.UserRepository 实现。
@@ -207,6 +242,7 @@ func assetView(a *model.Asset, url string) *model.AssetView {
 	return &model.AssetView{
 		ID:          a.ID,
 		Kind:        a.Kind,
+		Source:      a.Source,
 		URL:         url,
 		MimeType:    a.MimeType,
 		ByteSize:    a.ByteSize,
@@ -730,7 +766,7 @@ func (s *AssetService) targetOf(ctx context.Context, h *storage.Handle, key stri
 	if ttl <= 0 {
 		ttl = time.Hour
 	}
-	cacheKey := fmt.Sprintf("%d/%s", h.ID, key)
+	cacheKey := assetRedirectCacheKey(h.ID, key)
 	now := s.now()
 	if url, ok := s.redirects.get(cacheKey, now); ok {
 		return &FileTarget{RedirectURL: url, MaxAge: ttl / 4}, nil
@@ -766,6 +802,16 @@ func (c *redirectCache) get(key string, now time.Time) (string, bool) {
 		return "", false
 	}
 	return it.url, true
+}
+
+func assetRedirectCacheKey(storageID uint64, key string) string {
+	return fmt.Sprintf("%d/%s", storageID, key)
+}
+
+func (c *redirectCache) delete(key string) {
+	c.mu.Lock()
+	delete(c.items, key)
+	c.mu.Unlock()
 }
 
 // put 写入缓存；超过上限时先清掉已过期的项，仍然超限就整体清空（缓存丢了只是多签几次名）。

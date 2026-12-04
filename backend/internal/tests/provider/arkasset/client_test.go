@@ -87,6 +87,44 @@ func target() provider.FilingTarget {
 
 func fixedNow() time.Time { return time.Date(2026, 11, 18, 8, 30, 0, 0, time.UTC) }
 
+func TestCreateAssetGroup_ParsesGeneratedID(t *testing.T) {
+	srv, rec := newServer(t, http.StatusOK, `{"ResponseMetadata":{"RequestId":"r"},"Result":{"Id":"group-20260318033332-abc"}}`)
+	c := arkasset.New(arkasset.Options{Endpoint: srv.URL, Now: fixedNow})
+
+	id, err := c.CreateAssetGroup(context.Background(), target())
+	if err != nil {
+		t.Fatalf("CreateAssetGroup 失败：%v", err)
+	}
+	// GroupId 由方舟生成，客户端只能读回来；这里确认读的是 Result.Id
+	if id != "group-20260318033332-abc" {
+		t.Fatalf("id = %q", id)
+	}
+	if rec.action != "CreateAssetGroup" {
+		t.Errorf("Action = %q", rec.action)
+	}
+	// 请求体：组名带渠道 key 便于识别，类型固定 AIGC，项目名没填按 default
+	want := map[string]any{
+		"Name": "video-canvas-ark", "Description": "video-canvas 虚拟人像库备案素材组",
+		"GroupType": "AIGC", "ProjectName": "default",
+	}
+	for k, v := range want {
+		if rec.body[k] != v {
+			t.Errorf("请求体 %s = %v，期望 %v", k, rec.body[k], v)
+		}
+	}
+	if _, ok := rec.body["GroupId"]; ok {
+		t.Error("CreateAssetGroup 请求不应自带 GroupId，它由接口生成")
+	}
+}
+
+func TestCreateAssetGroup_MissingIDIsError(t *testing.T) {
+	srv, _ := newServer(t, http.StatusOK, `{"Result":{}}`)
+	c := arkasset.New(arkasset.Options{Endpoint: srv.URL, Now: fixedNow})
+	if _, err := c.CreateAssetGroup(context.Background(), target()); err == nil {
+		t.Fatal("响应缺少 Id 时应返回错误")
+	}
+}
+
 func TestCreateAsset_SignsAndParsesID(t *testing.T) {
 	srv, rec := newServer(t, http.StatusOK, `{"ResponseMetadata":{"RequestId":"r"},"Result":{"Id":"asset-123"}}`)
 	c := arkasset.New(arkasset.Options{Endpoint: srv.URL, Now: fixedNow})
@@ -126,6 +164,95 @@ func TestCreateAsset_MissingIDIsError(t *testing.T) {
 	c := arkasset.New(arkasset.Options{Endpoint: srv.URL, Now: fixedNow})
 	if _, err := c.CreateAsset(context.Background(), target(), "u", "n"); err == nil {
 		t.Fatal("响应缺少 Id 时应返回错误")
+	}
+}
+
+func TestCreateAssetGroup_UsesGeneratedIDAndAIGCType(t *testing.T) {
+	srv, request := newServer(t, http.StatusOK, `{"ResponseMetadata":{"RequestId":"group-request"},"Result":{"Id":"group-123"}}`)
+	client := arkasset.New(arkasset.Options{Endpoint: srv.URL, Now: fixedNow})
+	target := target()
+	target.ChannelKey = "main"
+	target.ProjectName = "studio"
+	id, err := client.CreateAssetGroup(context.Background(), target)
+	if err != nil || id != "group-123" {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+	if request.action != "CreateAssetGroup" || request.body["GroupType"] != "AIGC" || request.body["ProjectName"] != "studio" {
+		t.Fatalf("创建素材组请求不符合预期: %+v", request.body)
+	}
+}
+
+func TestFilingGetAssetGroup(t *testing.T) {
+	srv, request := newServer(t, http.StatusOK, `{"ResponseMetadata":{"RequestId":"ark-req"},"Result":{"Id":"group-1","ProjectName":"default","GroupType":"AIGC","Name":"Portraits"}}`)
+	client := arkasset.New(arkasset.Options{Endpoint: srv.URL})
+	group, err := client.GetAssetGroup(context.Background(), target())
+	if err != nil || group.Type != "AIGC" || group.Project != "default" || group.RequestID != "ark-req" {
+		t.Fatalf("group=%+v err=%v", group, err)
+	}
+	if request.action != "GetAssetGroup" || request.body["Id"] != "group-1" || request.body["ProjectName"] != "default" {
+		t.Fatalf("request=%+v", request.body)
+	}
+}
+
+func TestFilingGetAssetFailureDetails(t *testing.T) {
+	srv, _ := newServer(t, http.StatusOK, `{"ResponseMetadata":{"RequestId":"ark-req"},"Result":{"Status":"Failed","Error":{"Code":"DownloadFailed","Message":"private URL"}}}`)
+	client := arkasset.New(arkasset.Options{Endpoint: srv.URL})
+	detail, err := client.GetAssetDetail(context.Background(), target(), "asset-1")
+	if err != nil || detail.Status != provider.FilingAssetFailed || detail.Code != "DownloadFailed" || detail.RequestID != "ark-req" {
+		t.Fatalf("detail=%+v err=%v", detail, err)
+	}
+}
+
+func TestFilingListAssetGroupsUsesProjectTypeAndCursor(t *testing.T) {
+	server, request := newServer(t, http.StatusOK, `{"ResponseMetadata":{"RequestId":"list-request"},"Result":{"Items":[{"Id":"group-1","Name":"真人演员","GroupType":"LivenessFace","ProjectName":"studio"},{"Id":"wrong-project","GroupType":"LivenessFace","ProjectName":"elsewhere"},{"Id":"public","GroupType":"Public","ProjectName":"studio"}],"NextToken":"opaque-next"}}`)
+	client := arkasset.New(arkasset.Options{Endpoint: server.URL})
+	draft := target()
+	draft.ProjectName = "studio"
+	page, err := client.ListAssetGroups(context.Background(), draft, "LivenessFace", "opaque-current")
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != "group-1" || page.NextToken != "opaque-next" || page.RequestID != "list-request" {
+		t.Fatalf("应返回当前项目及类型的素材组和分页凭证: %+v, %v", page, err)
+	}
+	filter, _ := request.body["Filter"].(map[string]any)
+	if request.action != "ListAssetGroups" || filter["GroupType"] != "LivenessFace" || request.body["ProjectName"] != "studio" || request.body["NextToken"] != "opaque-current" || request.body["MaxResults"] != float64(30) {
+		t.Fatalf("请求不符合方舟分页契约: %s %+v", request.action, request.body)
+	}
+}
+
+func TestFilingFindAssetAcrossPages(t *testing.T) {
+	for _, duplicate := range []bool{false, true} {
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			var body struct {
+				NextToken string `json:"NextToken"`
+				Filter    struct {
+					GroupType string   `json:"GroupType"`
+					GroupIDs  []string `json:"GroupIds"`
+					Name      string   `json:"Name"`
+				} `json:"Filter"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil || body.Filter.GroupType != "AIGC" || len(body.Filter.GroupIDs) != 1 || body.Filter.GroupIDs[0] != "group-1" || body.Filter.Name != "submission" {
+				t.Errorf("请求筛选参数错误: %+v, %v", body, err)
+			}
+			item := func(id, name string) map[string]string {
+				return map[string]string{"Id": id, "Name": name, "GroupId": "group-1", "ProjectName": "default", "AssetType": "Image"}
+			}
+			result := map[string]any{"Items": []map[string]string{item("match", "submission")}}
+			if body.NextToken == "" {
+				name := "submission-other"
+				if duplicate {
+					name = "submission"
+				}
+				result["Items"], result["NextToken"] = []map[string]string{item("other", name)}, "next-page"
+			} else if body.NextToken != "next-page" {
+				t.Errorf("分页凭证错误: %s", body.NextToken)
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"Result": result})
+		}))
+		client := arkasset.New(arkasset.Options{Endpoint: server.URL})
+		id, err := client.FindAsset(context.Background(), target(), "AIGC", "submission")
+		server.Close()
+		if duplicate && (id != "" || err == nil) || !duplicate && (id != "match" || err != nil) {
+			t.Fatalf("只有唯一精确匹配才返回素材 ID，duplicate=%v, id=%q, err=%v", duplicate, id, err)
+		}
 	}
 }
 

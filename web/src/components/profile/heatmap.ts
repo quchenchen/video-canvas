@@ -38,6 +38,7 @@ export interface HeatCell {
   level: HeatLevel;
   /** 当天按类型拆分的原始数据；0 次时为 undefined */
   day?: ActivityDay;
+  bucket?: { index: number; label: string; credits: number };
 }
 
 /** 月份标签 */

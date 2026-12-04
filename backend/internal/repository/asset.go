@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"video-canvas/internal/model"
 )
@@ -88,6 +89,51 @@ func (r *AssetRepository) FindBySha256(ctx context.Context, sha string, byteSize
 func (r *AssetRepository) SetSha256IfEmpty(ctx context.Context, id uint64, sha string) error {
 	return r.db.WithContext(ctx).Model(&model.Asset{}).
 		Where("id = ? AND sha256 = ''", id).Update("sha256", sha).Error
+}
+
+// WithTx 在单个数据库事务内执行素材相关写操作；回调内只使用传入的仓储。
+func (r *AssetRepository) WithTx(ctx context.Context, fn func(*AssetRepository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(&AssetRepository{db: tx})
+	})
+}
+
+// DeleteOwned 按 id + user_id + upload + audio 条件删素材，并在同一事务清理所有资产库归属；对象存储应已先处理。
+// 任何条件不符返回 ErrNotFound，事务失败时素材行与归属行一起回滚。
+func (r *AssetRepository) DeleteOwned(ctx context.Context, userID, id uint64) error {
+	return r.WithTx(ctx, func(tx *AssetRepository) error {
+		var asset model.Asset
+		if err := tx.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND user_id = ? AND source = ? AND kind = ?", id, userID, model.AssetSourceUpload, "audio").Take(&asset).Error; err != nil {
+			return translate(err)
+		}
+		if err := tx.db.WithContext(ctx).Where("asset_id = ?", id).Delete(&model.AssetLibraryItem{}).Error; err != nil {
+			return err
+		}
+		return tx.db.WithContext(ctx).Where("id = ? AND user_id = ? AND source = ? AND kind = ?", id, userID, model.AssetSourceUpload, "audio").
+			Delete(&model.Asset{}).Error
+	})
+}
+
+// ListAudioAvailableForUser 按当前用户可读权限查询音频 ID：自有素材或 user_id=0 的官方素材；其他用户资产不暴露。
+// kind/source 均参与过滤，缺失 ID 和非音频 ID 不返回，结果按 ID 升序。
+func (r *AssetRepository) ListAudioAvailableForUser(ctx context.Context, userID uint64, ids []uint64) ([]uint64, error) {
+	if len(ids) == 0 {
+		return []uint64{}, nil
+	}
+	var rows []struct{ ID uint64 }
+	err := r.db.WithContext(ctx).Model(&model.Asset{}).Select("id").
+		Where("id IN ? AND kind = ? AND ((user_id = ? AND source IN ?) OR (user_id = 0 AND source = ?))",
+			ids, "audio", userID, []string{model.AssetSourceUpload, model.AssetSourceGenerated}, model.AssetSourceOfficial).
+		Order("id ASC").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]uint64, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.ID)
+	}
+	return out, nil
 }
 
 // ListByIDs 按 id 批量查询素材，不带用户条件：给登录页展示这类“管理员挑选后全站公开”的场景用，

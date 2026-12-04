@@ -39,6 +39,8 @@ export type CanvasNodeData = {
   assetId?: string;
   /** 素材是从本机传进来的，不是模型生成的 */
   uploaded?: boolean;
+  /** 服务端素材来源，供资产管理区区分用户上传与素材库绑定。 */
+  assetSource?: string;
   /** 上传的文件名，摆在素材下面 */
   fileName?: string;
   /** 文本节点生成出来的正文 */
@@ -117,10 +119,12 @@ export type CharacterVoice = {
   src: string;
   origin: "upload" | "generated" | "library";
   /**
-   * 声音的名字（绑定那一刻从素材带过来，BytePlus 的「年龄 - 性别 - 」前缀已去掉）。
-   * 角色卡、素材条上直接显示它，让人一眼知道绑的是哪个音色；老数据没有这个字段，退回显示「声音」。
+   * 声音的名字（绑定时从素材带过来，BytePlus 的年龄、性别前缀已去掉）。
+   * 角色卡和素材条展示它；旧数据没有名字时显示「声音」。
    */
   name?: string;
+  /** 音色音频已被删除时为 true；引用保留但不可再用于试听和生成。 */
+  invalid?: boolean;
 };
 
 /**

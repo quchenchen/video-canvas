@@ -13,6 +13,7 @@ import type { FolderDto, LibraryItemDto } from "@/api/asset-library/type";
 import { LibraryAssetCard } from "@/components/assets/asset-card";
 import { AssetGridSkeleton, AssetMasonry, LoadMoreFooter } from "@/components/assets/asset-grid";
 import { AssetPreview, type AssetPreviewEntry } from "@/components/assets/asset-preview";
+import { AssetDeleteDialog } from "@/components/canvas-editor/character-voice-delete-dialog";
 import { AssetSearch } from "@/components/assets/asset-search";
 import { AssetsToolbar } from "@/components/assets/assets-toolbar";
 import { FolderCard } from "@/components/assets/folder-card";
@@ -21,6 +22,9 @@ import { FolderPickerDialog } from "@/components/assets/folder-picker-dialog";
 import { NewMenu } from "@/components/assets/new-menu";
 import { UploadCard } from "@/components/assets/upload-card";
 import { EnrollDialog } from "@/components/virtual-human/enroll-dialog";
+import { FilingBatchDialog } from "@/components/virtual-human/filing-batch-dialog";
+import { FilingRecords } from "@/components/virtual-human/filing-records";
+import { FILING_BATCH_LIMIT, type FilingBatch } from "@/api/virtual-human/filing-batch";
 import { EmptyMark } from "@/components/home/empty-mark";
 import {
   AlertDialog,
@@ -40,7 +44,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useVirtualHumans } from "@/hooks/use-virtual-humans";
 import { cn } from "@/lib/utils";
 import { moveInLibrary, removeFromLibrary, type LibraryApi } from "@/utils/assets/library-actions";
-import { humanOfAsset } from "@/utils/virtual-human/virtual-human";
+import { filingLabel, humanOfAsset } from "@/utils/virtual-human/virtual-human";
 import type { AssetDto } from "@/api/asset/type";
 
 /** 改资产库用到的接口 */
@@ -82,8 +86,13 @@ export function LibraryView({
   const [moving, setMoving] = useState<LibraryItemDto | null>(null);
   /** 等待确认删除的素材；null 表示确认框关着 */
   const [removing, setRemoving] = useState<LibraryItemDto | null>(null);
+  const [deletingAsset, setDeletingAsset] = useState<LibraryItemDto | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [enrolling, setEnrolling] = useState<AssetDto | null>(null);
+  const [batchPicking, setBatchPicking] = useState(false);
+  const [selected, setSelected] = useState<AssetDto[]>([]);
+  const [batchAssets, setBatchAssets] = useState<AssetDto[] | null>(null);
+  const [batchResult, setBatchResult] = useState<FilingBatch | null>(null);
 
   /** 真人库：哪些图片已经加入（显示角标、不再提供「加入真人库」），管理员没配置虚拟人像库时不提供入口 */
   const humans = useVirtualHumans(true);
@@ -228,6 +237,17 @@ export function LibraryView({
         </nav>
         <div className="ml-auto flex items-center gap-1">
           <AssetSearch value={input} onChange={setInput} placeholder="搜索素材名称" />
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!humans.filingReady}
+            onClick={() => {
+              setBatchPicking(!batchPicking);
+              setSelected([]);
+            }}
+          >
+            {batchPicking ? "取消多选" : "批量备案"}
+          </Button>
           <NewMenu
             canCreateFolder={folder === null}
             onCreateFolder={() => setCreating(true)}
@@ -235,6 +255,27 @@ export function LibraryView({
           />
         </div>
       </AssetsToolbar>
+
+      {batchPicking ? (
+        <div className="bg-background/95 sticky top-0 z-20 mb-3 flex items-center gap-3 border-b py-2">
+          <span className="text-muted-foreground text-sm tabular-nums">
+            已选 {selected.length}/{FILING_BATCH_LIMIT} 张
+          </span>
+          <Button
+            size="sm"
+            disabled={selected.length === 0 || !humans.filingReady}
+            onClick={() => setBatchAssets(selected)}
+          >
+            确认批量备案
+          </Button>
+        </div>
+      ) : (
+        !humans.loading &&
+        !humans.error &&
+        !humans.filingReady && (
+          <p className="text-muted-foreground mb-3 text-xs">暂不能提交备案，请联系管理员。</p>
+        )
+      )}
 
       {state.status === "loading" || foldersPending ? (
         <AssetGridSkeleton />
@@ -280,23 +321,59 @@ export function LibraryView({
                 onRetry={() => uploads.retry(task.id)}
               />
             ))}
-            {items.map((item) => (
-              <LibraryAssetCard
-                key={item.id}
-                item={item}
-                natural
-                onPreview={() => setPreviewId(item.asset.id)}
-                onRename={() => setRenamingItem(item)}
-                onMove={() => setMoving(item)}
-                onRemove={() => setRemoving(item)}
-                humanName={ownerOf.get(item.asset.id)?.name ?? null}
-                onEnroll={
-                  item.asset.kind === "image" && humans.filingReady && !ownerOf.has(item.asset.id)
-                    ? () => setEnrolling(item.asset)
-                    : undefined
-                }
-              />
-            ))}
+            {items.map((item) => {
+              const asset = item.asset;
+              const order = selected.findIndex((entry) => entry.id === asset.id);
+              const human = ownerOf.get(asset.id);
+              const image = human?.images.find((entry) => entry.asset?.id === asset.id);
+              const reason =
+                asset.kind !== "image"
+                  ? "仅支持图片"
+                  : selected.length >= FILING_BATCH_LIMIT
+                    ? "已达单批上限"
+                    : null;
+              return (
+                <LibraryAssetCard
+                  key={item.id}
+                  item={item}
+                  natural
+                  onPreview={() => setPreviewId(item.asset.id)}
+                  onRename={() => setRenamingItem(item)}
+                  onMove={() => setMoving(item)}
+                  onRemove={() => setRemoving(item)}
+                  onDeleteAsset={
+                    asset.kind === "audio" && asset.source === "upload"
+                      ? () => setDeletingAsset(item)
+                      : undefined
+                  }
+                  humanName={human?.name ?? null}
+                  filingLabel={image && filingLabel(image.status, image.phase)}
+                  select={
+                    batchPicking
+                      ? {
+                          selected: order >= 0,
+                          disabled: order < 0 && reason !== null,
+                          reason: order < 0 ? reason : null,
+                          order: order + 1,
+                          onToggle: () =>
+                            setSelected((current) =>
+                              current.some((entry) => entry.id === asset.id)
+                                ? current.filter((entry) => entry.id !== asset.id)
+                                : current.length < FILING_BATCH_LIMIT && asset.kind === "image"
+                                  ? [...current, asset]
+                                  : current,
+                            ),
+                        }
+                      : undefined
+                  }
+                  onEnroll={
+                    item.asset.kind === "image" && humans.filingReady && !ownerOf.has(item.asset.id)
+                      ? () => setEnrolling(item.asset)
+                      : undefined
+                  }
+                />
+              );
+            })}
           </AssetMasonry>
           {items.length === 0 && (
             <p className="text-muted-foreground mt-6 text-center text-[13px]">
@@ -383,6 +460,16 @@ export function LibraryView({
         </AlertDialogContent>
       </AlertDialog>
 
+      <AssetDeleteDialog
+        open={deletingAsset !== null}
+        assetId={deletingAsset?.asset.id ?? ""}
+        voiceName={deletingAsset?.name || deletingAsset?.asset.fileName || "音色"}
+        onClose={() => setDeletingAsset(null)}
+        onDeleted={(assetId) => {
+          list.update((items) => items.filter((item) => item.asset.id !== assetId));
+        }}
+      />
+
       <FolderPickerDialog
         open={moving !== null}
         onOpenChange={(open) => !open && setMoving(null)}
@@ -396,11 +483,33 @@ export function LibraryView({
       <EnrollDialog
         asset={enrolling}
         humans={humans.humans ?? []}
+        channels={humans.filingChannels}
         onClose={() => setEnrolling(null)}
         onDone={(human) => {
           humans.upsert(human);
           toast.success(`已加入「${human.name}」，正在备案`);
         }}
+      />
+      <FilingBatchDialog
+        assets={batchAssets}
+        humans={humans.humans ?? []}
+        channels={humans.filingChannels}
+        onClose={() => setBatchAssets(null)}
+        onAccepted={() => {
+          setSelected([]);
+          setBatchPicking(false);
+          humans.reload();
+        }}
+        onDone={(batch) => {
+          setBatchAssets(null);
+          setBatchResult(batch);
+        }}
+      />
+      <FilingRecords
+        open={batchResult !== null}
+        seed={batchResult}
+        humans={humans}
+        onClose={() => setBatchResult(null)}
       />
 
       <AssetPreview

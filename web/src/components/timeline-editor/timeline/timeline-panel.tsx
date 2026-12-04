@@ -57,7 +57,17 @@ const sameMark = (a: DropMark | null, b: DropMark | null) =>
  * 所有编辑都走 model 的纯函数，成功后 onChange 一次，失败 onError 提示；撤销历史和保存由宿主负责。
  */
 export function TimelinePanel(props: TimelinePanelProps) {
-  const { timeline, host, selectedIds, onSelect, player, readOnly, onChange, onError } = props;
+  const {
+    timeline,
+    host,
+    selectedIds,
+    onSelect,
+    player,
+    readOnly,
+    onChange,
+    onClipDraft,
+    onError,
+  } = props;
   const selectedId = selectedIds.length === 1 ? selectedIds[0] : null;
   const multiSelected = selectedIds.length > 1;
   const selectOne = (id: string | null) => onSelect(id ? [id] : []);
@@ -84,6 +94,7 @@ export function TimelinePanel(props: TimelinePanelProps) {
     pps,
     snapOn,
     onChange,
+    onClipDraft,
     onError,
     onSelect: selectOne,
     timeAt: view.timeAt,

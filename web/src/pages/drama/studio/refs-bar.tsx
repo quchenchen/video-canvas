@@ -59,6 +59,11 @@ function Chip({ view }: { view: RefView }) {
           声音未带入
         </StatusPill>
       )}
+      {view.voice === "invalid" && (
+        <StatusPill tone="destructive" className="h-4 text-[10px]">
+          音色已失效
+        </StatusPill>
+      )}
     </span>
   );
 }

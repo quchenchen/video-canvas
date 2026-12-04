@@ -112,15 +112,22 @@ export function diffCollaborationGraph(
   after: CanvasGraphDto,
 ): CollaborationChange[] {
   const changes: CollaborationChange[] = [];
-  const remaining = new Map(before.nodes.map((node) => [node.id, node]));
-  for (const node of after.nodes) {
-    const previous = remaining.get(node.id);
-    if (previous) remaining.delete(node.id);
-  }
-  for (const node of remaining.values())
-    changes.push({ kind: collaborationKind(node), id: node.id, action: "delete" });
-  const previousNodes = new Map(before.nodes.map((node) => [node.id, node]));
-  for (const node of after.nodes) {
+  if (before.nodes !== after.nodes) diffCollaborationNodes(before.nodes, after.nodes, changes);
+  diffCollaborationEdges(before.edges, after.edges, changes);
+  return changes;
+}
+
+function diffCollaborationNodes(
+  before: GraphNode[],
+  after: GraphNode[],
+  changes: CollaborationChange[],
+) {
+  const previousNodes = new Map(before.map((node) => [node.id, node]));
+  const currentIds = new Set(after.map((node) => node.id));
+  for (const node of before)
+    if (!currentIds.has(node.id))
+      changes.push({ kind: collaborationKind(node), id: node.id, action: "delete" });
+  for (const node of after) {
     const previous = previousNodes.get(node.id);
     if (previous === node) continue;
     const kind = collaborationKind(node);
@@ -131,8 +138,6 @@ export function diffCollaborationGraph(
     const fields = changedNodeFields(previous, node);
     if (Object.keys(fields).length > 0) changes.push({ kind, id: node.id, fields });
   }
-  diffCollaborationEdges(before.edges, after.edges, changes);
-  return changes;
 }
 
 function changedNodeFields(before: GraphNode, after: GraphNode) {
@@ -151,12 +156,17 @@ function changedNodeFields(before: GraphNode, after: GraphNode) {
     }
   }
   for (const field of editableFields(after)) {
+    if (field === "position") {
+      if (before.position.x !== after.position.x || before.position.y !== after.position.y)
+        fields.position = after.position;
+      continue;
+    }
     if (
-      field === "data.params" &&
+      (field === "data.params" || field === referenceField) &&
       before.type === "canvas" &&
       after.type === "canvas" &&
       before.data.params === after.data.params &&
-      before.data.paramAssets === after.data.paramAssets
+      (field === referenceField || before.data.paramAssets === after.data.paramAssets)
     )
       continue;
     const [previous, next] =

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -26,6 +27,7 @@ import (
 	"video-canvas/internal/pkg/idcodec"
 	"video-canvas/internal/pkg/ws"
 	"video-canvas/internal/repository"
+	agentsvc "video-canvas/internal/service/agent"
 )
 
 func TestRealCLICollaborationConcurrent(t *testing.T) {
@@ -48,7 +50,77 @@ func TestRealCLICollaborationConcurrent(t *testing.T) {
 	t.Run("progress", func(t *testing.T) { verifyRealCLIProgress(t, cli, false) })
 	t.Run("progress-large-version", func(t *testing.T) { verifyRealCLIProgress(t, cli, true) })
 	t.Run("same-storyboard", func(t *testing.T) { verifyRealCLIStoryboard(t, cli) })
+	t.Run("web-cli-agent", func(t *testing.T) { verifyWebCLIAgentConflict(t, cli) })
 	t.Run("lost-response-failover", func(t *testing.T) { verifyRealCLIFailover(t, cli) })
+}
+
+func verifyWebCLIAgentConflict(t *testing.T, bin string) {
+	t.Helper()
+	clients, db, repo, project, owner := canvasLoadSetup(t, "long-prompt", nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if err := db.AutoMigrate(&model.AgentMutation{}, &model.AgentCanvasRead{}); err != nil {
+		t.Fatal(err)
+	}
+	var agentUser model.User
+	if err := db.Where("username = ?", "load-member-2").Take(&agentUser).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.NewCanvasShareRepository(db).SetGenerationPermission(ctx, owner, project.ID, agentUser.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	svc := agentsvc.NewAgentCanvasService(repository.NewAgentRepository(db), nil)
+	run := &model.AgentRun{ID: 101, UserID: agentUser.ID, CanvasID: project.ID, CollaborationEpoch: project.CollaborationEpoch}
+	if _, err := svc.ReadDetail(ctx, run, []string{"node-0"}); err != nil {
+		t.Fatal(err)
+	}
+	cli := newRealCLI(t, bin, clients[1])
+	code := idcodec.Encode(project.ID)
+	plan := prepareCLIMovePlan(ctx, t, cli, code)
+	confirmWeb := make(chan error, 1)
+	webWrites := fmt.Appendf(nil, `{"opId":"web-long-prompt","epoch":%d,"baseRevision":%d,"changes":[{"kind":"node","id":"node-0","fields":{"data.prompt":"中文长提示词中的新稿"}}]}`, project.CollaborationEpoch, project.Revision)
+	go func() {
+		var receipt repository.CanvasCollaborationCommit
+		err := clients[0].request(http.MethodPost, clients[0].base+"/ops", webWrites, &receipt)
+		if err == nil && (len(receipt.Changes) != 1 || len(receipt.Conflicts) != 0) {
+			err = fmt.Errorf("网页写入未确认: %+v", receipt)
+		}
+		confirmWeb <- err
+	}()
+	output, cliErr := cli.command(ctx, "canvas", "apply", code, "--plan", plan, "--json").CombinedOutput()
+	if webErr := <-confirmWeb; webErr != nil || cliErr != nil || !bytes.Contains(output, []byte(`"ok":true`)) {
+		t.Fatalf("网页和 CLI 应分别确认: 网页 %v, CLI %v %s", webErr, cliErr, output)
+	}
+	if _, err := svc.ApplyOps(ctx, run, "agent-stale", []byte(`[{"op":"update_node","id":"node-0","prompt":"小镜的旧计划"}]`)); err == nil || !strings.Contains(err.Error(), "data.prompt") {
+		t.Fatalf("小镜应返回同字段冲突: %v", err)
+	}
+	replay, err := repo.Replay(ctx, owner, project.ID, project.CollaborationEpoch, project.Revision, 10)
+	if err != nil || len(replay.Events) != 2 || replay.Cursor != project.Revision+2 {
+		t.Fatalf("同一画布应只记录网页提示词和 CLI 移动: %+v %v", replay, err)
+	}
+	confirmedFields := map[string]json.RawMessage{}
+	for _, event := range replay.Events {
+		for _, change := range event.Changes {
+			if change.ID == "node-0" {
+				maps.Copy(confirmedFields, change.Fields)
+			}
+		}
+	}
+	if !jsonEqual(confirmedFields["position"], `{"x":42,"y":9}`) || !jsonEqual(confirmedFields["data.prompt"], `"中文长提示词中的新稿"`) {
+		t.Fatalf("CLI 位移与网页新稿应同时保留: %+v", confirmedFields)
+	}
+}
+
+func prepareCLIMovePlan(ctx context.Context, t *testing.T, cli realCLI, code string) string {
+	t.Helper()
+	file, plan := filepath.Join(cli.home, "move.json"), filepath.Join(cli.home, "move-plan.json")
+	if err := os.WriteFile(file, []byte(`{"changes":[{"kind":"node","id":"node-0","fields":{"position":{"x":42,"y":9}}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := cli.command(ctx, "canvas", "plan", code, "--input", file, "-o", plan, "--json").CombinedOutput(); err != nil {
+		t.Fatalf("CLI 应基于初始版本保存计划: %v %s", err, output)
+	}
+	return plan
 }
 
 func verifyRealCLIFailover(t *testing.T, bin string) {

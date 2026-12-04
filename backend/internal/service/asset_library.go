@@ -332,6 +332,9 @@ func (s *AssetLibraryService) AddItem(ctx context.Context, userID, assetID, fold
 	// 4. 新建归属；并发下另一个请求先插入时撞唯一索引，同样按幂等返回已存在的那条
 	it := &model.AssetLibraryItem{UserID: userID, AssetID: assetID, FolderID: folderPtr(folderID), Name: name}
 	if err := s.items.Create(ctx, it); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, false, errcode.ErrAssetNotFound
+		}
 		if !errors.Is(err, repository.ErrDuplicate) {
 			return nil, false, err
 		}

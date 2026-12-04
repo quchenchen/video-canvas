@@ -41,13 +41,18 @@ func (s *DramaService) callDrama(ctx context.Context, j *model.DramaJob, snap *p
 		}
 		invalid = bad
 	}
+	// 只把超字数哨兵挂到最终错误上供拆批判断；其余原因沿用原错误，避免日志文案重复
+	var cause error
+	if errors.Is(invalid, drama.ErrDraftTooLong) {
+		cause = drama.ErrDraftTooLong
+	}
 	if setting := jobConfig(j).promptFor(j.Step, step); setting.Source != "" && setting.Source != "builtin" {
 		if setting.Source == "preset" {
-			return nil, 0, errcode.ErrDramaCustomPrompt.WithMsg("所选内置提示词导致输出不合格（" + DramaPromptStepLabel(dramaStepGroup(step)) + "）")
+			return nil, 0, withCause(errcode.ErrDramaCustomPrompt.WithMsg("所选内置提示词导致输出不合格（"+DramaPromptStepLabel(dramaStepGroup(step))+"）"), cause, "")
 		}
-		return nil, 0, errcode.ErrDramaCustomPrompt.WithMsg("自定义提示词或技能导致输出不合格（" + dramaStepGroup(step) + "）")
+		return nil, 0, withCause(errcode.ErrDramaCustomPrompt.WithMsg("自定义提示词或技能导致输出不合格（"+dramaStepGroup(step)+"）"), cause, "")
 	}
-	return nil, 0, errcode.ErrDramaOutputInvalid
+	return nil, 0, withCause(errcode.ErrDramaOutputInvalid, cause, "")
 }
 
 // dramaAttempt 是 callDrama 的一次尝试：拼提示词、调模型、解码并校验。输出不合格时返回 invalid（调用方带着原因重写），
@@ -266,6 +271,11 @@ func outputTruncated(err error) bool {
 // contentFiltered 判断错误是不是上游安全过滤截断了输出。
 func contentFiltered(err error) bool {
 	return err != nil && dramaErrorType(err) == "content_filter"
+}
+
+// outputTooLong 判断错误是不是创作稿超过字数上限：和截断一样，拆小批次后每批都能写出。
+func outputTooLong(err error) bool {
+	return errors.Is(err, drama.ErrDraftTooLong)
 }
 
 // dramaRetryAssets 从最近同范围任务恢复还没写提示词的新建节点，不扩展到旧资产。

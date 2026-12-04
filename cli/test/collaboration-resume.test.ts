@@ -30,6 +30,12 @@ test("计划内删除镜头也必须交互确认", async (context) => {
   assert.equal(applied.code, 2, applied.stdout);
   assert.match(JSON.parse(applied.stdout).error.message, /必须先由人确认/);
   assert.equal(site.requests.filter(({ method }) => method === "POST").length, 0);
+  assert.deepEqual(
+    site.requests
+      .filter(({ path }) => path.endsWith("/collaboration"))
+      .map(({ query }) => query.get("view")),
+    ["metadata", "metadata"],
+  );
 });
 
 test("计划保留观察版本，未知结果用原载荷和操作编号恢复", async (context) => {

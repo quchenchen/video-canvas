@@ -60,7 +60,28 @@ func New(opts Options) *Client {
 	if now == nil {
 		now = time.Now
 	}
-	return &Client{http: outbound.Client("filing.ark", nil), endpoint: opts.Endpoint, now: now}
+	httpClient := outbound.Client("filing.ark", nil)
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{http: httpClient, endpoint: opts.Endpoint, now: now}
+}
+
+// CreateAssetGroup 创建 AIGC 素材组，组 ID 由方舟生成。
+func (c *Client) CreateAssetGroup(ctx context.Context, t provider.FilingTarget) (string, error) {
+	body := map[string]any{
+		"Name":        "video-canvas-" + t.ChannelKey,
+		"Description": "video-canvas 虚拟人像库备案素材组",
+		"GroupType":   "AIGC",
+		"ProjectName": projectName(t),
+	}
+	resp, err := c.call(ctx, t, "CreateAssetGroup", body)
+	if err != nil {
+		return "", err
+	}
+	id := stringField(resp, "Id")
+	if id == "" {
+		return "", &provider.FilingError{Action: "CreateAssetGroup", Code: "MissingGroupId", RequestID: requestID(resp), Uncertain: true}
+	}
+	return id, nil
 }
 
 // CreateAsset 把一张图片上传到素材组（异步审核），返回方舟素材 ID。imageURL 必须是方舟能从公网拉到的地址。
@@ -74,7 +95,7 @@ func (c *Client) CreateAsset(ctx context.Context, t provider.FilingTarget, image
 	}
 	id := stringField(resp, "Id")
 	if id == "" {
-		return "", fmt.Errorf("方舟 CreateAsset 响应缺少 Id")
+		return "", &provider.FilingError{Action: "CreateAsset", Code: "MissingAssetId", RequestID: requestID(resp), Uncertain: true}
 	}
 	return id, nil
 }
@@ -82,18 +103,29 @@ func (c *Client) CreateAsset(ctx context.Context, t provider.FilingTarget, image
 // GetAsset 查询素材的审核状态，返回 provider.FilingAsset*：Active → active；Failed / Error / Canceled / Expired → failed
 // （与 PR #80 实测时认的失败状态一致，免得出了结果还一直轮询）；其余按审核中。
 func (c *Client) GetAsset(ctx context.Context, t provider.FilingTarget, assetID string) (string, error) {
+	detail, err := c.GetAssetDetail(ctx, t, assetID)
+	return detail.Status, err
+}
+
+// GetAssetDetail 返回素材处理状态及方舟提供的错误码。
+func (c *Client) GetAssetDetail(ctx context.Context, t provider.FilingTarget, assetID string) (provider.FilingAssetDetail, error) {
 	resp, err := c.call(ctx, t, "GetAsset", map[string]any{"Id": assetID, "ProjectName": projectName(t)})
 	if err != nil {
-		return "", err
+		return provider.FilingAssetDetail{}, err
 	}
+	detail := provider.FilingAssetDetail{RequestID: requestID(resp)}
 	switch strings.ToLower(stringField(resp, "Status")) {
 	case "active":
-		return provider.FilingAssetActive, nil
+		detail.Status = provider.FilingAssetActive
 	case "failed", "error", "canceled", "cancelled", "expired":
-		return provider.FilingAssetFailed, nil
+		detail.Status = provider.FilingAssetFailed
+		result, _ := resp["Result"].(map[string]any)
+		failure, _ := result["Error"].(map[string]any)
+		detail.Code = safeField(failure["Code"])
 	default:
-		return provider.FilingAssetProcessing, nil
+		detail.Status = provider.FilingAssetProcessing
 	}
+	return detail, nil
 }
 
 // DeleteAsset 从素材组删除素材，删除不可恢复。
@@ -107,13 +139,13 @@ func projectName(t provider.FilingTarget) string {
 	if strings.TrimSpace(t.ProjectName) == "" {
 		return "default"
 	}
-	return t.ProjectName
+	return strings.TrimSpace(t.ProjectName)
 }
 
 // call 发一次带 V4 签名的 POST 请求，返回解析后的 JSON；HTTP 非 200 或 ResponseMetadata.Error 都转成错误。
 // 错误里只带上游的错误码和截断后的提示，不带请求内容。
 func (c *Client) call(ctx context.Context, t provider.FilingTarget, action string, body map[string]any) (map[string]any, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := context.WithTimeout(outbound.WithPrivateURL(ctx), callTimeout)
 	defer cancel()
 
 	site := SiteFor(t.BaseURL)
@@ -135,40 +167,32 @@ func (c *Client) call(ctx context.Context, t provider.FilingTarget, action strin
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("方舟 %s 请求失败: %w", action, err)
+		return nil, &provider.FilingError{Action: action, Code: "TransportFailure", Uncertain: true}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return nil, fmt.Errorf("读取方舟 %s 响应失败: %w", action, err)
+		return nil, &provider.FilingError{Action: action, Code: "ReadFailure", HTTP: resp.StatusCode, Uncertain: true}
 	}
 	var obj map[string]any
 	jsonErr := json.Unmarshal(data, &obj)
-	if code, msg := upstreamError(obj); code != "" {
-		return nil, fmt.Errorf("方舟 %s 返回错误 %s: %s", action, code, truncate(msg, 200))
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("方舟 %s 返回 HTTP %d", action, resp.StatusCode)
-	}
-	if jsonErr != nil {
-		return nil, fmt.Errorf("方舟 %s 响应不是合法 JSON: %w", action, jsonErr)
+	if code := upstreamError(obj); code != "" || resp.StatusCode != http.StatusOK || jsonErr != nil {
+		return nil, filingResponseError(action, resp, obj, code)
 	}
 	return obj, nil
 }
 
 // upstreamError 取 ResponseMetadata.Error 的错误码与提示，没有错误返回空串。
-func upstreamError(obj map[string]any) (code, msg string) {
+func upstreamError(obj map[string]any) string {
 	meta, _ := obj["ResponseMetadata"].(map[string]any)
 	e, _ := meta["Error"].(map[string]any)
 	if e == nil {
-		return "", ""
+		return ""
 	}
-	code, _ = e["Code"].(string)
-	msg, _ = e["Message"].(string)
-	if code == "" {
-		code = "Unknown"
+	if code := safeField(e["Code"]); code != "" {
+		return code
 	}
-	return code, msg
+	return "UnknownUpstreamError"
 }
 
 // sign 生成 V4 签名需要的请求头。签名的规范化 query 和 URL 里的编码一致（url.Values.Encode：键排序、空格转 +）。
@@ -240,14 +264,5 @@ func stringField(resp map[string]any, field string) string {
 		}
 	}
 	s, _ := resp[field].(string)
-	return s
-}
-
-// truncate 压掉多余空白并截断到 limit 个字节以内。
-func truncate(s string, limit int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > limit {
-		return s[:limit] + "…"
-	}
 	return s
 }

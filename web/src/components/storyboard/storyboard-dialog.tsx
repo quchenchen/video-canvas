@@ -119,6 +119,7 @@ export function StoryboardDialog({
   open,
   focusShotId,
   onOpenChange,
+  draftScope,
 }: {
   id: string;
   label: string;
@@ -127,6 +128,7 @@ export function StoryboardDialog({
   /** 打开时要聚焦画面描述的那一行 */
   focusShotId: string | null;
   onOpenChange: (open: boolean) => void;
+  draftScope?: string;
 }) {
   const { getNode, updateNodeData } = useReactFlow<CanvasNode>();
   const KindIcon = NODE_META.get("storyboard")?.icon;
@@ -169,7 +171,9 @@ export function StoryboardDialog({
   /** 以节点上最新的分镜表为底改一笔：行的回调引用不变，也不会拿到旧数据 */
   const commit = useCallback(
     (fn: (board: NodeStoryboard) => NodeStoryboard) => {
-      const current = getNode(id)?.data.storyboard ?? emptyStoryboard();
+      const node = getNode(id);
+      if (node?.data.kind !== "storyboard") return;
+      const current = node.data.storyboard ?? emptyStoryboard();
       const next = fn(current);
       if (next !== current) updateNodeData(id, { storyboard: next });
     },
@@ -349,6 +353,7 @@ export function StoryboardDialog({
                       highlight={highlights?.has(shot.id)}
                       uploading={uploads[shot.id]}
                       actions={actions}
+                      draftScope={draftScope}
                     />
                   ))}
                 </Reorder.Group>

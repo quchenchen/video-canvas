@@ -9,6 +9,7 @@ import type { CollaborationBatch, CollaborationResult } from "@/api/canvas/colla
 import type { CanvasGraphDto } from "@/api/canvas/type";
 import {
   applyCollaborationChanges,
+  canonicalStructuredValue,
   collaborationFieldValue,
   collaborationPreviewChanges,
   diffCollaborationGraph,
@@ -25,6 +26,11 @@ export type PendingEdit = {
   rejected?: boolean;
   origins?: Record<string, Record<string, unknown>>;
   conflict?: CollaborationResult["conflicts"];
+};
+
+export type ConflictReview = PendingEdit & {
+  reviewRevision: CanvasVersion;
+  draftValues?: Record<string, Record<string, unknown>>;
 };
 
 /** 拖动起点和提交边界，在整个手势内保持固定。 */
@@ -48,6 +54,21 @@ export type CollaborationTextOrigin = {
 
 const draftLifetime = 24 * 60 * 60 * 1000;
 const draftRetention = 7 * draftLifetime;
+const generationFields = new Set([
+  "data.prompt",
+  "data.model",
+  "data.params",
+  "data.manualReferences",
+  "data.character",
+  "data.generationInput",
+]);
+const referenceInputFields = new Set([
+  "data.text",
+  "data.assetId",
+  "data.activeOutputId",
+  "data.character",
+  "data.status",
+]);
 
 /** 草稿按当前标签页、账号、画布和协作代数隔离。 */
 export function canvasCollaborationDraftKey(
@@ -56,6 +77,42 @@ export function canvasCollaborationDraftKey(
   epoch: CanvasVersion,
 ) {
   return JSON.stringify(["canvas-collaboration", account, id, epoch]);
+}
+
+export type CollaborationTextDraft = { base: string; text: string; review: boolean };
+
+export function readCollaborationTextDraft(key?: string): CollaborationTextDraft | null {
+  if (!key) return null;
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    if (
+      typeof draft?.base === "string" &&
+      typeof draft.text === "string" &&
+      draft.expires > Date.now()
+    )
+      return { base: draft.base, text: draft.text, review: true };
+    sessionStorage.removeItem(key);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function writeCollaborationTextDraft(
+  key: string | undefined,
+  draft: CollaborationTextDraft | null,
+) {
+  if (!key) return;
+  try {
+    if (draft && draft.base !== draft.text) {
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({ ...draft, expires: Date.now() + draftRetention }),
+      );
+    } else sessionStorage.removeItem(key);
+  } catch {
+    return;
+  }
 }
 
 /** 只清理当前账号在同一画布上的失效草稿。 */
@@ -69,7 +126,12 @@ export function pruneCanvasCollaborationDrafts(
   try {
     for (let index = sessionStorage.length - 1; index >= 0; index--) {
       const key = sessionStorage.key(index);
-      if (key?.startsWith(prefix) && key !== retained) sessionStorage.removeItem(key);
+      if (
+        key?.startsWith(prefix) &&
+        key !== retained &&
+        !(retained && key.startsWith(`${retained}:`))
+      )
+        sessionStorage.removeItem(key);
     }
   } catch {
     return;
@@ -83,9 +145,10 @@ export class CanvasCollaborationSession {
   revision: CanvasVersion;
   private pending: PendingEdit[] = [];
   private pendingUndo: { opId: string; createdAt: number; redo?: boolean } | null = null;
-  private generationReceipts = new WeakMap<PendingEdit, CanvasVersion>();
   private localPreviews = new WeakMap<PendingEdit, CollaborationChange[]>();
   private localCreations = new Map<string, CanvasVersion>();
+  private reviewHistoryStart: CanvasVersion;
+  private reviewChanges = new Map<string, Map<string, CanvasVersion>>();
   private optimisticCache: CanvasGraphDto | null = null;
   private optimisticCacheVersion = 0;
   private optimisticCacheBuiltVersion = -1;
@@ -94,6 +157,7 @@ export class CanvasCollaborationSession {
     this.epoch = epoch;
     this.revision = revision;
     this.confirmed = graph;
+    this.reviewHistoryStart = revision;
   }
 
   get optimistic() {
@@ -121,12 +185,156 @@ export class CanvasCollaborationSession {
     return this.pending.filter((edit) => paused.has(edit.batch.opId));
   }
 
+  get reviewConflicts(): ConflictReview[] {
+    const nodes = new Map(this.confirmed.nodes.map((node) => [node.id, node]));
+    return this.conflicts
+      .filter((edit) => edit.expired || edit.rejected || edit.conflict?.length)
+      .map((edit) => {
+        const draftValues: NonNullable<ConflictReview["draftValues"]> = {};
+        const conflict = edit.conflict?.map((item) => {
+          if (!item.field || !nodes.has(item.id)) return item;
+          if (item.field === "data.prompt") {
+            (draftValues[item.id] ??= {})[item.field] = this.promptValue(item.id);
+          }
+          return { ...item, value: collaborationFieldValue(nodes.get(item.id)!, item.field) };
+        });
+        return { ...edit, conflict, draftValues, reviewRevision: this.revision };
+      });
+  }
+
   get unsaved() {
     return this.pending.length > 0;
   }
 
   get pendingCount() {
     return this.pending.length + Number(this.pendingUndo !== null);
+  }
+
+  hasPendingField(id: string, field: string) {
+    return this.pending.some(({ batch }) =>
+      batch.changes.some(
+        (change) =>
+          change.id === id && change.kind === "node" && Object.hasOwn(change.fields ?? {}, field),
+      ),
+    );
+  }
+
+  hasPendingGenerationInputs(id: string) {
+    const edges = [...this.confirmed.edges, ...this.optimistic.edges].filter(
+      (edge) => edge.target === id,
+    );
+    const sources = new Set(edges.map((edge) => edge.source));
+    const edgeIds = new Set(edges.map((edge) => edge.id));
+    return this.pending.some(({ batch }) =>
+      batch.changes.some((change) => {
+        if (change.kind === "edge") return edgeIds.has(change.id) || change.value?.target === id;
+        const fields =
+          change.id === id
+            ? generationFields
+            : sources.has(change.id)
+              ? referenceInputFields
+              : null;
+        return (
+          fields !== null &&
+          (Boolean(change.action) ||
+            Object.keys(change.fields ?? {}).some((field) => fields.has(field)))
+        );
+      }),
+    );
+  }
+
+  generationInputsSignature(id: string) {
+    const graph = this.optimistic;
+    const target = graph.nodes.find((node) => node.id === id);
+    if (!target || target.type !== "canvas") return null;
+    const incoming = graph.edges.filter((edge) => edge.target === id);
+    const sources = new Set(incoming.map((edge) => edge.source));
+    return JSON.stringify(
+      canonicalStructuredValue({
+        target: [
+          target.data.kind,
+          this.promptValue(id),
+          ...[...generationFields]
+            .filter((field) => field !== "data.prompt" && field !== "data.generationInput")
+            .map((field) => collaborationFieldValue(target, field)),
+        ],
+        connections: incoming.map(({ id, source, sourceHandle, targetHandle }) => [
+          id,
+          source,
+          sourceHandle ?? null,
+          targetHandle ?? null,
+        ]),
+        sources: graph.nodes
+          .flatMap((node) =>
+            node.type === "canvas" && sources.has(node.id)
+              ? [
+                  [
+                    node.id,
+                    node.data.kind,
+                    ...[...referenceInputFields].map((field) =>
+                      collaborationFieldValue(node, field),
+                    ),
+                  ],
+                ]
+              : [],
+          )
+          .sort(([first], [second]) => String(first).localeCompare(String(second))),
+      }),
+    );
+  }
+
+  promptValue(id: string): string | undefined {
+    const node = this.optimistic.nodes.find((candidate) => candidate.id === id);
+    if (!node || node.type !== "canvas") return undefined;
+    for (const edit of this.pending.toReversed()) {
+      const value = edit.batch.changes.find((change) => change.id === id)?.fields?.["data.prompt"];
+      if (typeof value === "string") return value;
+    }
+    const value = collaborationFieldValue(node, "data.prompt");
+    return typeof value === "string" ? value : "";
+  }
+
+  stagePrompt(id: string, value: string, revision: CanvasVersion, origin: string): boolean {
+    const current = this.promptValue(id);
+    if (current === undefined || current === value) return false;
+    const latest = this.pending.findLast((edit) =>
+      edit.batch.changes.some(
+        (change) =>
+          change.id === id &&
+          change.kind === "node" &&
+          (change.action || Object.hasOwn(change.fields ?? {}, "data.prompt")),
+      ),
+    );
+    const existing = latest?.batch.changes[0];
+    if (
+      latest &&
+      !latest.sent &&
+      !latest.conflict &&
+      !latest.rejected &&
+      !latest.expired &&
+      latest.batch.changes.length === 1 &&
+      existing?.fields &&
+      Object.keys(existing.fields).length === 1 &&
+      Object.hasOwn(existing.fields, "data.prompt")
+    ) {
+      existing.fields["data.prompt"] = value;
+      this.localPreviews.delete(latest);
+      this.invalidateOptimistic();
+    } else {
+      this.enqueue(
+        [
+          {
+            kind: "node",
+            id,
+            fields: { "data.prompt": value },
+            fieldBases: { "data.prompt": revision },
+          },
+        ],
+        { [id]: { "data.prompt": origin } },
+        revision,
+      );
+    }
+    return true;
   }
 
   get undoId() {
@@ -232,21 +440,18 @@ export class CanvasCollaborationSession {
     if (this.pending.length !== previousLength) this.invalidateOptimistic();
   }
 
-  confirmGeneration(id: string, model: string, input: Record<string, unknown>) {
-    const edit: PendingEdit = {
-      batch: {
-        opId: crypto.randomUUID(),
-        epoch: this.epoch,
-        baseRevision: this.revision,
-        changes: [{ kind: "node", id, fields: { "data.generationInput": { model, input } } }],
-      },
-      createdAt: Date.now(),
-      dependencies: [],
-      sent: false,
+  createGenerationBatch(
+    id: string,
+    model: string,
+    input: Record<string, unknown>,
+  ): CollaborationBatch {
+    return {
+      opId: crypto.randomUUID(),
+      epoch: this.epoch,
+      baseRevision: this.revision,
+      guardGenerationInputs: true,
+      changes: [{ kind: "node", id, fields: { "data.generationInput": { model, input } } }],
     };
-    this.pending.push(edit);
-    this.invalidateOptimistic();
-    return () => this.generationReceipts.get(edit) ?? null;
   }
 
   capture(
@@ -296,6 +501,19 @@ export class CanvasCollaborationSession {
           return [change.id, values];
         }),
     );
+    const afterNodes = new Map(after.nodes.map((node) => [node.id, node]));
+    for (const batch of isolatePromptChanges(changes)) {
+      this.enqueue(batch, origins, baseRevision, collaborationPreviewChanges(batch, afterNodes));
+    }
+    return true;
+  }
+
+  private enqueue(
+    changes: CollaborationChange[],
+    origins: NonNullable<PendingEdit["origins"]>,
+    baseRevision: CanvasVersion,
+    preview?: CollaborationChange[],
+  ) {
     const dependencies = this.pending.filter((edit) =>
       edit.batch.changes.some((earlier) => changes.some((later) => dependsOn(later, earlier))),
     );
@@ -304,15 +522,20 @@ export class CanvasCollaborationSession {
       createdAt: Date.now(),
       dependencies: dependencies.map((edit) => edit.batch.opId),
       sent: false,
-      origins,
+      origins: Object.fromEntries(
+        changes
+          .filter(({ fields }) => fields)
+          .map(({ id, fields }) => [
+            id,
+            Object.fromEntries(
+              Object.keys(fields ?? {}).map((field) => [field, origins[id]?.[field]]),
+            ),
+          ]),
+      ),
     };
-    this.localPreviews.set(
-      pending,
-      collaborationPreviewChanges(changes, new Map(after.nodes.map((node) => [node.id, node]))),
-    );
+    if (preview) this.localPreviews.set(pending, preview);
     this.pending.push(pending);
     this.invalidateOptimistic();
-    return true;
   }
 
   next() {
@@ -355,6 +578,7 @@ export class CanvasCollaborationSession {
     ) {
       const local = this.pending.find((edit) => edit.batch.opId === result.opId);
       for (const change of result.changes ?? []) {
+        this.trackReviewChange(change, result.revision);
         if (change.kind === "edge" || !change.action) continue;
         this.localCreations.delete(change.id);
         if (
@@ -378,20 +602,29 @@ export class CanvasCollaborationSession {
   replace(revision: CanvasVersion, graph: CanvasGraphDto) {
     if (compareCanvasVersions(revision, this.revision) < 0) return;
     this.localCreations.clear();
+    this.reviewHistoryStart = revision;
+    this.reviewChanges.clear();
     this.revision = revision;
     this.confirmed = { ...graph, viewport: this.confirmed.viewport };
     this.invalidateOptimistic();
   }
 
-  resolve(opId: string, applyDraft: boolean) {
+  resolve(opId: string, applyDraft: boolean, reviewRevision?: CanvasVersion) {
     const paused = new Set([opId]);
     for (const edit of this.pending) {
       if (edit.dependencies.some((id) => paused.has(id))) paused.add(edit.batch.opId);
     }
     const removed = this.pending.filter((edit) => paused.has(edit.batch.opId));
+    if (!removed.some((edit) => edit.batch.opId === opId)) return false;
+    if (
+      applyDraft &&
+      reviewRevision !== undefined &&
+      !this.isReviewCurrent(removed, reviewRevision)
+    )
+      return false;
     this.pending = this.pending.filter((edit) => !paused.has(edit.batch.opId));
     this.invalidateOptimistic();
-    if (!applyDraft) return;
+    if (!applyDraft) return true;
     const before = this.optimistic;
     const after = removed.reduce(
       (graph, edit) =>
@@ -403,13 +636,50 @@ export class CanvasCollaborationSession {
         ),
       before,
     );
-    this.capture(before, after);
+    this.capture(before, after, undefined, undefined, reviewRevision);
+    return true;
+  }
+
+  private trackReviewChange(change: CollaborationChange, revision: CanvasVersion) {
+    if (this.reviewChanges.size >= 5_000) {
+      this.reviewHistoryStart = revision;
+      this.reviewChanges.clear();
+    }
+    const key = `${change.kind}:${change.id}`;
+    if (change.action) {
+      this.reviewChanges.set(key, new Map([["$identity", revision]]));
+      return;
+    }
+    const versions = this.reviewChanges.get(key) ?? new Map<string, CanvasVersion>();
+    for (const field of Object.keys(change.fields ?? {})) versions.set(field, revision);
+    this.reviewChanges.set(key, versions);
+  }
+
+  private isReviewCurrent(edits: PendingEdit[], revision: CanvasVersion) {
+    if (
+      compareCanvasVersions(revision, this.reviewHistoryStart) < 0 ||
+      compareCanvasVersions(revision, this.revision) > 0
+    )
+      return false;
+    return edits.every(({ batch }) =>
+      batch.changes.every((change) => {
+        const versions = this.reviewChanges.get(`${change.kind}:${change.id}`);
+        if (!versions) return true;
+        const fields = change.action
+          ? versions.keys()
+          : ["$identity", ...Object.keys(change.fields ?? {})];
+        for (const field of fields) {
+          const changedAt = versions.get(field);
+          if (changedAt !== undefined && compareCanvasVersions(changedAt, revision) > 0)
+            return false;
+        }
+        return true;
+      }),
+    );
   }
 
   private acknowledge({ opId, revision, changes = [] }: CollaborationResult) {
-    const accepted = this.pending.find((edit) => edit.batch.opId === opId);
-    if (accepted?.batch.changes[0]?.fields?.["data.generationInput"])
-      this.generationReceipts.set(accepted, revision);
+    if (!this.pending.some((edit) => edit.batch.opId === opId)) return;
     this.pending = this.pending.filter((edit) => edit.batch.opId !== opId);
     this.invalidateOptimistic();
     for (const edit of this.pending) {
@@ -447,6 +717,36 @@ export class CanvasCollaborationSession {
     }
     return paused;
   }
+}
+
+function isolatePromptChanges(changes: CollaborationChange[]): CollaborationChange[][] {
+  const rest: CollaborationChange[] = [];
+  const prompts: CollaborationChange[][] = [];
+  for (const change of changes) {
+    if (
+      !change.fields ||
+      !Object.hasOwn(change.fields, "data.prompt") ||
+      Object.hasOwn(change.fields, "data.model") ||
+      Object.hasOwn(change.fields, "data.params") ||
+      Object.hasOwn(change.fields, "data.manualReferences")
+    ) {
+      rest.push(change);
+      continue;
+    }
+    const { "data.prompt": prompt, ...fields } = change.fields;
+    const { "data.prompt": base, ...bases } = change.fieldBases ?? {};
+    prompts.push([
+      {
+        kind: change.kind,
+        id: change.id,
+        fields: { "data.prompt": prompt },
+        ...(base === undefined ? {} : { fieldBases: { "data.prompt": base } }),
+      },
+    ]);
+    if (Object.keys(fields).length)
+      rest.push({ ...change, fields, fieldBases: Object.keys(bases).length ? bases : undefined });
+  }
+  return rest.length ? [...prompts, rest] : prompts;
 }
 
 function hasEquivalentConflictingEdge(

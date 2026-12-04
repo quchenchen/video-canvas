@@ -1,7 +1,9 @@
-import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
 import { useEffect } from "react";
 
 import { installDom, type DomEnv } from "@/tests/helpers/dom";
+import service from "@/utils/requests/service";
+import type { CanvasGraphDto } from "@/api/canvas/type";
 import type { useDramaAssets as HookType } from "@/hooks/use-drama-assets";
 import type { publishCanvasPatch as PublishType } from "@/utils/agent/patch-bus";
 import { trackPendingSave } from "@/utils/canvas/pending-save";
@@ -10,6 +12,7 @@ import { trackPendingSave } from "@/utils/canvas/pending-save";
 
 let reads = 0;
 let boardSrc: string | null = null;
+let extraNodes: CanvasGraphDto["nodes"] = [];
 // bun 的 mock.module 对整个测试进程生效：带上真模块的其他导出，只换 getCanvas，别的测试文件不受影响
 const realCanvasApi = { ...(await import("@/api/canvas")) };
 mock.module("@/api/canvas", () => ({
@@ -19,6 +22,7 @@ mock.module("@/api/canvas", () => ({
     return {
       graph: {
         nodes: [
+          ...extraNodes,
           {
             id: "b1",
             type: "canvas",
@@ -46,6 +50,84 @@ beforeAll(async () => {
   publishCanvasPatch = (await import("@/utils/agent/patch-bus")).publishCanvasPatch;
 });
 afterAll(() => dom.restore());
+
+test("片场刷新音色可用性失败时，持续标记已知失效的引用直到重新查询成功", async () => {
+  const post = spyOn(service, "post");
+  post
+    .mockResolvedValueOnce({ unavailable_ids: [7001] })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ unavailable_ids: [] });
+  extraNodes = [
+    {
+      id: "audio",
+      type: "canvas",
+      position: { x: 0, y: 0 },
+      data: { kind: "audio", label: "旁白", assetId: "7001", src: "/files/voice.mp3" },
+    },
+  ];
+  const handle: { reload?: ReturnType<typeof HookType>["reload"] } = {};
+  function Probe() {
+    const { assets, reload } = useDramaAssets("voice-test");
+    useEffect(() => {
+      handle.reload = reload;
+    }, [reload]);
+    return <span>{assets[0]?.audioUnavailable ? "失效" : "可用"}</span>;
+  }
+  const mounted = await dom.mount(<Probe />);
+  try {
+    await dom.flush();
+    expect(mounted.container.textContent).toBe("失效");
+    await dom.act(async () => {
+      const assets = await handle.reload!();
+      expect(assets?.[0]?.audioUnavailable).toBe(true);
+    });
+    expect(mounted.container.textContent).toBe("失效");
+    await dom.act(async () => {
+      await handle.reload!();
+    });
+    expect(mounted.container.textContent).toBe("可用");
+  } finally {
+    await mounted.unmount();
+    extraNodes = [];
+    post.mockRestore();
+  }
+});
+
+test("片场提交前重读时遇到画布保存，使用刚保存的当前版本", async () => {
+  const handle: Partial<ReturnType<typeof HookType>> = {};
+  function Probe() {
+    const state = useDramaAssets("version-race");
+    useEffect(() => {
+      handle.reload = state.reload;
+      handle.applyGraph = state.applyGraph;
+    }, [state.reload, state.applyGraph]);
+    return null;
+  }
+  const mounted = await dom.mount(<Probe />);
+  try {
+    await dom.flush();
+    await dom.act(async () => {
+      const reloading = handle.reload!();
+      handle.applyGraph!([
+        {
+          id: "scene",
+          type: "canvas",
+          position: { x: 0, y: 0 },
+          data: {
+            kind: "image",
+            label: "场景",
+            drama: { type: "scene" },
+            src: "/files/new.png",
+            assetId: "7002",
+          },
+        },
+      ]);
+      expect(await reloading).toMatchObject([{ id: "scene", assetId: "7002" }]);
+    });
+  } finally {
+    await mounted.unmount();
+  }
+});
 
 const patch = (canvasId: string) =>
   ({ canvas_id: canvasId, revision_before: 1, revision_after: 2, changes: [] }) as never;

@@ -109,7 +109,10 @@ func validCollaborationEdgeBody(body map[string]json.RawMessage) bool {
 
 func markCollaborationDeleted(record *model.CanvasCollaborationRecord, revision uint64) {
 	record.Deleted = true
-	record.Body = datatypes.JSON(`{}`)
+	// 保留连线目标，使生成输入校验不依赖可清除的撤销与重做记录。
+	if record.Kind != "edge" {
+		record.Body = datatypes.JSON(`{}`)
+	}
 	record.FieldVersions = datatypes.JSON(`{}`)
 	record.Revision = revision
 }
@@ -204,7 +207,11 @@ func closeCollaborationStructure(canvasID, base uint64, records []model.CanvasCo
 			if len(result.Changes) >= 500 {
 				return nil, ErrCanvasCollaborationInvalidBatch
 			}
-			record := model.CanvasCollaborationRecord{CanvasID: canvasID, Kind: "edge", RecordID: edge.RecordID}
+			body, err := json.Marshal(map[string]string{"target": edge.Target})
+			if err != nil {
+				return nil, err
+			}
+			record := model.CanvasCollaborationRecord{CanvasID: canvasID, Kind: "edge", RecordID: edge.RecordID, Body: datatypes.JSON(body)}
 			markCollaborationDeleted(&record, result.Revision+1)
 			records = append(records, record)
 			result.Changes = append(result.Changes, CanvasCollaborationChange{Kind: "edge", ID: edge.RecordID, Action: "delete"})

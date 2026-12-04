@@ -22,7 +22,7 @@ import (
 // DramaSegmentAdapter 用项目文本模型把片段原稿转写成目标平台写法。
 type DramaSegmentAdapter interface {
 	// AdaptSegment 返回通过校验的转写稿和应收积分（只算钱不扣）；积分不够、模型不可用、超时或两次都不合格返回业务错误。
-	AdaptSegment(ctx context.Context, p *model.DramaProject, format string, in drama.AdaptInput) (string, int, error)
+	AdaptSegment(ctx context.Context, p *model.DramaProject, format string, in drama.AdaptInput) (string, int, string, error)
 }
 
 // SetAdapter 在组装完成后注入转写实现：转写依赖短剧服务的文本模型调用，而短剧服务又依赖片段服务。
@@ -68,7 +68,7 @@ func (s *DramaSegmentService) Adapt(ctx context.Context, userID, sid uint64, req
 	ctx, run := logger.BeginRun(ctx, logger.RunRef{Kind: "adapt", ID: idcodec.Encode(sid), UserID: userID})
 	run.Start(zap.String("format", req.Format), zap.Int("seconds", row.Seconds), zap.String("drama_id", idcodec.Encode(p.ID)))
 	source := row.Prompt
-	out, credits, err := s.adapter.AdaptSegment(ctx, p, req.Format, drama.AdaptInput{Source: source, Seconds: row.Seconds, Ratio: p.Ratio})
+	out, credits, modelKey, err := s.adapter.AdaptSegment(ctx, p, req.Format, drama.AdaptInput{Source: source, Seconds: row.Seconds, Ratio: p.Ratio})
 	if err != nil {
 		endAdapt(run, err)
 		return nil, err
@@ -93,7 +93,9 @@ func (s *DramaSegmentService) Adapt(ctx context.Context, userID, sid uint64, req
 			return err
 		}
 		note := fmt.Sprintf("片场转写 · 第 %d 集片段 %02d · %s", lockedEp.No, locked.Seq+1, adaptFormatLabel(req.Format))
-		return chargeAdapt(ctx, tx, userID, sid, credits, note)
+		return chargeAdapt(ctx, tx, model.CreditLedger{
+			UserID: userID, DramaSegmentID: &sid, UsageDramaID: &p.ID, UsageKind: model.KindText, UsageModelKey: modelKey, Note: note,
+		}, credits)
 	})
 	if err != nil {
 		endAdapt(run, err)
@@ -143,11 +145,11 @@ func adaptKey(sid uint64, format string) string {
 // chargeAdapt 在账户锁内扣转写费：实扣封顶在可用积分（余额减冻结），不扣成负数、不动进行中任务冻结的积分；
 // 和 Agent 对话一样成对写一条冻结流水和一条结算流水（金额相同、冻结额不变），后台对账等式保持成立。
 // 应收为 0（免费模型）或账户不存在时不写流水。
-func chargeAdapt(ctx context.Context, tx repository.DramaTx, userID, sid uint64, credits int, note string) error {
+func chargeAdapt(ctx context.Context, tx repository.DramaTx, entry model.CreditLedger, credits int) error {
 	if credits <= 0 {
 		return nil
 	}
-	credit, err := tx.LockCredit(ctx, userID)
+	credit, err := tx.LockCredit(ctx, entry.UserID)
 	if errors.Is(err, repository.ErrNotFound) {
 		return nil
 	}
@@ -159,11 +161,13 @@ func chargeAdapt(ctx context.Context, tx repository.DramaTx, userID, sid uint64,
 		return nil
 	}
 	for _, typ := range []string{model.LedgerFreeze, model.LedgerSettle} {
-		if _, err := tx.InsertLedger(ctx, &model.CreditLedger{UserID: userID, DramaSegmentID: &sid, Type: typ, Amount: charged, Note: note}); err != nil {
+		row := entry
+		row.Type, row.Amount = typ, charged
+		if _, err := tx.InsertLedger(ctx, &row); err != nil {
 			return err
 		}
 	}
-	return tx.AddCredit(ctx, userID, -charged, 0)
+	return tx.AddCredit(ctx, entry.UserID, -charged, 0)
 }
 
 // adaptFormatLabel 是流水备注里的格式名。

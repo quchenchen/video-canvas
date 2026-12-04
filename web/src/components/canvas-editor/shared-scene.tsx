@@ -10,6 +10,8 @@ import { CanvasReadOnlyProvider, SharedCanvasProvider } from "@/utils/canvas/rea
 
 import { NodePreviewProvider } from "./preview-context";
 import { CanvasFlowSurface, CanvasWorkspace } from "./canvas-workspace";
+import { NodeExtensionsProvider, type NodeExtensions } from "./extensions";
+import { TextNodeEditor, type TextNodeDraft } from "./text-node-editor";
 import { useLocateNode } from "./use-focus-node";
 
 const legacyMediaTargets = new Set(["image", "video", "audio", "character"]);
@@ -50,45 +52,65 @@ function SharedSceneContent({ graph, overlay, embedded }: SharedSceneProps) {
   const layout = useMemo(() => sharedLayout(graph), [graph]);
   const items = useMemo(() => collectPreviewItems(layout.nodes), [layout.nodes]);
   const [preview, setPreview] = useState<LightboxTarget | null>(null);
+  const [textDraft, setTextDraft] = useState<TextNodeDraft | null>(null);
   const [minimap, setMinimap] = useState(false);
+  const extensions = useMemo<NodeExtensions>(
+    () => ({
+      readOnly: true,
+      openTextEditor: (id, data) => {
+        setTextDraft({ id, title: data.label, text: data.text ?? "", editable: false });
+      },
+    }),
+    [],
+  );
   const locate = useLocateNode();
   const openPreview = (id: string) => {
     if (items.some((item) => item.id === id)) setPreview({ id, origin: null });
   };
 
   return (
-    <CanvasWorkspace containerClassName={embedded ? "size-full" : undefined}>
-      <CanvasReadOnlyProvider value>
-        <SharedCanvasProvider value>
-          <TooltipProvider delay={400}>
-            <NodePreviewProvider value={openPreview}>
-              <CanvasFlowSurface
-                minimap={minimap}
-                nodes={layout.nodes}
-                edges={layout.edges}
-                defaultViewport={layout.viewport}
-                fitView={embedded}
-                onNodeDoubleClick={(_event, node) => openPreview(node.id)}
-                panOnDrag
-                nodesDraggable={false}
-                nodesConnectable={false}
-                edgesReconnectable={false}
-                elementsSelectable={false}
-                disableKeyboardA11y
-                deleteKeyCode={null}
-              />
-              {overlay(minimap, setMinimap)}
-              <MediaLightbox
-                items={items}
-                target={preview}
-                onActiveChange={openPreview}
-                onLocate={locate}
-                onClose={() => setPreview(null)}
-              />
-            </NodePreviewProvider>
-          </TooltipProvider>
-        </SharedCanvasProvider>
-      </CanvasReadOnlyProvider>
-    </CanvasWorkspace>
+    <CanvasReadOnlyProvider value>
+      <NodeExtensionsProvider value={extensions}>
+        <CanvasWorkspace containerClassName={embedded ? "size-full" : undefined}>
+          <SharedCanvasProvider value>
+            <TooltipProvider delay={400}>
+              <NodePreviewProvider value={openPreview}>
+                <CanvasFlowSurface
+                  minimap={minimap}
+                  nodes={layout.nodes}
+                  edges={layout.edges}
+                  defaultViewport={layout.viewport}
+                  fitView={embedded}
+                  onNodeDoubleClick={(_event, node) => openPreview(node.id)}
+                  panOnDrag
+                  nodesDraggable={false}
+                  nodesConnectable={false}
+                  edgesReconnectable={false}
+                  elementsSelectable={false}
+                  disableKeyboardA11y
+                  deleteKeyCode={null}
+                />
+                {overlay(minimap, setMinimap)}
+                <MediaLightbox
+                  items={items}
+                  target={preview}
+                  onActiveChange={openPreview}
+                  onLocate={locate}
+                  onClose={() => setPreview(null)}
+                />
+                {textDraft && (
+                  <TextNodeEditor
+                    key={textDraft.id}
+                    draft={textDraft}
+                    editable={false}
+                    close={() => setTextDraft(null)}
+                  />
+                )}
+              </NodePreviewProvider>
+            </TooltipProvider>
+          </SharedCanvasProvider>
+        </CanvasWorkspace>
+      </NodeExtensionsProvider>
+    </CanvasReadOnlyProvider>
   );
 }

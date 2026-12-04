@@ -92,7 +92,7 @@ func (b *AgentBilling) Preflight(ctx context.Context, run *model.AgentRun, p mod
 
 // Begin 为即将发起的调用创建一条待结算记录，返回的记录用于后面的 Settle。
 func (b *AgentBilling) Begin(ctx context.Context, run *model.AgentRun, modelKey string) (*model.AgentModelCall, error) {
-	c := &model.AgentModelCall{RunID: run.ID, UserID: run.UserID, ModelKey: modelKey, Status: model.ModelCallPending}
+	c := &model.AgentModelCall{RunID: run.ID, UserID: run.UserID, CanvasID: run.CanvasID, ModelKey: modelKey, Status: model.ModelCallPending}
 	if err := b.repo.CreateModelCall(ctx, c); err != nil {
 		return nil, err
 	}

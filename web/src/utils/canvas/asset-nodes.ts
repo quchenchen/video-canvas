@@ -88,6 +88,7 @@ export function planAssetNodes(
         mediaType: asset.kind,
         assetId: asset.id,
         uploaded: true,
+        ...(asset.source ? { assetSource: asset.source } : {}),
         ...(asset.fileName ? { fileName: asset.fileName } : {}),
         ...(mediaAspect !== undefined ? { mediaAspect } : {}),
       },

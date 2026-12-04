@@ -24,6 +24,7 @@ import Mention from "@tiptap/extension-mention";
 import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
 import { UndoRedo } from "@tiptap/extensions";
+import type { EditorView } from "@tiptap/pm/view";
 import {
   EditorContent,
   NodeViewWrapper,
@@ -49,6 +50,24 @@ import {
   promptPresets,
   promptToDoc,
 } from "@/utils/canvas/prompt-tokens";
+
+function applyExternalPrompt(view: EditorView, value: string) {
+  const { doc, schema, tr } = view.state;
+  if (docToPrompt(doc.toJSON()) === value) return;
+  const next = schema.nodeFromJSON(promptToDoc(value));
+  const start = doc.content.findDiffStart(next.content);
+  const ends = doc.content.findDiffEnd(next.content);
+  if (start === null || !ends) return;
+  const overlap = Math.max(0, start - Math.min(ends.a, ends.b));
+  const update = tr.replace(start, ends.a + overlap, next.slice(start, ends.b + overlap));
+  const replacement = update.doc.eq(next)
+    ? update
+    : view.state.tr.replaceWith(0, doc.content.size, next.content);
+  const { scrollLeft, scrollTop } = view.dom;
+  view.dispatch(replacement.setMeta("preventUpdate", true).setMeta("addToHistory", false));
+  view.dom.scrollLeft = scrollLeft;
+  view.dom.scrollTop = scrollTop;
+}
 
 /** 能被引用的一份素材：引用条的一格、@ 菜单的一项、chip 的缩略图都按它画 */
 export type RefSource = {
@@ -653,15 +672,7 @@ export function PromptEditor({
             composition.current = null;
             const confirmed = docToPrompt(view.state.doc.toJSON());
             if (confirmed !== pending.initial) pending.commit(confirmed);
-            else if (confirmed !== value) {
-              const content = view.state.schema.nodeFromJSON(promptToDoc(value)).content;
-              const replacement = view.state.tr.replaceWith(
-                0,
-                view.state.doc.content.size,
-                content,
-              );
-              view.dispatch(replacement.setMeta("preventUpdate", true));
-            }
+            else applyExternalPrompt(view, value);
           });
           return false;
         },
@@ -744,10 +755,8 @@ export function PromptEditor({
     },
   });
 
-  // 撤销、换模型这类外部改动：内容对不上才重灌，自己打字回传的不动，免得光标乱跳
   useEffect(() => {
-    if (!editor || composition.current || docToPrompt(editor.getJSON()) === value) return;
-    editor.commands.setContent(promptToDoc(value), { emitUpdate: false });
+    if (editor && !composition.current) applyExternalPrompt(editor.view, value);
   }, [editor, value]);
 
   useEffect(() => {

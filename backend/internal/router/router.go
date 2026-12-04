@@ -12,10 +12,13 @@ import (
 
 // Handlers 汇总所有 handler，新增模块时在这里加字段并注册路由。
 type Handlers struct {
-	Health         *handler.HealthHandler
-	User           *handler.UserHandler
-	Me             *handler.MeHandler // 个人中心：资料、头像、改密码、统计、热力图、积分流水
-	CanvasProject  *handler.CanvasProjectHandler
+	Health        *handler.HealthHandler
+	User          *handler.UserHandler
+	Me            *handler.MeHandler // 个人中心：资料、头像、改密码、统计、热力图、积分流水
+	CanvasProject *handler.CanvasProjectHandler
+
+	ProjectCreditUsage *handler.ProjectCreditUsageHandler
+
 	CanvasTransfer *handler.CanvasTransferHandler // 画布导出为文档、从文档导入为新画布
 	CanvasOps      *handler.CanvasOpsHandler      // 节点级编辑：只提交差异，服务端用 canvasgraph 应用
 	CanvasCut      *handler.CanvasCutHandler
@@ -149,7 +152,9 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		me.DELETE("/avatar", h.Me.DeleteAvatar)
 		me.PUT("/password", h.Me.ChangePassword)
 		me.GET("/stats", h.Me.Stats)
-		me.GET("/activity", h.Me.Activity)     // ?tz=Asia/Shanghai&year=2026
+		me.GET("/activity", h.Me.Activity) // ?tz=Asia/Shanghai&year=2026
+		me.GET("/period-summary", h.Me.PeriodSummary)
+		me.GET("/period-usage", h.Me.PeriodUsage)
 		me.GET("/credits/ledger", h.Me.Ledger) // ?type=all|task|admin&page=1&page_size=20
 
 		// 画布操作
@@ -172,6 +177,8 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 			registerCanvasAutomation(v1, canvas, collab, h.GenerationTask, h.UserState, canvasSecret)
 			canvas.POST("/:id/collaboration/ops", collab.Commit)
 			canvas.GET("/:id/collaboration/ops/:opId", collab.ReceiptStatus)
+			canvas.GET("/:id/collaboration/agent-suggestions", collab.AgentSuggestions)
+			canvas.POST("/:id/collaboration/agent-suggestions/:suggestionId", collab.DecideAgentSuggestion)
 			canvas.POST("/:id/collaboration/undo", collab.Undo)
 			canvas.GET("/:id/collaboration/events", collab.Replay)
 			canvas.GET("/:id/collaboration/tasks", collab.TaskSummaries)
@@ -194,6 +201,9 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		canvas.POST("", h.CanvasProject.Create)
 		canvas.GET("", h.CanvasProject.List)
 		canvas.GET("/:id", h.CanvasProject.Get)
+		if h.ProjectCreditUsage != nil {
+			canvas.GET("/:id/credit-usage", h.ProjectCreditUsage.Canvas)
+		}
 		canvas.POST("/:id/drama-layout", h.CanvasProject.DramaLayout)
 		canvas.PUT("/:id", h.CanvasProject.Update)
 		canvas.DELETE("/:id", h.CanvasProject.Delete)
@@ -264,6 +274,9 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		auth.GET("/assets/generated", h.AssetLibrary.ListGenerated)              // 生成历史；静态段优先于 /assets/:id
 		auth.DELETE("/assets/generated/:id", h.AssetLibrary.HideGenerated)       // 从生成历史删除：只隐藏，不删素材
 		auth.GET("/assets/official", h.Asset.ListOfficial)                       // 官方参考音色列表；静态段优先于 /assets/:id
+		auth.POST("/assets/audio-availability", h.Asset.AudioAvailability)       // 批量检查用户是否仍可读音色；每次最多 200 个 ID
+		auth.GET("/assets/:id/references", h.Asset.References)
+		auth.DELETE("/assets/:id", h.Asset.Delete)
 		auth.GET("/assets/:id", h.Asset.Get)
 		auth.GET("/assets/:id/download", h.Asset.Download)
 
@@ -287,7 +300,16 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		auth.POST("/virtual-humans/:id/images", h.VirtualHuman.AddImage)
 		auth.PUT("/virtual-humans/:id/cover", h.VirtualHuman.SetCover)
 		auth.POST("/virtual-human-images/:id/retry", h.VirtualHuman.RetryImage)
+		auth.POST("/virtual-human-images/:id/replace", h.VirtualHuman.ReplaceFailedFilingImage)
+		auth.POST("/virtual-human-images/:id/refresh", h.VirtualHuman.RefreshFilingImage)
 		auth.DELETE("/virtual-human-images/:id", h.VirtualHuman.RemoveImage)
+		filingBatches := auth.Group("/virtual-human-filings/batches")
+		filingBatches.POST("/preview", h.VirtualHuman.PreviewFilingBatch)
+		filingBatches.POST("", h.VirtualHuman.SubmitFilingBatch)
+		filingBatches.GET("", h.VirtualHuman.ListFilingBatches)
+		filingBatches.GET("/:id", h.VirtualHuman.FilingBatch)
+		filingBatches.GET("/:id/export", h.VirtualHuman.ExportFilingBatch)
+		filingBatches.POST("/:id/actions/:action", h.VirtualHuman.ActOnFilingBatch)
 
 		// 营销工作室：项目、轮次、环节运行、脚本的 id 都是十六进制串；别人的资源一律按「不存在」处理。
 		auth.GET("/marketing/options", h.Marketing.Options)
@@ -341,6 +363,9 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		dramas.GET("", h.Drama.List)
 		dramas.POST("", h.Drama.Create)
 		dramas.GET("/:id", h.Drama.Get)
+		if h.ProjectCreditUsage != nil {
+			dramas.GET("/:id/credit-usage", h.ProjectCreditUsage.Drama)
+		}
 		dramas.GET("/:id/units", h.Drama.Units)
 		dramas.GET("/:id/units/:no", h.Drama.Unit)
 		dramas.POST("/:id/planning/pause", h.Drama.PlanningPause)
@@ -383,6 +408,8 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		// 管理员后台接口：读与模型相关的写 = admin 或 super_admin；插件与渠道的写 = 仅 super_admin。
 		// 凭证不再有独立接口，渠道 Key 统一走 PUT /channels/:key/secret。
 		adminAI := auth.Group("/admin/ai", middleware.RequireAdmin(h.AdminRole))
+		adminAI.GET("/filing-batches/:id", h.VirtualHuman.AdminFilingBatch)
+		adminAI.GET("/filing-channel-stats", h.VirtualHuman.AdminFilingChannelStats)
 		superOnly := middleware.RequireSuperAdmin(h.AdminRole)
 		adminAI.GET("/me", h.AdminMe.Me)
 		adminAI.GET("/stats", h.AdminStats.Stats)
@@ -419,6 +446,9 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		channels.PUT("/:key/secret", superOnly, h.AdminChannel.SetSecret)
 		channels.PUT("/:key/secret-key", superOnly, h.AdminChannel.SetSecretKey)
 		channels.PUT("/:key/filing-secret", superOnly, h.AdminChannel.SetFilingSecret) // 虚拟人像库的 AK/SK
+		channels.POST("/:key/filing-test", superOnly, h.AdminChannel.TestFiling)
+		channels.POST("/:key/filing-groups", superOnly, h.AdminChannel.ListFilingGroups)
+		channels.POST("/:key/filing-groups/initialize", superOnly, h.AdminChannel.InitializeFilingGroup)
 		channels.POST("/:key/pull-models", h.AdminChannel.PullModels)
 		channels.POST("/:key/models/import", h.AdminChannel.ImportModels)
 		channels.PUT("/:key/models/sort", h.AdminChannel.SetModelOrder)

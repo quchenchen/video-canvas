@@ -37,7 +37,7 @@ var pongBytes = []byte(`{"type":"pong"}`)
 // 用户自己的 user:{id} 频道在建连时自动订阅，不经过 Authorizer。
 type Authorizer func(ctx context.Context, userID uint64, channel string) bool
 
-// RoomReaders 批量校验画布房间的版本通知接收者。
+// RoomReaders 批量校验画布房间的版本通知接收者，nil 表示查询失败，空映射表示无人有权接收。
 type RoomReaders func(ctx context.Context, users []uint64, channel string) map[uint64]bool
 
 // denyAllAuthorizer 是默认授权函数：MVP 不开放任何手动订阅，
@@ -344,6 +344,9 @@ func (h *Hub) publishCanvasEditorNotice(ctx context.Context, channel string, tar
 
 func (h *Hub) publishCollaborationNotice(ctx context.Context, channel string, targets []publishTarget, payload []byte, key transientKey) {
 	allowed := h.collaborationReaders(ctx, channel, targets)
+	if allowed == nil {
+		return
+	}
 	for _, target := range targets {
 		if !allowed[target.userID] {
 			if target.unsubscribe(channel, target.subscription) {

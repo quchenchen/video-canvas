@@ -176,7 +176,7 @@ func (s *CanvasCollaborationService) Snapshot(ctx context.Context, user, id uint
 		return nil, collaborationError(err)
 	}
 	view := row.View()
-	key, scoped := model.CanvasAutomationFromContext(ctx)
+	_, scoped := model.CanvasAutomationFromContext(ctx)
 	if role != model.CanvasRoleOwner || scoped {
 		project := canvasdoc.ProjectShared
 		if role == model.CanvasRoleEditor || scoped {
@@ -187,6 +187,20 @@ func (s *CanvasCollaborationService) Snapshot(ctx context.Context, user, id uint
 			return nil, err
 		}
 	}
+	return s.collaborationSnapshot(ctx, user, row, role, view), nil
+}
+
+// SnapshotMetadata 读取协作会话的画布身份、角色和能力，供无需图谱的操作使用。
+func (s *CanvasCollaborationService) SnapshotMetadata(ctx context.Context, user, id uint64) (*CanvasCollaborationSnapshot, error) {
+	row, role, err := s.repo.SnapshotMetadata(ctx, user, id)
+	if err != nil {
+		return nil, collaborationError(err)
+	}
+	return s.collaborationSnapshot(ctx, user, row, role, row.View()), nil
+}
+
+func (s *CanvasCollaborationService) collaborationSnapshot(ctx context.Context, user uint64, row *model.CanvasProject, role string, view *model.CanvasProjectView) *CanvasCollaborationSnapshot {
+	key, scoped := model.CanvasAutomationFromContext(ctx)
 	capabilities := canvasCollaborationCapabilities(role, row.CollaborationCanGenerate, row.CollaborationCanCopyToLibrary)
 	if s.drafts != nil && (role == model.CanvasRoleOwner || role == model.CanvasRoleEditor) {
 		capabilities.Actions = append(capabilities.Actions, "media-stage", "media-attach")
@@ -206,12 +220,12 @@ func (s *CanvasCollaborationService) Snapshot(ctx context.Context, user, id uint
 		capabilities.Actions = actions
 		return &CanvasCollaborationSnapshot{Epoch: row.CollaborationEpoch, Role: role, Canvas: view,
 			Capabilities: capabilities, AutomationActor: strconv.FormatUint(user, 10),
-			CanGenerate: canGenerate, GenerationBudgetLimit: canGenerate}, nil
+			CanGenerate: canGenerate, GenerationBudgetLimit: canGenerate}
 	}
 	return &CanvasCollaborationSnapshot{Epoch: row.CollaborationEpoch, Role: role, Canvas: view,
 		Capabilities: capabilities,
 		CanGenerate:  row.CollaborationCanGenerate, CanCopyToLibrary: row.CollaborationCanCopyToLibrary, GenerationBudgetLimit: true, StoryboardBudgetLimit: true,
-		CumulativeBudget: row.CollaborationCanGenerate}, nil
+		CumulativeBudget: row.CollaborationCanGenerate}
 }
 
 // Commit applies an authorized edit and returns the durable confirmation.

@@ -9,6 +9,7 @@ import { useStaggeredCount } from "@/hooks/use-staggered-mount";
 import { cn } from "@/lib/utils";
 import {
   groupByType,
+  hasInvalidVoice,
   splitByEpisode,
   type DramaAssetType,
   type RefAsset,
@@ -58,6 +59,7 @@ export function hasVoice(asset: RefAsset): boolean {
 function Item({ asset, fade }: { asset: RefAsset; fade: boolean }) {
   const Icon = TYPE_ICON[asset.type];
   const noImage = !assetHasImage(asset);
+  const invalidVoice = hasInvalidVoice(asset);
   return (
     <div
       draggable
@@ -84,12 +86,17 @@ function Item({ asset, fade }: { asset: RefAsset; fade: boolean }) {
         )}
       </span>
       <span className="min-w-0 flex-1 truncate">{asset.label}</span>
-      {hasVoice(asset) && (
+      {hasVoice(asset) && !invalidVoice && (
         <StatusPill tone="muted" className="h-4 max-w-24 truncate text-[10px]">
           {asset.character?.voice?.name?.trim() || "音色"}
         </StatusPill>
       )}
-      {noImage && (
+      {(invalidVoice || asset.audioUnavailable) && (
+        <StatusPill tone="destructive" className="h-4 max-w-24 truncate text-[10px]">
+          {asset.audioUnavailable ? "音频已失效" : "音色已失效"}
+        </StatusPill>
+      )}
+      {noImage && !asset.audioUnavailable && (
         <StatusPill tone="warning" className="h-4 text-[10px]">
           {asset.type === "audio" ? "无音频" : "无图"}
         </StatusPill>

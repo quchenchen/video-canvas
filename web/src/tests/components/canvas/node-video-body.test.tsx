@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ReactFlowProvider } from "@xyflow/react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { NodeVideoBody } from "@/components/canvas/node-video-body";
@@ -26,6 +27,21 @@ describe("上传中的节点正文", () => {
 });
 
 describe("成功的节点正文", () => {
+  test("图片预览的缩略图与原图都由画布处理拖动", () => {
+    const out = renderToStaticMarkup(
+      <ReactFlowProvider>
+        <NodeVideoBody
+          view={{ phase: "done", src: "/files/abc/a.png" }}
+          placeholder="占位"
+          mediaType="image"
+        />
+      </ReactFlowProvider>,
+    );
+    const images = out.match(/<img\b[^>]*>/g) ?? [];
+    expect(images).toHaveLength(2);
+    for (const image of images) expect(image).toContain('draggable="false"');
+  });
+
   test("素材下面不再显示文件名", () => {
     // 老调用方可能还在传 caption，传了也不能渲染出来
     const props = { caption: "镜头8.mp4" } as never;

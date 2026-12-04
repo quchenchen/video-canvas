@@ -189,7 +189,7 @@ export function CollaborationDialogs({
           </DialogHeader>
           <div className="min-h-0 space-y-3 overflow-y-auto p-px pr-2">
             {(conflictDialogOpen ? conflictDrafts : lastConflictDrafts).map(
-              ({ batch, conflict, expired, rejected, origins }) => (
+              ({ batch, conflict, expired, rejected, origins, reviewRevision, draftValues }) => (
                 <section
                   key={batch.opId}
                   className="bg-chrome-hover ring-chrome-border grid gap-3 rounded-lg p-3 text-sm ring-1"
@@ -202,9 +202,9 @@ export function CollaborationDialogs({
                     </p>
                   )}
                   {conflict?.map((item) => {
-                    const draft = batch.changes.find((change) => change.id === item.id)?.fields?.[
-                      item.field
-                    ];
+                    const draft =
+                      draftValues?.[item.id]?.[item.field] ??
+                      batch.changes.find((change) => change.id === item.id)?.fields?.[item.field];
                     return (
                       <div key={`${item.id}:${item.field}`} className="grid gap-1 break-all">
                         <strong>{item.field || "节点或连线"}</strong>
@@ -240,7 +240,7 @@ export function CollaborationDialogs({
                     </Button>
                     <Button
                       disabled={!conflictDialogOpen}
-                      onClick={() => conflicts?.resolve(batch.opId, true)}
+                      onClick={() => conflicts?.resolve(batch.opId, true, reviewRevision)}
                     >
                       应用我的草稿
                     </Button>

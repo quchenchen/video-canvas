@@ -9,7 +9,7 @@ import {
 } from "@/components/canvas-workbench/canvas-session";
 import { createTerminatedCanvasSession } from "@/hooks/canvas-session-factories";
 import { holdExitAnimations, installDom } from "@/tests/helpers/dom";
-import type { PendingEdit } from "@/utils/canvas/collaboration-session";
+import type { ConflictReview } from "@/utils/canvas/collaboration-session";
 
 test("公共同步状态仅在会话有权处理冲突时打开冲突面板", async () => {
   const dom = await installDom();
@@ -95,6 +95,7 @@ test("协作冲突使用清透弹窗，保留定位节点和应用草稿入口",
           createdAt: Date.now(),
           dependencies: [],
           sent: true,
+          reviewRevision: 3,
           conflict: [
             { kind: "node", id: "node", field: "position", revision: 3, value: { x: 30, y: 40 } },
           ],
@@ -126,7 +127,7 @@ test("协作冲突使用清透弹窗，保留定位节点和应用草稿入口",
       expect(panel?.querySelector("section")?.classList.contains("bg-chrome-hover")).toBe(true);
       const buttons = [...(panel?.querySelectorAll("button") ?? [])];
       await dom.click(buttons.find((item) => item.textContent === "应用我的草稿"));
-      expect(resolve).toHaveBeenCalledWith("move", true);
+      expect(resolve).toHaveBeenCalledWith("move", true, 3);
       await dom.click(buttons.find((item) => item.textContent === "定位节点"));
       expect(locateNode).toHaveBeenCalledWith("node");
       expect(setConflictsOpen).toHaveBeenCalledWith(false);
@@ -143,11 +144,12 @@ test("冲突弹窗保留尚未处理的草稿，最后一笔处理后关闭", as
   const { CollaborationDialogs } = await import("@/pages/canvas/collaboration-dialogs");
   const base = createTerminatedCanvasSession({ mode: "collaboration-editor", reason: "revoked" });
   const handled = mock((_id: string, _apply: boolean) => {});
-  const draft = (id: string): PendingEdit => ({
+  const draft = (id: string): ConflictReview => ({
     batch: { opId: id, epoch: 1, baseRevision: 2, changes: [] },
     createdAt: Date.now(),
     dependencies: [],
     sent: true,
+    reviewRevision: 3,
     conflict: [{ kind: "node", id, field: "data.label", revision: 3, value: id }],
   });
   function Host() {

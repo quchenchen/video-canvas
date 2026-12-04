@@ -27,6 +27,7 @@
         --warn: 180 83 9;
         --info: 2 132 199;
         --violet: 124 58 237;
+        --credit: oklch(0.72 0.15 75);
         /* 热力图 5 档：0 档用 muted，1–4 档是 primary 的透明度梯度（提案：落地时写成 --heat-0..4） */
         --heat-0: hsl(var(--muted));
         --heat-1: hsl(var(--primary) / 0.22);
@@ -50,6 +51,7 @@
         --warn: 251 191 36;
         --info: 56 189 248;
         --violet: 167 139 250;
+        --credit: oklch(0.82 0.15 85);
         --heat-1: hsl(var(--primary) / 0.2);
         --heat-2: hsl(var(--primary) / 0.4);
         --heat-3: hsl(var(--primary) / 0.64);
@@ -225,6 +227,34 @@
       .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: hsl(var(--muted)); gap: 2px; }
       .seg button { height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12.5px; color: hsl(var(--muted-foreground)); }
       .seg button[aria-pressed="true"] { background: hsl(var(--background)); color: hsl(var(--foreground)); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+      .period-block { display: grid; gap: 12px; margin-top: 12px; min-width: 0; }
+      .period-block > * { min-width: 0; }
+      .period-range { font-size: 12px; margin: 4px 0 0; }
+      .period-select { max-width: 100%; overflow: auto; white-space: nowrap; padding: 3px; }
+      .period-card-title { font-size: 14px; margin: 0; }
+      .strip-axis { position: relative; height: 16px; font-size: 10.5px; }
+      .strip-axis span { position: absolute; white-space: nowrap; }
+      .hm-strip { grid-template-rows: 11px; width: max-content; }
+      .cell[aria-selected] { cursor: pointer; }
+      .cell[aria-selected="true"] { outline: 1px solid hsl(var(--foreground)); outline-offset: 1px; }
+      .usage-inline { margin-top: 12px; padding: 0; }
+      .usage-inline header { padding: 12px 16px; }
+      .usage-inline header b { font-size: 20px; font-variant-numeric: tabular-nums; }
+      .usage-inline header button { margin-left: auto; }
+      .usage-inline .seg { max-width: calc(100% - 32px); overflow: auto; margin: 0 16px 8px; white-space: nowrap; }
+      .usage-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid hsl(var(--border)); gap: 8px 12px; margin: 0; padding: 12px 16px; font-size: 12px; }
+      .usage-types > div { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 4px; }
+      .usage-types dd { margin: 0; font-variant-numeric: tabular-nums; }
+      .usage-models { list-style: none; max-height: min(256px, 35vh); overflow: auto; margin: 0 16px; padding: 0 0 8px; }
+      .usage-status { padding: 12px 16px; border-top: 1px solid hsl(var(--border)); font-size: 12px; margin: 0; }
+      .usage-models li { min-height: 44px; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; align-items: center; border-top: 1px solid hsl(var(--border)); padding: 8px 0; font-size: 13px; }
+      .usage-models li:only-child.usage-empty { display: block; }
+      .usage-logo { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: hsl(var(--muted)); }
+      .usage-logo.brand-logo { background: white; color: #171717; }
+      .usage-logo svg { width: 68%; height: 68%; }
+      .usage-model-name { overflow-wrap: anywhere; line-height: 1.35; }
+      .usage-model-name small { display: block; margin-top: 2px; }
+      .usage-model-amount { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
       .ledger { width: 100%; }
       .ledger td { padding: 10px 8px; border-bottom: 1px solid hsl(var(--border)); font-size: 13px; }
       .ledger tr:last-child td { border-bottom: 0; }
@@ -292,7 +322,7 @@
         <div class="callout c-info" style="margin-top: 16px">
           <i data-lucide="info"></i>
           <div>
-            <b>阅读说明。</b>以下都是设计提案，<b>尚未实现</b>。项目现状来自读代码（文件路径见 Markdown §2）；竞品信息来自 2026-10-09 的公开文档调研。原型里的数据、耗时和体积都是<b>示意</b>，不会调用任何真实服务，刷新页面即复原。完整依据见同目录的 <code>个人中心.md</code>。<br />
+            <b>阅读说明。</b>演示包含已实现的生成活跃度与积分消耗设计，以及其他设计提案。原型里的数据、耗时和体积都是<b>示意</b>，不会调用任何真实服务，刷新页面即复原。完整依据见同目录的 <code>个人中心.md</code>。<br />
             <span class="muted">核实度图例：</span>
             <span class="tag t-ok">已核对代码 / 官方页面</span>
             <span class="tag t-info">调研检索，未逐条复核</span>
@@ -405,7 +435,7 @@
       <section id="tab-demo" hidden>
         <h1 class="h1">热力图是怎么算出来的</h1>
         <p class="lead">
-          选左边的问题，改参数看结果。数据是一个从 2025-03-12 注册的虚构用户，“今天”固定为 <b>2026-10-09</b>（示意）。
+          选左边的问题，改参数看结果。数据是一个从 2025-03-12 注册的虚构用户，“今天”固定为 <b>2026-12-02</b>（示意）。
           <b>分档在前端计算，后端只返回每天的原始计数。</b>演示用 div 网格画，落地时用 SVG，行为相同。
         </p>
         <div class="grid demo-grid" style="margin-top: 20px; grid-template-columns: 240px minmax(0, 1fr)">
@@ -418,7 +448,8 @@
       <section id="tab-proto" hidden>
         <h1 class="h1">可点击原型</h1>
         <p class="lead">
-          数据在内存里，刷新即复原。预置了一个用了一年半的账号 <code>lin_studio</code>，<b>当前密码是 <code>oldpass123</code></b>（示意）。
+          概览以 2026 年 12 月 2 日 18:30 为统计时刻。点击格子查看下方的时段积分消耗。再点同一格或选择「返回整个周期」，即可恢复周期汇总。
+          数据在内存里，刷新即复原。演示账号是 <code>lin_studio</code>，密码是 <code>oldpass123</code>。
           想看失败效果：勾选下面的“下一次请求失败”；改密码时输错当前密码，或者把新密码设成 <code>12345678</code>；昵称超过 32 个字；上传一个 txt 文件。勾选“新用户”可以看空状态。
         </p>
         <div class="row wrapflex" style="margin-top: 16px; font-size: 13px; gap: 14px">
@@ -445,8 +476,8 @@
 
       <!-- ================= 数据与接口 ================= -->
       <section id="tab-impl" hidden>
-        <h1 class="h1">数据与接口（提案）</h1>
-        <p class="lead">下面都是设计提案，尚未实现。对应 <code>个人中心.md</code> 的 §8（数据与工程影响）和 §11（决定）。<b>能复用的都复用了</b>：token_version、InvalidateUser、对象存储、ledger 的类型筛选、TaskStats 的统计口径。</p>
+        <h1 class="h1">数据与接口</h1>
+        <p class="lead">以 <code>个人中心.md</code> 的统计口径与接口及 §8（数据与工程影响）为准。周期统计与积分明细已实现。</p>
 
         <div class="sec">
           <h2>复用关系</h2>
@@ -507,6 +538,8 @@
                 <tr><th><code>PUT /me/password</code></th><td><code>{old_password, new_password}</code></td><td><code>LoginView{token, expire_at, role}</code></td><td>55001 当前密码错误（附剩余次数）；55002 与当前密码相同；55003 过于常见；55004 过于频繁（429）；10001 长度不合法</td></tr>
                 <tr><th><code>GET /me/stats</code></th><td>—</td><td><code>{total, success, failed, last7d, spent_credits, canvas_count}</code></td><td>—</td></tr>
                 <tr><th><code>GET /me/activity</code></th><td><code>?tz=Asia/Shanghai&amp;year=2026</code>，year 可省略（省略即最近一年）</td><td><code>{tz, start, end, years[], total, days[{date,count,image,video,audio,text}]}</code>，只返回 count&gt;0 的日子</td><td>10001 year 早于注册年份或晚于今年；tz 非法时<b>回落</b>，不报错</td></tr>
+                <tr><th><code>GET /me/period-summary</code></th><td><code>period</code>、<code>tz</code>、自然年时的 <code>year</code></td><td>统计范围、<code>as_of</code>、按小时或天的生成次数和结算积分</td><td>仅查询当前登录账号</td></tr>
+                <tr><th><code>GET /me/period-usage</code></th><td>使用同一周期参数与 <code>as_of</code>，点选格子时传 <code>bucket</code></td><td><code>total_credits</code>、<code>categories</code>、<code>models</code> 及同一数据库快照中的全周期 <code>summary</code></td><td>仅查询当前登录账号</td></tr>
                 <tr><th><code>GET /me/credits/ledger</code></th><td><code>?type=all|task|admin&amp;page=1&amp;page_size=20</code>，page_size 只允许 10/20/50</td><td><code>{items[{id,type,amount,task_id,agent_call_id,note,created_at}], total, page, page_size}</code>，note 只在管理员调整时非空，不含 operator_id</td><td>10001 page&lt;1 或 page_size 不合法；page 超出范围时返回空 items 和真实 total</td></tr>
               </tbody>
             </table>
@@ -647,7 +680,7 @@ buildGrid(start, end): 起点回退到周日；7 行 × N 列；范围外的格�
 
       /* ===================== 日期与示意数据 ===================== */
       const DAY = 864e5;
-      const TODAY = Date.UTC(2026, 9, 9); // “今天”固定，示意
+      const TODAY = Date.UTC(2026, 11, 2); // 使用 UTC 字段表示演示中的上海本地时间
       const REG = Date.UTC(2025, 2, 12); // 注册日
       const WD = ["日", "一", "二", "三", "四", "五", "六"];
       const iso = (t) => new Date(t).toISOString().slice(0, 10);
@@ -717,22 +750,31 @@ buildGrid(start, end): 起点回退到周日；7 行 × N 列；范围外的格�
         const cols = Math.ceil(((act.end - gs) / DAY + 1) / 7);
         let cells = "", months = "", lastM = -1, total = 0, active = 0;
         for (let c = 0; c < cols; c++) {
+          if (opt.label) {
+            const weekStart = Math.max(act.start, gs + c * 7 * DAY);
+            months += `<span style="left:${c * 14}px" title="${iso(weekStart)}">${new Date(weekStart).getUTCDate()}</span>`;
+          }
           for (let r = 0; r < 7; r++) {
             const t = gs + (c * 7 + r) * DAY;
             if (t < act.start || t > act.end) { cells += `<span class="cell ph" aria-hidden="true"></span>`; continue; }
             const d = act.days[iso(t)], n = cnt(d), lv = levelOf(n, vals);
             total += n; if (n) active++;
-            const [a, b] = tipText(t, d);
-            cells += `<span class="cell l${lv}" role="gridcell" tabindex="-1" data-r="${r}" data-c="${c}" data-t="${t}" data-a="${esc(a)}" data-b="${esc(b)}" aria-label="${esc(a + (b ? "，" + b : ""))}"></span>`;
+            const [label, types] = tipText(t, d);
+            const bucket = opt.buckets?.[iso(t)];
+            const clipped = bucket && (bucket.start !== t || bucket.end !== t + DAY);
+            const bucketLabel = clipped ? `${label} · ${clockLabel(bucket.start)}–${bucket.end === t + DAY ? "24:00" : clockLabel(bucket.end)}` : label;
+            const settlement = bucket ? `已结算 ${creditNumber(bucket.credits)} 积分` : "";
+            cells += heatCellHTML({ row: r, col: c, start: bucket?.start ?? t, level: lv, label: bucketLabel, types, settlement });
             const dt = new Date(t);
-            if (dt.getUTCDate() <= 7 && r === 0 || (c === 0 && r === 0)) {
+            if (!opt.label && ((dt.getUTCDate() <= 7 && r === 0) || (c === 0 && r === 0))) {
               const m = dt.getUTCMonth();
               if (m !== lastM && !(c === 0 && dt.getUTCDate() > 20)) { months += `<span style="left:${c * 14}px">${m + 1}月</span>`; lastM = m; }
             }
           }
         }
         const st = streaks(act);
-        const label = act.year == null ? `过去一年共 <b>${total}</b> 次生成` : `${act.year} 年共 <b>${total}</b> 次生成`;
+        const periodLabel = opt.label || (act.year == null ? "过去一年" : `${act.year} 年`);
+        const label = `${periodLabel}共 <b>${total}</b> 次生成`;
         const empty = total === 0 ? `<div class="muted" style="font-size: 12.5px; margin-top: 8px"><i data-lucide="sparkles"></i> 还没有生成记录，去画布里试试</div>` : "";
         return `
           <div class="hm-scroll"><div class="hm">
@@ -743,22 +785,29 @@ buildGrid(start, end): 起点回退到周日；7 行 × N 列；范围外的格�
           ${empty}
           <div class="hm-foot">
             <span>${label} · 活跃 ${active} 天</span>
-            <span>最长连续 ${st.longest} 天${act.year == null ? ` · 当前连续 ${st.cur} 天` : ""}</span>
+            ${opt.label ? "" : `<span>最长连续 ${st.longest} 天${act.year == null ? ` · 当前连续 ${st.cur} 天` : ""}</span>`}
             <span class="spacer legend">少 <span class="cell"></span><span class="cell l1"></span><span class="cell l2"></span><span class="cell l3"></span><span class="cell l4"></span> 多</span>
           </div>
           ${opt.showQ && vals.length >= 4 ? `<div class="muted mono" style="font-size: 11.5px; margin-top: 6px">非零天 ${vals.length} 个 · Q1=${quartiles(vals)[0]} · Q2=${quartiles(vals)[1]} · Q3=${quartiles(vals)[2]} · 最大=${vals[vals.length - 1]}</div>` : ""}`;
       }
 
+      function heatCellHTML({ row, col, start, level, label, types, settlement }) {
+        const accessibleLabel = [label, types, settlement].filter(Boolean).join("，");
+        const trigger = settlement ? 'aria-selected="false" aria-controls="usage-inline"' : "";
+        return `<span class="cell l${level}" role="gridcell" tabindex="-1" data-r="${row}" data-c="${col}" data-t="${start}" data-a="${esc(label)}" data-b="${esc(types)}" data-credits="${esc(settlement)}" aria-label="${esc(accessibleLabel)}" ${trigger}></span>`;
+      }
+
       function showTip(el) {
         const r = el.getBoundingClientRect(), tip = $("#tip");
-        tip.innerHTML = `${esc(el.dataset.a)}${el.dataset.b ? `<small>${esc(el.dataset.b)}</small>` : ""}`;
+        tip.innerHTML = `${esc(el.dataset.a)}${el.dataset.b ? `<small>${esc(el.dataset.b)}</small>` : ""}${el.dataset.credits ? `<small>${esc(el.dataset.credits)}</small>` : ""}`;
         tip.hidden = false;
-        tip.style.left = Math.min(Math.max(r.left + r.width / 2, 110), window.innerWidth - 110) + "px";
+        const half = tip.offsetWidth / 2 + 8;
+        tip.style.left = Math.min(Math.max(r.left + r.width / 2, half), window.innerWidth - half) + "px";
         tip.style.top = r.top + "px";
       }
       function hideTip() { $("#tip").hidden = true; }
 
-      function bindHeatmap(root, onKey) {
+      function bindHeatmap(root, onKey, onActivate) {
         const grid = $(".hm-grid", root); if (!grid) return;
         const map = {}; let maxC = 0;
         grid.querySelectorAll(".cell[data-t]").forEach((el) => { map[el.dataset.r + "," + el.dataset.c] = el; maxC = Math.max(maxC, +el.dataset.c); });
@@ -770,6 +819,11 @@ buildGrid(start, end): 起点回退到周日；7 行 × N 列；范围外的格�
         grid.addEventListener("mouseleave", hideTip);
         grid.addEventListener("focusin", (e) => { if (e.target.dataset.t) showTip(e.target); });
         grid.addEventListener("focusout", hideTip);
+        if (onActivate) grid.addEventListener("click", (e) => {
+          if (!e.target.dataset.t) return;
+          for (const cell of all) cell.tabIndex = cell === e.target ? 0 : -1;
+          onActivate(e.target);
+        });
         grid.addEventListener("keydown", (e) => {
           const cur = e.target; if (!cur.dataset.t) return;
           let r = +cur.dataset.r, c = +cur.dataset.c, next = null;
@@ -783,7 +837,13 @@ buildGrid(start, end): 起点回退到周日；7 行 × N 列；范围外的格�
             case "End": for (let i = maxC; i >= 0 && !next; i--) next = find(r, i); break;
             case "PageUp": for (let i = 0; i < 7 && !next; i++) next = find(i, c); break;
             case "PageDown": for (let i = 6; i >= 0 && !next; i--) next = find(i, c); break;
-            case "Enter": toast("点击格子筛选当天任务：第二期，本期不做", "info"); onKey && onKey(e.key, cur); e.preventDefault(); return;
+            case "Escape": hideTip(); return;
+            case " ":
+            case "Enter":
+              if (onActivate) onActivate(cur);
+              else if (onKey && e.key === "Enter") { toast("点击格子筛选当天任务：第二期，本期不做", "info"); onKey(e.key, cur); }
+              else return;
+              e.preventDefault(); return;
             default: return;
           }
           e.preventDefault();
@@ -894,8 +954,8 @@ buildGrid(start, end): 起点回退到周日；7 行 × N 列；范围外的格�
       function freshState() {
         return {
           me: { id: 42, username: "lin_studio", nickname: "林间", email: "lin@example.com", role: "user", created: "2025-03-12", avatar: null },
-          tab: "overview", year: null,
-          ov: { loading: true, error: false, stats: null, hm: null, hmLoading: false, hmError: false },
+          tab: "overview", period: "year",
+          ov: { loading: true, error: false, stats: null, summary: null },
           led: { items: [], page: 1, size: 20, total: 0, filter: "all", loading: false, error: false, loaded: false },
           nick: "林间", nickSaving: false, removeArm: false,
           pw: { cur: PW0, old: "", neu: "", cfm: "", show: {}, left: 5, lockUntil: 0, err: {}, banner: "", saving: false },
@@ -969,63 +1029,366 @@ buildGrid(start, end): 起点回退到周日；7 行 × N 列；范围外的格�
       function empty() { return $("#optEmpty").checked; }
 
       /* ---- 概览 ---- */
+      const HOUR = 36e5;
+      const SAMPLE_NOW = TODAY + 18.5 * HOUR;
+      const COVERED_YEAR = new Date(TODAY).getUTCFullYear();
+      const PERIODS = [
+        ["today", "今天"], ["24h", "最近 24 小时"], ["week", "本周"],
+        ["month", "本月"], ["30d", "近 30 天"], ["year", "最近一年"],
+        ...Array.from({ length: COVERED_YEAR - new Date(REG).getUTCFullYear() + 1 }, (_, index) => {
+          const year = COVERED_YEAR - index;
+          return [String(year), `${year} 年`];
+        }),
+      ];
+      const USAGE_TYPES = { image: "图片", video: "视频", text: "文本", audio: "音频", other: "其他" };
+      const SAMPLE_MODELS = [
+        { kind: "image", name: "Nano Banana Pro", vendor: "nanobanana" },
+        { kind: "image", name: "FLUX.1 Kontext Max", vendor: "flux" },
+        { kind: "video", name: "可灵 Kling 3.0 Omni · 多参考图高画质视频生成（原生音频）", vendor: "kling" },
+        { kind: "audio", name: "ElevenLabs Multilingual", vendor: "elevenlabs" },
+        { kind: "text", name: "Gemini Pro", vendor: "gemini" },
+        { kind: "other", name: "" },
+      ];
+      const submittedSamples = Object.entries(DATA)
+        .filter(([date]) => Date.parse(date) < TODAY - DAY)
+        .map(([date, counts]) => ({ at: Date.parse(date) + 11 * HOUR, counts }));
+      for (const [hours, counts] of [
+        [-6, { image: 2, video: 1 }], [-0.5, { video: 1 }],
+        [9, { image: 3, text: 1 }], [13, { video: 2, audio: 1 }], [16, { image: 2 }],
+      ]) submittedSamples.push({ at: TODAY + hours * HOUR, counts: { image: 0, video: 0, audio: 0, text: 0, ...counts } });
+
+      const settledSamples = (() => {
+        const random = mulberry32(42);
+        const rows = [];
+        for (let date = REG; date < TODAY - DAY; date += DAY) {
+          if (random() > 0.52) continue;
+          const model = Math.floor(random() * SAMPLE_MODELS.length);
+          rows.push({ at: date + 15 * HOUR, model, credits: 4 + Math.floor(random() * 320) });
+        }
+        for (const [hours, model, credits] of [
+          [-6, 0, 108], [-2, 2, 420], [0.25, 2, 510], [9.5, 0, 182],
+          [10, 4, 40], [13.5, 3, 30], [15, 2, 470], [17, 1, 54],
+        ]) rows.push({ at: TODAY + hours * HOUR, model, credits });
+        return rows;
+      })();
+
+      const creditNumber = new Intl.NumberFormat("zh-CN").format;
+      function periodBounds(period) {
+        const isNaturalYear = /^\d{4}$/.test(period);
+        const year = isNaturalYear ? Number(period) : null;
+        const starts = {
+          today: TODAY, "24h": SAMPLE_NOW - 24 * HOUR, week: TODAY - ((wd(TODAY) + 6) % 7) * DAY,
+          month: Date.UTC(COVERED_YEAR, new Date(TODAY).getUTCMonth(), 1), "30d": SAMPLE_NOW - 30 * DAY,
+          year: TODAY - (52 * 7 + wd(TODAY)) * DAY,
+        };
+        return {
+          start: isNaturalYear ? Date.UTC(year, 0, 1) : starts[period],
+          end: isNaturalYear ? Math.min(SAMPLE_NOW, Date.UTC(year + 1, 0, 1)) : SAMPLE_NOW,
+          step: period === "today" || period === "24h" ? HOUR : DAY,
+          calendar: ["month", "30d", "year"].includes(period) || isNaturalYear,
+          year,
+        };
+      }
+      function usageForRange(start, end, noData) {
+        const totals = SAMPLE_MODELS.map(() => 0);
+        if (!noData) for (const row of settledSamples) {
+          if (row.at >= start && row.at < end) totals[row.model] += row.credits;
+        }
+        const models = SAMPLE_MODELS.map((model, index) => ({ ...model, credits: totals[index] }))
+          .filter((model) => model.credits > 0).sort((left, right) => right.credits - left.credits);
+        const types = Object.fromEntries(Object.keys(USAGE_TYPES).map((kind) => [kind, 0]));
+        for (const model of models) types[model.kind] += model.credits;
+        return { models, types };
+      }
+      function periodSummary(period, noData) {
+        const range = periodBounds(period);
+        const { start, end, step } = range;
+        const first = step === DAY ? Math.floor(start / DAY) * DAY : start;
+        const buckets = Array.from({ length: Math.ceil((end - first) / step) }, (_, index) => ({
+          start: Math.max(start, first + index * step), end: Math.min(first + (index + 1) * step, end),
+          counts: { image: 0, video: 0, audio: 0, text: 0 }, credits: 0,
+        }));
+        if (!noData) {
+          for (const row of submittedSamples) {
+            if (row.at < start || row.at >= end) continue;
+            const bucket = buckets[Math.floor((row.at - first) / step)];
+            for (const kind of Object.keys(row.counts)) bucket.counts[kind] += row.counts[kind];
+          }
+          for (const row of settledSamples) {
+            if (row.at < start || row.at >= end) continue;
+            buckets[Math.floor((row.at - first) / step)].credits += row.credits;
+          }
+        }
+        return {
+          ...range, period, noData, buckets, credits: buckets.reduce((sum, bucket) => sum + bucket.credits, 0),
+          count: buckets.reduce((sum, bucket) => sum + cnt(bucket.counts), 0),
+        };
+      }
       function statsFor() {
         if (empty()) return { total: 0, success: 0, failed: 0, last7d: 0, spent: 0, canvas: 0, avail: 50 };
-        let total = 0, spent = 0, last7d = 0;
-        for (const [k, d] of Object.entries(DATA)) { const c = cnt(d); total += c; spent += d.image * 4 + d.video * 30 + d.audio * 6 + d.text; if (Date.parse(k) > TODAY - 7 * DAY) last7d += c; }
+        const total = submittedSamples.reduce((sum, row) => sum + cnt(row.counts), 0);
+        const spent = settledSamples.reduce((sum, row) => sum + row.credits, 0);
+        const last7d = submittedSamples.filter((row) => row.at >= TODAY - 6 * DAY)
+          .reduce((sum, row) => sum + cnt(row.counts), 0);
         const failed = Math.round(total * 0.07);
         return { total, success: total - failed - 12, failed, last7d, spent, canvas: 14, avail: 1286 };
       }
       function loadOverview() {
-        S.ov = { loading: true, error: false, stats: null, hm: null, hmLoading: false, hmError: false };
+        const overview = { loading: true, error: false, stats: null, summary: null };
+        S.ov = overview;
         renderPanelP();
-        req(700).then(() => { S.ov.loading = false; S.ov.stats = statsFor(); S.ov.hm = activity(S.year, 1, empty()); if (S.tab === "overview") renderPanelP(); })
-          .catch(() => { S.ov.loading = false; S.ov.error = true; if (S.tab === "overview") renderPanelP(); });
+        loadLifetimeStats();
+        switchPeriod(S.period);
       }
-      function switchYear(y) {
-        if (S.ov.hmLoading) return;
-        S.year = y; S.ov.hmLoading = true; S.ov.hmError = false; renderOvHm();
-        req(600).then(() => { S.ov.hmLoading = false; S.ov.hm = activity(y, 1, empty()); renderOvHm(); })
-          .catch(() => { S.ov.hmLoading = false; S.ov.hmError = true; renderOvHm(); });
+      function loadLifetimeStats() {
+        const overview = S.ov;
+        overview.loading = true;
+        overview.error = false;
+        renderLifetimeStats();
+        req(700).then(() => {
+          if (S.ov !== overview) return;
+          overview.loading = false;
+          overview.stats = statsFor();
+          renderLifetimeStats();
+        }).catch(() => {
+          if (S.ov !== overview) return;
+          overview.loading = false;
+          overview.error = true;
+          renderLifetimeStats();
+        });
+      }
+      function switchPeriod(period) {
+        S.period = period;
+        const overview = S.ov;
+        const request = {};
+        overview.usage = null;
+        overview.periodRequest = request;
+        overview.periodLoading = true;
+        overview.periodError = false;
+        hideTip();
+        renderPeriod();
+        renderInlineUsage();
+        req(400).then(() => {
+          if (S.ov !== overview || overview.periodRequest !== request) return;
+          overview.periodLoading = false;
+          overview.summary = periodSummary(period, empty());
+          renderPeriod();
+          selectUsage(overview.summary);
+        }).catch(() => {
+          if (S.ov !== overview || overview.periodRequest !== request) return;
+          overview.periodLoading = false;
+          overview.periodError = true;
+          renderPeriod();
+          renderInlineUsage();
+        });
       }
       function statCard(k, v, s) { return `<div class="card stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`; }
-      function renderOverview(p) {
+      function renderLifetimeStats() {
+        const area = $("#lifetime-stats");
+        if (!area) return;
         if (S.ov.loading) {
-          p.innerHTML = `<div class="grid g4">${'<div class="card"><div class="sk" style="height:12px;width:50%"></div><div class="sk" style="height:26px;width:70%;margin-top:10px"></div></div>'.repeat(4)}</div>
-            <div class="card" style="margin-top:12px"><div class="sk" style="height:110px"></div></div>`;
+          area.innerHTML = '<div class="card"><div class="sk" style="height:12px;width:50%"></div><div class="sk" style="height:26px;width:70%;margin-top:10px"></div></div>'.repeat(4);
           return;
         }
         if (S.ov.error) {
-          p.innerHTML = `<div class="grid g4">${statCard("累计生成", "—", "")}${statCard("成功率", "—", "")}${statCard("画布", "—", "")}${statCard("累计消耗积分", "—", "")}</div>
-            <div class="callout c-bad" style="margin-top:12px"><i data-lucide="circle-x"></i><div><b>概览加载失败</b>（网络异常，模拟）。其他 tab 仍然可以使用。<div style="margin-top:8px"><button class="btn btn-outline btn-sm" onclick="loadOverview()"><i data-lucide="rotate-ccw"></i>重试</button></div></div></div>`;
+          area.innerHTML = `<div class="callout c-bad" style="grid-column:1/-1" role="status"><i data-lucide="circle-x"></i><span>累计指标加载失败</span><button class="btn btn-outline btn-sm" onclick="loadLifetimeStats()">重试</button></div>`;
           icons(); return;
         }
         const s = S.ov.stats, den = s.success + s.failed;
-        p.innerHTML = `
-          <div class="grid g4">
-            ${statCard("累计生成", s.total.toLocaleString(), `近 7 天 ${s.last7d} 次`)}
-            ${statCard("成功率", den ? ((s.success / den) * 100).toFixed(1) + "%" : "—", `成功 ${s.success} · 失败 ${s.failed}`)}
-            ${statCard("画布", s.canvas, "未删除的画布")}
-            ${statCard("累计消耗积分", s.spent.toLocaleString(), `当前可用 ${s.avail.toLocaleString()}`)}
-          </div>
-          <div class="note card" style="margin-top:12px">
-            <div class="row wrapflex" style="margin-bottom:10px"><b style="font-size:14px">生成活跃度</b><span class="muted" style="font-size:12px">按本机时区 Asia/Shanghai 计算 · 不含试跑</span><span class="spacer" id="ySeg"></span></div>
-            <div id="ovHm"></div>
-          </div>
-          <div class="note-txt">热力图只统计“提交的生成任务”，成功和失败都算，因为它统计的是创作行为；成功率另外放在统计卡片里。切换年份时保留旧图并降低透明度，避免闪烁。悬停或用键盘聚焦格子都能看到按类型拆分的数字。</div>`;
-        renderOvHm();
+        area.innerHTML = `
+          ${statCard("累计生成", creditNumber(s.total), `近 7 天 ${s.last7d} 次`)}
+          ${statCard("成功率", den ? ((s.success / den) * 100).toFixed(1) + "%" : "—", `成功 ${s.success} · 失败 ${s.failed}`)}
+          ${statCard("画布", s.canvas, "未删除的画布")}
+          ${statCard("累计消耗积分", creditNumber(s.spent), `当前可用 ${creditNumber(s.avail)}`)}`;
       }
-      function renderOvHm() {
-        const seg = $("#ySeg"), el = $("#ovHm"); if (!el) return;
-        const years = [null, 2026, 2025];
-        seg.innerHTML = `<div class="seg">${years.map((y) => `<button aria-pressed="${y === S.year}" onclick="switchYear(${y})">${y == null ? "最近一年" : y}</button>`).join("")}</div>`;
-        if (S.ov.hmError) {
-          el.innerHTML = `<div class="callout c-bad"><i data-lucide="circle-x"></i><div>热力图加载失败。统计卡片不受影响。<button class="btn btn-outline btn-sm" style="margin-left:8px" onclick="switchYear(S.year)">重试</button></div></div>`;
-        } else {
-          el.innerHTML = heatmapHTML(S.ov.hm);
-          el.classList.toggle("hm-dim", S.ov.hmLoading);
-          bindHeatmap(el);
+      function renderOverview(p) {
+        p.innerHTML = `
+          <div class="grid g4" id="lifetime-stats"></div>
+          <section class="card period-block" aria-labelledby="period-heading">
+            <div class="row wrapflex">
+              <h3 id="period-heading" class="period-card-title">生成活跃度</h3>
+              <div class="seg spacer period-select" role="group" aria-label="统计周期" id="period-select">
+                ${PERIODS.map(([key, label]) => `<button data-period="${key}" aria-pressed="${key === S.period}">${label}</button>`).join("")}
+              </div>
+            </div>
+            <p class="period-range muted" id="period-range" style="margin-top:0"></p>
+            <div id="period-cards"></div>
+          </section>
+          <section class="card usage-inline" id="usage-inline" aria-labelledby="usage-inline-title"></section>`;
+        for (const button of $("#period-select").querySelectorAll("button")) button.addEventListener("click", () => {
+          if (button.dataset.period !== S.period) switchPeriod(button.dataset.period);
+        });
+        renderLifetimeStats();
+        renderPeriod();
+        renderInlineUsage();
+      }
+      const clockLabel = (at) => new Date(at).toISOString().slice(11, 16);
+      const dayLabel = (at) => `${new Date(at).getUTCMonth() + 1}/${new Date(at).getUTCDate()}`;
+      const stampLabel = (at) => `${iso(at)} ${clockLabel(at)}`;
+
+      function periodActivityHTML(summary) {
+        if (summary.calendar) {
+          const dates = summary.buckets.map((bucket) => [iso(bucket.start), bucket]);
+          const days = Object.fromEntries(dates.filter(([, bucket]) => cnt(bucket.counts)).map(([date, bucket]) => [date, bucket.counts]));
+          const buckets = Object.fromEntries(dates);
+          const start = Math.floor(summary.start / DAY) * DAY;
+          const end = Math.floor(summary.buckets.at(-1).start / DAY) * DAY;
+          const label = { month: "本月", "30d": "近 30 天" }[summary.period];
+          return heatmapHTML({ start, end, year: summary.year, days }, { buckets, label });
         }
+        const hourly = summary.step === HOUR;
+        const counts = summary.buckets.map((bucket) => cnt(bucket.counts)).filter(Boolean).sort((left, right) => left - right);
+        const axis = summary.buckets.map((bucket, index) => {
+          if (hourly && index % 6 !== 0) return "";
+          return `<span style="left:${index * 14}px">${hourly ? clockLabel(bucket.start) : WD[wd(bucket.start)]}</span>`;
+        }).join("");
+        const cells = summary.buckets.map((bucket, index) => {
+          const count = cnt(bucket.counts);
+          const title = hourly ? `${dayLabel(bucket.start)} ${clockLabel(bucket.start)} 至 ${iso(bucket.start) === iso(bucket.end) ? "" : dayLabel(bucket.end) + " "}${clockLabel(bucket.end)}` : cnDate(bucket.start);
+          const types = Object.entries(bucket.counts).filter(([, value]) => value > 0).map(([kind, value]) => `${USAGE_TYPES[kind]} ${value}`).join(" · ");
+          return heatCellHTML({ row: 0, col: index, start: bucket.start, level: levelOf(count, counts), label: `${title} · ${count} 次生成`, types, settlement: `已结算 ${creditNumber(bucket.credits)} 积分` });
+        }).join("");
+        return `<div class="hm-scroll"><div class="strip-axis muted" style="width:${summary.buckets.length * 14 + (hourly ? 28 : 0)}px">${axis}</div><div class="hm-grid hm-strip" role="grid" aria-label="${hourly ? "小时" : "每日"}生成活跃热力图">${cells}</div></div>
+          <div class="hm-foot"><span>共 <b>${creditNumber(summary.count)}</b> 次生成</span><span class="spacer legend">少 ${[0, 1, 2, 3, 4].map((level) => `<span class="cell l${level}"></span>`).join("")} 多</span></div>`;
+      }
+      function modelRowsHTML(summary, kind) {
+        const models = summary.models.filter((model) => kind === "all" || kind === model.kind);
+        return models.map((model) => `<li>
+          <span class="usage-logo ${MODEL_LOGOS[model.vendor] ? "brand-logo" : ""}" aria-hidden="true">${modelLogoHTML(model)}</span>
+          <span class="usage-model-name">${esc(model.name || "模型未记录")}<small class="muted">${USAGE_TYPES[model.kind]}</small></span>
+          <span class="usage-model-amount">${creditNumber(model.credits)} 积分</span>
+        </li>`).join("") || '<li class="muted usage-empty">该类型暂无已结算积分</li>';
+      }
+      const MODEL_LOGOS = {
+        kling: `<svg height="68%" style="flex:none;line-height:1" viewBox="0 0 24 24" width="68%" xmlns="http://www.w3.org/2000/svg"><path d="M5.412 13.775A23.193 23.193 0 017.41 9.32c3.17-5.492 7.795-8.757 10.33-7.294C12.038-1.266 4.598.944 1.122 6.964A13.378 13.378 0 00.085 9.22c-.259.739.092 1.534.77 1.926l4.557 2.63z" fill="url(#lobe-icons-kling-0-_R_0_)"></path><path d="M18.588 10.164a23.188 23.188 0 01-1.999 4.455c-3.17 5.492-7.795 8.758-10.33 7.294 5.703 3.293 13.143 1.082 16.619-4.938a13.392 13.392 0 001.037-2.255c.259-.738-.092-1.534-.77-1.925l-4.557-2.63z" fill="url(#lobe-icons-kling-1-_R_0_)"></path><path d="M16.59 14.62c3.17-5.492 3.686-11.13 1.15-12.594C15.207.563 10.582 3.83 7.41 9.32c2.074-3.59 5.809-5.315 8.344-3.852 2.534 1.464 2.908 5.56.835 9.151z" fill="url(#lobe-icons-kling-2-_R_0_)"></path><path d="M7.41 9.32c-3.17 5.492-3.686 11.13-1.15 12.593 2.534 1.464 7.159-1.802 10.33-7.294-2.074 3.591-5.809 5.316-8.344 3.852-2.534-1.463-2.908-5.56-.835-9.15z" fill="url(#lobe-icons-kling-3-_R_0_)"></path><defs><radialGradient cx="0" cy="0" gradientTransform="matrix(7.47772 -12.51022 17.14368 10.24728 5.173 13.637)" gradientUnits="userSpaceOnUse" id="lobe-icons-kling-0-_R_0_" r="1"><stop offset=".095" stop-color="#FFF959"></stop><stop offset=".326" stop-color="#0DF35E"></stop><stop offset=".64" stop-color="#0BF2F9"></stop><stop offset="1" stop-color="#04A6F0"></stop></radialGradient><radialGradient cx="0" cy="0" gradientTransform="rotate(120.868 6.491 10.491) scale(14.5747 19.9728)" gradientUnits="userSpaceOnUse" id="lobe-icons-kling-1-_R_0_" r="1"><stop offset=".095" stop-color="#FFF959"></stop><stop offset=".326" stop-color="#0DF35E"></stop><stop offset=".64" stop-color="#0BF2F9"></stop><stop offset="1" stop-color="#04A6F0"></stop></radialGradient><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-kling-2-_R_0_" x1="15.578" x2="18.062" y1="1.798" y2="9.861"><stop stop-color="#003EFF"></stop><stop offset="1" stop-color="#0BFFE7"></stop></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-kling-3-_R_0_" x1="8.422" x2="5.938" y1="22.142" y2="14.079"><stop stop-color="#003EFF"></stop><stop offset="1" stop-color="#0BFFE7"></stop></linearGradient></defs></svg>`,
+        gemini: `<svg height="68%" style="flex:none;line-height:1" viewBox="0 0 24 24" width="68%" xmlns="http://www.w3.org/2000/svg"><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="#3186FF"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-0-_R_0_)"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-1-_R_0_)"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-2-_R_0_)"></path><defs><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-0-_R_0_" x1="7" x2="11" y1="15.5" y2="12"><stop stop-color="#08B962"></stop><stop offset="1" stop-color="#08B962" stop-opacity="0"></stop></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-1-_R_0_" x1="8" x2="11.5" y1="5.5" y2="11"><stop stop-color="#F94543"></stop><stop offset="1" stop-color="#F94543" stop-opacity="0"></stop></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-2-_R_0_" x1="3.5" x2="17.5" y1="13.5" y2="12"><stop stop-color="#FABC12"></stop><stop offset=".46" stop-color="#FABC12" stop-opacity="0"></stop></linearGradient></defs></svg>`,
+        elevenlabs: `<svg fill="currentColor" fill-rule="evenodd" height="68%" style="flex:none;line-height:1" viewBox="0 0 24 24" width="68%" xmlns="http://www.w3.org/2000/svg"><path d="M5 0h5v24H5V0zM14 0h5v24h-5V0z"></path></svg>`,
+        nanobanana: `<svg height="68%" style="flex:none;line-height:1" viewBox="0 0 24 24" width="68%" xmlns="http://www.w3.org/2000/svg"><path d="M1.5 19.824c0-.548.444-.992.991-.992h.744a.991.991 0 010 1.983H2.49a.991.991 0 01-.991-.991z" fill="#F3AD61"></path><path d="M14.837 13.5h7.076c.522 0 .784-.657.413-1.044l-1.634-1.704a3.183 3.183 0 00-4.636 0l-1.633 1.704c-.37.385-.107 1.044.414 1.044zM3.587 13.5h7.076c.521 0 .784-.659.414-1.044l-1.635-1.704a3.183 3.183 0 00-4.636 0l-1.633 1.704c-.37.385-.107 1.044.414 1.044z" fill="#F9C23C"></path><path d="M12.525 1.521c3.69-.53 5.97 8.923 4.309 12.744-1.662 3.82-5.248 4.657-9.053 6.152a3.49 3.49 0 01-1.279.244c-1.443 0-2.227 1.187-2.774-.282-.707-1.9.22-4.031 2.069-4.757 2.014-.79 3.084-2.308 3.89-4.364.82-2.096.877-2.956.873-5.241-.003-1.827-.123-4.195 1.965-4.496z" fill="#FEEFC2"></path><path d="M16.834 14.264l-7.095-3.257c-.815 1.873-2.29 3.308-4.156 4.043-2.16.848-3.605 3.171-2.422 5.54 2.364 4.727 13.673-.05 13.673-6.325z" fill="#FCD53F"></path><path clip-rule="evenodd" d="M13.68 12.362c.296.094.46.41.365.707-1.486 4.65-5.818 6.798-9.689 6.997a.562.562 0 11-.057-1.124c3.553-.182 7.372-2.138 8.674-6.216a.562.562 0 01.707-.364z" fill="#F9C23C" fill-rule="evenodd"></path><path d="M17.43 19.85l-7.648-8.835h6.753c1.595.08 2.846 1.433 2.846 3.073v5.664c0 .997-.898 1.302-1.95.098z" fill="#FFF478"></path></svg>`,
+        flux: `<svg fill="currentColor" fill-rule="evenodd" height="68%" style="flex:none;line-height:1" viewBox="0 0 24 24" width="68%" xmlns="http://www.w3.org/2000/svg"><path d="M0 20.683L12.01 2.5 24 20.683h-2.233L12.009 5.878 3.471 18.806h12.122l1.239 1.877H0z"></path><path d="M8.069 16.724l2.073-3.115 2.074 3.115H8.069zM18.24 20.683l-5.668-8.707h2.177l5.686 8.707h-2.196zM19.74 11.676l2.13-3.19 2.13 3.19h-4.26z"></path></svg>`,
+      };
+      function modelLogoHTML(model) {
+        return MODEL_LOGOS[model.vendor] || (model.name ? esc([...model.name][0]) : '<i data-lucide="layers"></i>');
+      }
+      function renderPeriod() {
+        const area = $("#period-cards");
+        if (!area) return;
+        const { summary, periodError, periodLoading } = S.ov;
+        const { start, end } = summary && !periodError ? summary : periodBounds(S.period);
+        $("#period-range").textContent = `${stampLabel(start)} 至 ${stampLabel(end)} · Asia/Shanghai`;
+        for (const button of $("#period-select").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.period === S.period));
+        area.setAttribute("aria-busy", String(Boolean(periodLoading)));
+        if (periodError) {
+          area.innerHTML = `<div class="callout c-bad" role="status"><i data-lucide="circle-x"></i><span>热力图加载失败</span><button class="btn btn-outline btn-sm" onclick="switchPeriod(S.period)">重试</button></div>`;
+        } else if (!summary) {
+          area.innerHTML = '<div class="sk" style="height:136px"></div>';
+        } else {
+          area.innerHTML = `<div ${periodLoading ? 'class="hm-dim" inert' : ''}>${periodActivityHTML(summary)}</div>`;
+          if (!periodLoading) {
+            bindHeatmap(area, null, (cell) => {
+              const start = Number(cell.dataset.t);
+              const bucket = summary.buckets.find((entry) => entry.start === start);
+              if (bucket) toggleUsageBucket(bucket);
+            });
+            markSelectedCell();
+          }
+        }
+        icons();
+      }
+
+      function toggleUsageBucket(bucket) {
+        const current = S.ov.usage;
+        if (current?.bucket && current.range.start === bucket.start) selectUsage(S.ov.summary);
+        else selectUsage(bucket, true);
+      }
+      function markSelectedCell() {
+        const active = S.ov.usage;
+        const selected = active?.bucket ? String(active.range.start) : null;
+        for (const cell of document.querySelectorAll("#period-cards [data-t]")) {
+          cell.setAttribute("aria-selected", String(cell.dataset.t === selected));
+        }
+      }
+      function selectUsage(range, bucket = false) {
+        const detail = { range, bucket, filter: "all", data: null, phase: "loading" };
+        S.ov.usage = detail;
+        markSelectedCell();
+        renderInlineUsage();
+        loadUsage(detail);
+      }
+      function loadUsage(detail) {
+        if (detail.range.credits === 0) {
+          detail.phase = "empty";
+          renderUsageView();
+          return;
+        }
+        detail.phase = "loading";
+        renderUsageView();
+        req(250).then(() => {
+          if (S.ov.usage !== detail) return;
+          detail.data = usageForRange(detail.range.start, detail.range.end, S.ov.summary.noData);
+          detail.phase = "ready";
+          renderUsageView();
+        }).catch(() => {
+          if (S.ov.usage !== detail) return;
+          detail.phase = "error";
+          renderUsageView();
+        });
+      }
+      function renderInlineUsage() {
+        const section = $("#usage-inline");
+        if (!section) return;
+        const detail = S.ov.usage;
+        const scope = detail?.bucket ? "已选时段" : "整个周期";
+        const range = detail?.range || periodBounds(S.period);
+        section.innerHTML = `<header>
+          <div class="row wrapflex"><h3 id="usage-inline-title" tabindex="-1" class="period-card-title">积分消耗</h3>
+          ${detail ? `<b>${creditNumber(range.credits)} 积分</b>` : '<b class="muted">—</b>'}
+          ${detail?.bucket ? '<button id="clear-usage" class="btn btn-outline btn-sm">返回整个周期</button>' : ''}</div>
+          <p class="muted period-range">${scope} · ${stampLabel(range.start)} 至 ${stampLabel(range.end)}</p>
+        </header><div id="usage-inline-body"></div>`;
+        const reset = $("#clear-usage", section);
+        if (reset) reset.addEventListener("click", () => {
+          selectUsage(S.ov.summary);
+          $("#usage-inline-title")?.focus({ preventScroll: true });
+        });
+        renderUsageView();
+      }
+      function renderUsageView() {
+        const body = $("#usage-inline-body");
+        if (!body) return;
+        const detail = S.ov.usage;
+        const phase = detail?.phase || (S.ov.periodError ? "unavailable" : "loading");
+        body.setAttribute("aria-busy", String(phase === "loading"));
+        if (phase === "ready") {
+          renderUsageBody(detail, body);
+          return;
+        }
+        const status = {
+          empty: '<p class="usage-status muted">暂无已结算的积分消耗</p>',
+          unavailable: '<p class="usage-status muted">请重试加载热力图</p>',
+          error: '<div class="row usage-status" role="status"><span class="muted">明细加载失败</span><button class="btn btn-outline btn-sm spacer">重试</button></div>',
+          loading: '<div class="usage-status" role="status" aria-label="正在加载积分消耗"><div class="sk" style="height:36px"></div></div>',
+        };
+        body.innerHTML = status[phase];
+        if (phase === "error") $("button", body).addEventListener("click", () => {
+          $("#usage-inline-title")?.focus({ preventScroll: true });
+          loadUsage(detail);
+        });
+      }
+      function renderUsageBody(detail, body) {
+        const usage = detail.data;
+        const kinds = Object.keys(USAGE_TYPES).filter((kind) => kind !== "other" || usage.types.other > 0);
+        body.innerHTML = `<dl class="usage-types">${kinds.map((kind) => `<div><dt class="muted">${USAGE_TYPES[kind]}</dt><dd>${creditNumber(usage.types[kind])} 积分</dd></div>`).join("")}</dl>
+          <div class="seg" role="group" aria-label="按类型筛选模型">${["all", ...kinds].map((kind) => `<button aria-pressed="${kind === detail.filter}" data-kind="${kind}">${USAGE_TYPES[kind] || "全部"}</button>`).join("")}</div>
+          <ul class="usage-models" aria-label="模型积分消耗">${modelRowsHTML(usage, detail.filter)}</ul>`;
+        const filters = body.querySelectorAll("[data-kind]");
+        for (const filter of filters) filter.addEventListener("click", () => {
+          detail.filter = filter.dataset.kind;
+          for (const option of filters) option.setAttribute("aria-pressed", String(option === filter));
+          const list = $(".usage-models", body);
+          list.innerHTML = modelRowsHTML(usage, detail.filter);
+          list.scrollTop = 0;
+          icons();
+        });
         icons();
       }
 

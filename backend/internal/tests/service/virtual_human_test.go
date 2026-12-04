@@ -91,7 +91,7 @@ func (r *vhRepo) CreateHumanWithImage(_ context.Context, h *model.VirtualHuman, 
 	return nil
 }
 
-func (r *vhRepo) DeleteHuman(_ context.Context, userID, id uint64) error {
+func (r *vhRepo) DeleteHuman(_ context.Context, userID, id uint64, _ []model.VirtualHumanImage) error {
 	h, ok := r.humans[id]
 	if !ok || h.UserID != userID {
 		return repository.ErrNotFound
@@ -187,7 +187,7 @@ func (r *vhRepo) SetImageSort(_ context.Context, userID, id uint64, s int) error
 	return nil
 }
 
-func (r *vhRepo) DeleteImage(_ context.Context, userID, id uint64) error {
+func (r *vhRepo) DeleteImage(_ context.Context, userID, id uint64, _ int64) error {
 	img, ok := r.images[id]
 	if !ok || img.UserID != userID {
 		return repository.ErrNotFound

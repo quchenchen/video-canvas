@@ -18,6 +18,7 @@ export type CollaborationBatch = {
   epoch: CanvasVersion;
   /** 操作所依据的确认版本。 */
   baseRevision: CanvasVersion;
+  guardGenerationInputs?: boolean;
   /** 稳定重试键。 */
   opId: string;
   /** 同一事务确认的语义操作。 */
@@ -220,6 +221,36 @@ export function copyCanvasAssetToLibrary(
 /** 提交固定正文及操作 ID。 */
 export function commitCollaboration(id: string, batch: CollaborationBatch, signal?: AbortSignal) {
   return service.post<CollaborationResult>(`${path(id)}/ops`, batch, { silent: true, signal });
+}
+
+export type CanvasAgentSuggestion = {
+  id: string;
+  revision: CanvasVersion;
+  available: boolean;
+  fields: { recordId: string; field: string; current: unknown; proposed: unknown }[];
+};
+
+/** 读取当前用户在协作会话内待处理的小镜建议。 */
+export function listCanvasAgentSuggestions(id: string, epoch: CanvasVersion, signal: AbortSignal) {
+  return service.get<CanvasAgentSuggestion[]>(
+    `${path(id)}/agent-suggestions`,
+    { epoch },
+    { signal, silent: true },
+  );
+}
+
+/** 携带面板上已比较的版本确认或放弃建议。 */
+export function decideCanvasAgentSuggestion(
+  id: string,
+  epoch: CanvasVersion,
+  item: CanvasAgentSuggestion,
+  apply: boolean,
+) {
+  return service.post<{ status: "applied" | "dismissed"; revision: CanvasVersion }>(
+    `${path(id)}/agent-suggestions/${encodeURIComponent(item.id)}`,
+    { epoch, revision: item.revision, apply },
+    { silent: true },
+  );
 }
 
 /** 条件式撤销本人最近一次已确认编辑。 */

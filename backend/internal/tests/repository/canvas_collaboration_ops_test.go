@@ -25,6 +25,7 @@ func newCollaborationFixture(t *testing.T) (*gorm.DB, *repository.CanvasCollabor
 func newCollaborationFixtureWithPayload(t *testing.T, payload string) (*gorm.DB, *repository.CanvasCollaborationRepository, uint64, uint64, uint64, *model.CanvasProject) {
 	t.Helper()
 	db := isolatedDB(t, &model.CanvasProject{}, &model.CanvasViewer{}, &model.CanvasCollaborationRecord{},
+		&model.CanvasAgentSuggestion{},
 		&model.CanvasCollaborationReceipt{}, &model.CanvasCollaborationEvent{}, &model.CanvasCollaborationCheckpoint{}, &model.GenerationTask{}, &model.StoryboardSplitJob{}, &model.CanvasComposeJob{})
 	users := make([]model.User, 3)
 	for index := range users {
@@ -177,6 +178,22 @@ func TestCanvasCollaborationAccess(t *testing.T) {
 	}
 	if _, err := share.SharedCanvas(ctx, editor, project.ID); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("撤权后不能读取画布: %v", err)
+	}
+}
+
+func TestCanvasCollaborationRoomReadersDistinguishesLookupFailure(t *testing.T) {
+	_, repo, owner, _, viewer, project := newCollaborationFixture(t)
+	denied := repo.RoomReaders(t.Context(), []uint64{viewer}, project.ID)
+	if denied == nil || len(denied) != 0 {
+		t.Fatalf("未受邀用户应得到明确拒绝: %v", denied)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if allowed := repo.RoomReaders(ctx, []uint64{owner}, project.ID); allowed != nil {
+		t.Fatalf("取消授权查询不能视为明确拒绝: %v", allowed)
+	}
+	if allowed := repo.RoomReaders(t.Context(), []uint64{owner}, project.ID); !allowed[owner] {
+		t.Fatalf("查询恢复后应返回当前权限: %v", allowed)
 	}
 }
 

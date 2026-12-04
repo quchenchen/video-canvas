@@ -306,6 +306,7 @@ func (g *AgentGenerator) submit(ctx context.Context, run *model.AgentRun, approv
 	}
 	if run.CollaborationEpoch > 0 {
 		req.Collaboration = &model.CanvasGenerationBinding{Epoch: run.CollaborationEpoch, Revision: revision}
+		req.AgentInputFingerprint = src.InputFingerprint()
 	}
 	resp, err := g.tasks.Create(ctx, run.UserID, key, req)
 	if err != nil {

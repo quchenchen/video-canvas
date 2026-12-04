@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { listVirtualHumans } from "@/api/virtual-human";
-import type { VirtualHumanDto } from "@/api/virtual-human/type";
+import type { FilingChannelOption, VirtualHumanDto } from "@/api/virtual-human/type";
 import { shouldPoll } from "@/utils/virtual-human/virtual-human";
 
 /** 有图片审核中时的轮询间隔（毫秒）：方舟没有回调，后端对同一用户也按 3 秒节流 */
@@ -16,6 +16,7 @@ const POLL_MS = 3000;
  */
 export function useVirtualHumans(enabled = true) {
   const [humans, setHumans] = useState<VirtualHumanDto[] | null>(null);
+  const [filingChannels, setFilingChannels] = useState<FilingChannelOption[]>([]);
   const [filingReady, setFilingReady] = useState(false);
   const [error, setError] = useState(false);
   /** 递增一次就重拉一次 */
@@ -31,6 +32,7 @@ export function useVirtualHumans(enabled = true) {
         if (!active) return;
         setHumans(list.items);
         setFilingReady(list.filingReady);
+        setFilingChannels(list.filingChannels ?? []);
         setError(false);
       })
       .catch(() => {
@@ -72,6 +74,7 @@ export function useVirtualHumans(enabled = true) {
     humans,
     /** 管理员是否已配置好虚拟人像库；false 时不能加入新图片 */
     filingReady,
+    filingChannels,
     /** 还没拿到第一份数据 */
     loading: enabled && humans === null && !error,
     error: error && humans === null,

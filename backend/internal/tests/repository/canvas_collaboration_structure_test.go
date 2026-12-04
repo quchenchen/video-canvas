@@ -118,3 +118,91 @@ func collaborationEdgeBatch(project *model.CanvasProject, opID, id string) repos
 	return repository.CanvasCollaborationBatch{Epoch: project.CollaborationEpoch, BaseRevision: project.Revision, OpID: opID,
 		Changes: []repository.CanvasCollaborationChange{{Kind: "edge", ID: id, Action: "create", Value: json.RawMessage(`{"source":"node","target":"other"}`)}}}
 }
+
+func TestCanvasCollaborationStructuralHistoryConverges(t *testing.T) {
+	db, repo, owner, editor, _, project := newCollaborationFixture(t)
+	ctx := t.Context()
+	if err := repository.NewCanvasShareRepository(db).GrantRole(ctx, owner, project.ID, editor, model.CanvasRoleEditor); err != nil {
+		t.Fatal(err)
+	}
+	group := collaborationEdit(project, "group-and-move", "parentId", `"new-group"`)
+	group.Changes[0].Fields["position"] = json.RawMessage(`{"x":10,"y":20}`)
+	group.Changes = append(group.Changes, repository.CanvasCollaborationChange{
+		Kind: "group", ID: "new-group", Action: "create", Value: json.RawMessage(`{"position":{"x":1,"y":2},"data":{"label":"新组"}}`),
+	})
+	create := collaborationEdit(project, "create-and-connect", "data.label", `"不同账号的标题"`)
+	create.Changes = append(create.Changes,
+		repository.CanvasCollaborationChange{Kind: "node", ID: "other", Action: "create", Value: json.RawMessage(`{"position":{"x":200,"y":30},"data":{"kind":"image","label":"接续镜头"}}`)},
+		repository.CanvasCollaborationChange{Kind: "edge", ID: "link", Action: "create", Value: json.RawMessage(`{"source":"node","target":"other"}`)})
+	for index, input := range []struct {
+		actor uint64
+		batch repository.CanvasCollaborationBatch
+	}{{owner, group}, {editor, create}} {
+		result, err := repo.Commit(ctx, input.actor, project.ID, input.batch)
+		if want := project.Revision + uint64(index) + 1; err != nil || result.Revision != want || len(result.Changes) != len(input.batch.Changes) {
+			t.Fatalf("按独立字段并写时整批应通过：%s，%+v，%v", input.batch.OpID, result, err)
+		}
+		status, err := repo.ReceiptStatus(ctx, input.actor, project.ID, project.CollaborationEpoch, input.batch.OpID)
+		if err != nil || status.Result != "applied" || status.Revision != result.Revision {
+			t.Fatalf("收据与确认版本不一致：%+v，%v", status, err)
+		}
+	}
+	bad := collaborationEdit(project, "reject-whole-batch", "data.prompt", `"不得保存"`)
+	bad.BaseRevision += 2
+	bad.Changes = append(bad.Changes, repository.CanvasCollaborationChange{Kind: "edge", ID: "orphan", Action: "create", Value: json.RawMessage(`{"source":"node","target":"missing"}`)})
+	if _, err := repo.Commit(ctx, editor, project.ID, bad); !errors.Is(err, repository.ErrCanvasCollaborationInvalidBatch) {
+		t.Fatalf("孤儿连线应拒绝整批操作：%v", err)
+	}
+	for index, redo := range []bool{false, true} {
+		result, err := repo.Undo(ctx, owner, project.ID, repository.CanvasCollaborationUndo{
+			Epoch: project.CollaborationEpoch, OpID: fmt.Sprintf("restore-group-%t", redo), Redo: redo,
+		})
+		if want := project.Revision + uint64(index) + 3; err != nil || result.Revision != want || len(result.Changes) != 2 || len(result.Skipped) != 0 {
+			t.Fatalf("个人撤销及重做应仅影响分组和移动：%+v，%v", result, err)
+		}
+	}
+	assertStructuralHistoryConvergence(t, repo, project, owner, editor)
+}
+
+func assertStructuralHistoryConvergence(t *testing.T, repo *repository.CanvasCollaborationRepository, project *model.CanvasProject, owner, editor uint64) {
+	t.Helper()
+	ctx := t.Context()
+	want := project.Revision + 4
+	live, _, err := repo.Snapshot(ctx, owner, project.ID)
+	if err != nil || live.Revision != want {
+		t.Fatalf("确认版本应恰好推进四版：%+v，%v", live, err)
+	}
+	member, _, err := repo.Snapshot(ctx, editor, project.ID)
+	if err != nil || member.Revision != want || !jsonEqual(member.PayloadJSON, string(live.PayloadJSON)) {
+		t.Fatalf("两位参与者应读取同一图谱与版本：%+v，%v", member, err)
+	}
+	history, err := repo.HistoricalSnapshot(ctx, owner, project.ID, project.CollaborationEpoch, want)
+	if err != nil || !jsonEqual(history.PayloadJSON, string(live.PayloadJSON)) {
+		t.Fatalf("历史回放应与权威图谱相同：%+v，%v", history, err)
+	}
+	var graph struct {
+		Nodes []struct {
+			ID       string `json:"id"`
+			ParentID string `json:"parentId"`
+			Data     struct{ Label, Prompt string }
+		}
+		Edges []struct{ ID, Source, Target string }
+	}
+	if err := json.Unmarshal(live.PayloadJSON, &graph); err != nil || len(graph.Nodes) != 4 || len(graph.Edges) != 1 {
+		t.Fatalf("应保留四个唯一节点与一条确认连线：%s，%v", live.PayloadJSON, err)
+	}
+	edge := graph.Edges[0]
+	if edge.ID != "link" || edge.Source != "node" || edge.Target != "other" {
+		t.Fatalf("确认连线错误：%+v", edge)
+	}
+	ids := make(map[string]bool, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		if ids[node.ID] || (node.ID == "node" && (node.ParentID != "new-group" || node.Data.Label != "不同账号的标题" || node.Data.Prompt != "")) {
+			t.Fatalf("节点重复，或独立改动丢失，或拒绝批次部分生效：%s", live.PayloadJSON)
+		}
+		ids[node.ID] = true
+	}
+	if !ids[edge.Source] || !ids[edge.Target] || !ids["new-group"] {
+		t.Fatalf("最终图谱含孤儿关系：%s", live.PayloadJSON)
+	}
+}

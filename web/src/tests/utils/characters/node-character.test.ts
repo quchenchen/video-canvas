@@ -91,8 +91,67 @@ describe("characterRefsOfNode：节点自带的数据 → 绑定要用的素材�
     expect(characterRefsOfNode("n1", data({ status: "running" }))).toBeNull();
   });
 
+  test("当前主图引用跟随 activeOutputId，而不是过期的 assetId 镜像", () => {
+    const refs = characterRefsOfNode(
+      "n1",
+      data({
+        assetId: "old",
+        outputs: [
+          {
+            id: "old",
+            src: "/old.png",
+            mediaType: "image",
+            assetId: "old",
+            createdAt: 1,
+          },
+          {
+            id: "current",
+            src: "/current.png",
+            mediaType: "image",
+            assetId: "current",
+            createdAt: 2,
+          },
+        ],
+        activeOutputId: "current",
+      }),
+    );
+    expect(refs?.avatarAssetId).toBe("current");
+  });
+
+  test("已删除的音色保留在角色数据中，但不再作为生成引用", () => {
+    const refs = characterRefsOfNode(
+      "n1",
+      data({
+        character: character({
+          voice: {
+            mode: "audio",
+            assetId: "20",
+            src: "/a/20.mp3",
+            origin: "upload",
+            invalid: true,
+          },
+        }),
+      }),
+    );
+    expect(refs?.voiceAssetId).toBeNull();
+  });
+
   test("没有声音：voiceAssetId 为 null", () => {
     expect(characterRefsOfNode("n1", data())?.voiceAssetId).toBeNull();
+  });
+
+  test("画布查询到失效音色后，生成引用只保留角色图片", () => {
+    const node = data({
+      assetId: "10",
+      character: character({
+        voice: { mode: "audio", assetId: "20", src: "/a/20.mp3", origin: "upload" },
+      }),
+    });
+    expect(characterRefsOfNode("n1", node, undefined, new Set(["20"]))).toMatchObject({
+      avatarAssetId: "10",
+      voiceAssetId: null,
+    });
+    expect(characterRefsOfNode("n1", node, undefined, new Set(["21"]))?.voiceAssetId).toBe("20");
   });
 
   test("声音生成及回填期间保留等待状态，失败或取消不阻止复用已绑定声音", () => {

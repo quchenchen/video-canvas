@@ -259,7 +259,7 @@ func (s *StoryboardService) finishJob(ctx context.Context, job *model.Storyboard
 		if err := finishSplitCanvas(ctx, tx, job, result); err != nil {
 			return err
 		}
-		got, cerr := chargeSplitTx(ctx, tx, job.UserID, job.CanvasID, credits)
+		got, cerr := chargeSplitTx(ctx, tx, job, credits)
 		if cerr != nil {
 			return cerr
 		}
@@ -444,11 +444,11 @@ func (s *StoryboardService) checkBalance(ctx context.Context, userID uint64, sna
 // chargeSplitTx 在账户锁内扣拆分镜费：实扣封顶在可用积分，不扣成负数、不动进行中任务冻结的积分；
 // 和其他同步文本调用一样成对写一条冻结流水和一条结算流水（金额相同），后台对账等式保持成立。返回实扣积分。
 // 必须在业务事务里调用：扣费和任务终态在同一个事务里。
-func chargeSplitTx(ctx context.Context, tx repository.StoryboardTx, userID, canvasID uint64, credits int) (int, error) {
+func chargeSplitTx(ctx context.Context, tx repository.StoryboardTx, job *model.StoryboardSplitJob, credits int) (int, error) {
 	if credits <= 0 {
 		return 0, nil
 	}
-	credit, err := tx.LockCredit(ctx, userID)
+	credit, err := tx.LockCredit(ctx, job.UserID)
 	if errors.Is(err, repository.ErrNotFound) {
 		return 0, nil
 	}
@@ -460,11 +460,14 @@ func chargeSplitTx(ctx context.Context, tx repository.StoryboardTx, userID, canv
 		return 0, nil
 	}
 	for _, typ := range []string{model.LedgerFreeze, model.LedgerSettle} {
-		if _, err := tx.InsertLedger(ctx, &model.CreditLedger{UserID: userID, CanvasID: &canvasID, Type: typ, Amount: charged, Note: "分镜表拆分镜"}); err != nil {
+		if _, err := tx.InsertLedger(ctx, &model.CreditLedger{
+			UserID: job.UserID, CanvasID: &job.CanvasID, Type: typ, Amount: charged, Note: "分镜表拆分镜",
+			UsageKind: model.KindText, UsageModelKey: job.ModelKey,
+		}); err != nil {
 			return 0, err
 		}
 	}
-	if err := tx.AddCredit(ctx, userID, -charged, 0); err != nil {
+	if err := tx.AddCredit(ctx, job.UserID, -charged, 0); err != nil {
 		return 0, err
 	}
 	return charged, nil

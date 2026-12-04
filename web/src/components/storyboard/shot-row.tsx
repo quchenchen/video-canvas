@@ -4,6 +4,11 @@ import { GripVertical } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import type { StoryboardShot } from "@/types";
+import {
+  readCollaborationTextDraft,
+  writeCollaborationTextDraft,
+  type CollaborationTextDraft,
+} from "@/utils/canvas/collaboration-session";
 import { formatShotNumber } from "@/utils/storyboard/shots";
 
 import { DurationInput } from "./duration-input";
@@ -71,6 +76,7 @@ function TextCell({
   required,
   autoFocus,
   onCommit,
+  draftKey,
 }: {
   value: string;
   label: string;
@@ -78,35 +84,76 @@ function TextCell({
   required?: boolean;
   autoFocus?: boolean;
   onCommit: (value: string) => void;
+  draftKey?: string;
 }) {
-  const [text, setText] = useState(value);
-  const [shown, setShown] = useState(value);
+  const [draft, setLocalDraft] = useState(() => readCollaborationTextDraft(draftKey));
+  const setDraft = (next: CollaborationTextDraft | null) => {
+    writeCollaborationTextDraft(draftKey, next);
+    setLocalDraft(next);
+  };
   const [touched, setTouched] = useState(false);
-  // 外面改了内容（撤销等）时跟着变
-  if (value !== shown) {
-    setShown(value);
-    setText(value);
-  }
+  const text = draft?.text ?? value;
   const invalid = required && touched && !text.trim();
 
   return (
-    <textarea
-      aria-label={label}
-      aria-invalid={invalid || undefined}
-      rows={1}
-      value={text}
-      placeholder={placeholder}
-      autoFocus={autoFocus}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={() => {
-        setTouched(true);
-        if (text !== value) onCommit(text);
-      }}
-      className={cn(
-        "nodrag hover:bg-chrome-hover focus:bg-background focus:ring-node-ring/60 placeholder:text-muted-foreground/70 field-sizing-content max-h-[6.5rem] min-h-9 w-full resize-none overflow-y-auto rounded-lg bg-transparent px-2 py-1.5 text-sm leading-6 outline-none focus:ring-1",
-        invalid && "ring-destructive/50 placeholder:text-destructive/70 ring-1",
+    <div className="min-w-0">
+      <textarea
+        aria-label={label}
+        aria-invalid={invalid || undefined}
+        rows={1}
+        value={text}
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+        onFocus={() =>
+          setLocalDraft((current) => current ?? { base: value, text: value, review: false })
+        }
+        onChange={(e) =>
+          setDraft({
+            base: draft?.base ?? value,
+            text: e.target.value,
+            review: draft?.review ?? false,
+          })
+        }
+        onBlur={() => {
+          setTouched(true);
+          if (
+            draft &&
+            text !== draft.base &&
+            text !== value &&
+            (draft.review || draft.base !== value)
+          ) {
+            setDraft({ ...draft, review: true });
+            return;
+          }
+          setDraft(null);
+          if (draft && text !== draft.base && text !== value) onCommit(text);
+        }}
+        className={cn(
+          "nodrag hover:bg-chrome-hover focus:bg-background focus:ring-node-ring/60 placeholder:text-muted-foreground/70 field-sizing-content max-h-[6.5rem] min-h-9 w-full resize-none overflow-y-auto rounded-lg bg-transparent px-2 py-1.5 text-sm leading-6 outline-none focus:ring-1",
+          invalid && "ring-destructive/50 placeholder:text-destructive/70 ring-1",
+        )}
+      />
+      {draft?.review && draft.text !== value && (
+        <div className="text-muted-foreground grid gap-1 px-2 text-xs" role="status">
+          <span className="break-words">当前内容：{value || "（空）"}</span>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="nodrag underline" onClick={() => setDraft(null)}>
+              保留当前内容
+            </button>
+            <button
+              type="button"
+              className="nodrag underline"
+              onClick={() => {
+                setDraft(null);
+                onCommit(draft.text);
+              }}
+            >
+              使用我的草稿
+            </button>
+          </div>
+        </div>
       )}
-    />
+    </div>
   );
 }
 
@@ -121,6 +168,7 @@ export const ShotRow = memo(function ShotRow({
   highlight,
   uploading,
   actions,
+  draftScope,
 }: {
   shot: StoryboardShot;
   number: number;
@@ -130,9 +178,12 @@ export const ShotRow = memo(function ShotRow({
   /** 刚由拆分镜写进来：底色短暂高亮，标出哪些是新来的 */
   highlight?: boolean;
   actions: ShotRowActions;
+  draftScope?: string;
 }) {
   const drag = useDragControls();
   const change = (patch: ShotPatch) => actions.onChange(shot.id, patch);
+  const draftKey = (field: string) =>
+    draftScope && `${draftScope}:${JSON.stringify([shot.id, field])}`;
   // 拖着图片文件经过这一行：整行都是命中区，分镜图格画出虚线框；非图片文件不高亮、不接收
   const [fileOver, setFileOver] = useState(false);
   const hasImageFile = (event: React.DragEvent) =>
@@ -206,6 +257,7 @@ export const ShotRow = memo(function ShotRow({
         />
       </div>
       <TextCell
+        draftKey={draftKey("scene")}
         label={`第 ${number} 镜的画面描述`}
         value={shot.scene}
         placeholder="必填"
@@ -216,12 +268,14 @@ export const ShotRow = memo(function ShotRow({
       <ShotSizeSelect value={shot.shot} onChange={(value) => change({ shot: value })} />
       <CameraMoveSelect value={shot.camera} onChange={(value) => change({ camera: value })} />
       <TextCell
+        draftKey={draftKey("action")}
         label={`第 ${number} 镜的动作和走位`}
         value={shot.action}
         placeholder="角色动作、走位、朝向"
         onCommit={(action) => change({ action })}
       />
       <TextCell
+        draftKey={draftKey("dialogue")}
         label={`第 ${number} 镜的对白`}
         value={shot.dialogue}
         placeholder="台词或旁白"

@@ -309,7 +309,7 @@ func TestGenerationTaskService_Integration_Transitions(t *testing.T) {
 		task, _ = env.store.GetByIDAny(ctx, v.ID)
 		switch status {
 		case model.TaskFinalizing:
-			if _, err := env.svc.MarkFinalizing(ctx, task); err != nil {
+			if _, err := env.svc.MarkFinalizing(ctx, task, nil); err != nil {
 				t.Fatal(err)
 			}
 			task, _ = env.store.GetByIDAny(ctx, v.ID)
@@ -468,7 +468,7 @@ func TestGenerationTaskService_Integration_Transitions(t *testing.T) {
 		task, _ := env.store.GetByIDAny(ctx, v.ID)
 		_, _ = env.svc.MarkSubmitted(ctx, task, "pt", nil, time.Now())
 		task, _ = env.store.GetByIDAny(ctx, v.ID)
-		_, _ = env.svc.MarkFinalizing(ctx, task)
+		_, _ = env.svc.MarkFinalizing(ctx, task, nil)
 		task, _ = env.store.GetByIDAny(ctx, v.ID)
 		applied, err := env.svc.Complete(ctx, task, nil, nil)
 		if err != nil || !applied {

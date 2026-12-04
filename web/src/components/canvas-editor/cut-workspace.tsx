@@ -12,6 +12,7 @@ import {
   type TimelineEditorHost,
 } from "@/components/timeline-editor";
 import { canvasTab, type CanvasMedia } from "@/pages/drama/workspace/final/host";
+import { canonicalStructuredValue } from "@/utils/canvas/collaboration-graph";
 import { cutClip, cutMedia } from "@/utils/canvas/cut-timeline";
 import type { CanvasNode } from "@/types";
 
@@ -31,7 +32,19 @@ export default function CutWorkspace({
   const sources = useNodesData<CanvasNode>(links.map((edge) => edge.source));
   const { updateNodeData } = useReactFlow<CanvasNode>();
   const [history, setHistory] = useState(emptyHistory<EditorTimeline>);
+  const expectedTimeline = useRef(timeline);
   const editable = useRef(false);
+  useLayoutEffect(() => {
+    const previous = expectedTimeline.current;
+    expectedTimeline.current = timeline;
+    if (
+      previous !== timeline &&
+      JSON.stringify(canonicalStructuredValue(previous)) !==
+        JSON.stringify(canonicalStructuredValue(timeline))
+    ) {
+      setHistory(emptyHistory);
+    }
+  }, [timeline]);
   useLayoutEffect(() => {
     editable.current = active && !readOnly;
     return () => {
@@ -79,6 +92,7 @@ export default function CutWorkspace({
     const next = (redo ? redoHistory : undoHistory)(history, timeline);
     if (next) {
       setHistory(next.history);
+      expectedTimeline.current = next.value;
       updateNodeData(id, { timeline: next.value });
     }
   };
@@ -94,6 +108,7 @@ export default function CutWorkspace({
           onChange={(next) => {
             if (!editable.current) return;
             setHistory((prev) => pushHistory(prev, timeline));
+            expectedTimeline.current = next;
             updateNodeData(id, { timeline: next });
           }}
           history={{

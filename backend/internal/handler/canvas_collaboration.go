@@ -188,12 +188,18 @@ func (h *CanvasCollaborationHandler) Snapshot(secret string) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		result, err := h.service.Snapshot(c.Request.Context(), currentUserID(c), id)
+		ctx, user := c.Request.Context(), currentUserID(c)
+		if c.Query("view") == "metadata" {
+			result, err := h.service.SnapshotMetadata(ctx, user, id)
+			collaborationReply(c, result, err)
+			return
+		}
+		result, err := h.service.Snapshot(ctx, user, id)
 		if err != nil {
 			response.Fail(c, err)
 			return
 		}
-		_, scoped := model.CanvasAutomationFromContext(c.Request.Context())
+		_, scoped := model.CanvasAutomationFromContext(ctx)
 		if !scoped && result.Role != model.CanvasRoleOwner && !issueCanvasMediaCookie(c, secret) {
 			return
 		}
@@ -220,7 +226,7 @@ func (h *CanvasCollaborationHandler) Commit(c *gin.Context) {
 	start := time.Now()
 	result, err := h.service.Commit(ctx, currentUserID(c), id, req)
 	if err == nil {
-		logger.Ctx(ctx).Debug("画布协作提交", zap.Uint64("canvas_id", id), zap.Uint64("revision", result.Revision),
+		logger.Ctx(ctx).Debug("画布协作提交", zap.Uint64("canvas_id", id), zap.Uint64("revision", result.Revision), zap.String("op_id", result.OpID),
 			zap.Int("changes", len(result.Changes)), zap.Int("conflicts", len(result.Conflicts)), zap.Duration("elapsed", time.Since(start)))
 	}
 	collaborationReply(c, result, err)

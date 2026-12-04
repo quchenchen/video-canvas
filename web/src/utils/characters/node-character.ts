@@ -57,11 +57,16 @@ export function newCharacterData(existingLabels: Iterable<string>): {
  * @param id 节点 id，连线展开出的虚拟连线靠它定位
  * @param data 节点数据
  * @param voiceTaskStatus 声音任务的最新状态；缺少快照时等待对账，成功后等待声音绑定回填
+ * @param unavailableAudio 画布查到的失效音频素材 ID
  */
 export function characterRefsOfNode(
   id: string,
-  data: Pick<CanvasNodeData, "assetId" | "status" | "character" | "voiceTaskId">,
+  data: Pick<
+    CanvasNodeData,
+    "assetId" | "activeOutputId" | "outputs" | "status" | "character" | "voiceTaskId"
+  >,
   voiceTaskStatus?: string,
+  unavailableAudio?: ReadonlySet<string>,
 ): CharacterRefs | null {
   const character = data.character;
   if (!character) return null;
@@ -69,14 +74,21 @@ export function characterRefsOfNode(
     data.voiceTaskId && !["failed", "expired", "canceled"].includes(voiceTaskStatus ?? ""),
   );
   const pending = data.status === "running";
-  const ready = Boolean(data.assetId && !pending);
+  const outputs = readOutputs(data);
+  const active = outputs.find((output) => output.id === activeOutputIdOf(data));
+  const ready = Boolean((active?.assetId ?? data.assetId) && !pending);
   if (!ready && !character.voice && !voicePending) return null;
   return {
     id,
     name: character.name,
-    avatarAssetId: ready ? data.assetId! : "",
+    avatarAssetId: ready ? (active?.assetId ?? data.assetId!) : "",
     extraAssetIds: ready ? character.extras.map((extra) => extra.assetId) : [],
-    voiceAssetId: character.voice?.mode === "audio" ? character.voice.assetId : null,
+    voiceAssetId:
+      character.voice?.mode === "audio" &&
+      !character.voice.invalid &&
+      !unavailableAudio?.has(character.voice.assetId)
+        ? character.voice.assetId
+        : null,
     ...(pending ? { avatarPending: true } : {}),
     ...(voicePending ? { voicePending: true } : {}),
   };

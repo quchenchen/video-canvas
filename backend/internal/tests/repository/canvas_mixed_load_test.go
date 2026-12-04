@@ -36,8 +36,8 @@ func verifyCanvasMixedRealClients(t *testing.T, revision, epoch uint64, duration
 		t.Skip("需要 TEST_CANVAS_MIXED_LOAD=1、TEST_CANVAS_CHROME、TEST_REDIS_ADDR、TEST_DATABASE_DSN 及已构建的 CLI 和网页")
 	}
 	const root = "../../../.."
-	web := filepath.Join(root, "web/dist")
-	cli := filepath.Join(root, "cli/dist/cli.js")
+	web := mixedArtifactPath("TEST_CANVAS_MIXED_WEB_DIST", filepath.Join(root, "web/dist"))
+	cli := mixedArtifactPath("TEST_CANVAS_MIXED_CLI", filepath.Join(root, "cli/dist/cli.js"))
 	for _, artifact := range []string{filepath.Join(web, "index.html"), cli} {
 		if _, err := os.Stat(artifact); err != nil {
 			t.Fatal(err)
@@ -49,10 +49,17 @@ func verifyCanvasMixedRealClients(t *testing.T, revision, epoch uint64, duration
 	if os.Getenv("TEST_CANVAS_MIXED_SMOKE") == "1" {
 		duration = 25 * time.Second
 	}
+	if raw := os.Getenv("TEST_CANVAS_MIXED_DURATION_MS"); raw != "" {
+		milliseconds, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || milliseconds <= 0 {
+			t.Fatalf("TEST_CANVAS_MIXED_DURATION_MS 必须是正整数: %q", raw)
+		}
+		duration = time.Duration(milliseconds) * time.Millisecond
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), duration+2*time.Minute)
 	defer cancel()
 	fronts := [2]*httptest.Server{mixedCanvasFrontend(t, web, clients[0].server.URL), mixedCanvasFrontend(t, web, clients[1].server.URL)}
-	driver := startMixedBrowsers(ctx, t, chrome, filepath.Join(root, "scripts/canvas-mixed-browser.mjs"), code, duration, fronts, clients[4:8])
+	driver := startMixedBrowsers(ctx, t, chrome, filepath.Join(root, "scripts/canvas-mixed-browser.mjs"), code, duration, fronts, clients[4:8], layout == "media")
 	writers := make([]realCLI, 4)
 	for index := range writers {
 		writers[index] = newRealCLI(t, cli, clients[index])
@@ -84,6 +91,13 @@ func verifyCanvasMixedRealClients(t *testing.T, revision, epoch uint64, duration
 	}
 	t.Logf("4 CLI + 4 Chrome，图谱 %s，实际编辑时长 %s，热点冲突 %d，最终确认版本 %d，PostgreSQL 实例 WAL 增量 %d B",
 		layout, editingTime, contention.Load(), confirmed.Revision, walBytes)
+}
+
+func mixedArtifactPath(env, fallback string) string {
+	if path := os.Getenv(env); path != "" {
+		return path
+	}
+	return fallback
 }
 
 func canvasMixedLayout(t *testing.T) string {
@@ -133,7 +147,7 @@ type mixedBrowserProcess struct {
 	finalFilePath string
 }
 
-func startMixedBrowsers(ctx context.Context, t *testing.T, chrome, script, code string, duration time.Duration, fronts [2]*httptest.Server, clients []*canvasLoadClient) mixedBrowserProcess {
+func startMixedBrowsers(ctx context.Context, t *testing.T, chrome, script, code string, duration time.Duration, fronts [2]*httptest.Server, clients []*canvasLoadClient, verifyMedia bool) mixedBrowserProcess {
 	t.Helper()
 	dir := t.TempDir()
 	config := struct {
@@ -142,7 +156,8 @@ func startMixedBrowsers(ctx context.Context, t *testing.T, chrome, script, code 
 		Code     string              `json:"code"`
 		Duration int64               `json:"durationMs"`
 		Sessions []map[string]string `json:"sessions"`
-	}{Chrome: chrome, Dir: dir, Code: code, Duration: duration.Milliseconds()}
+		Media    bool                `json:"verifyMedia"`
+	}{Chrome: chrome, Dir: dir, Code: code, Duration: duration.Milliseconds(), Media: verifyMedia}
 	for index, client := range clients {
 		config.Sessions = append(config.Sessions, map[string]string{"base": fronts[index%2].URL, "token": client.token})
 	}

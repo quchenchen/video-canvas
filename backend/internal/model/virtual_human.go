@@ -3,6 +3,8 @@ package model
 import (
 	"time"
 
+	"gorm.io/datatypes"
+
 	"video-canvas/internal/pkg/idcodec" //nolint:depguard // 对外 id 用十六进制串，与资产库一致
 )
 
@@ -23,27 +25,88 @@ func (VirtualHuman) TableName() string { return "virtual_humans" }
 // 图片就是个人资产库里的素材（assets 行），不复制文件；同一张素材在一个用户的真人库里最多出现一次。
 // 生成时插件执行器按素材 ID 查这张表：备案可用且备案渠道就是任务所走的渠道，才把素材换成 asset://。
 type VirtualHumanImage struct {
-	ID         uint64    `gorm:"primaryKey" json:"id"`                                                               // 图片 ID
-	UserID     uint64    `gorm:"not null;uniqueIndex:uk_virtual_human_images_user_asset,priority:1" json:"user_id"`  // 所属用户
-	HumanID    uint64    `gorm:"not null;index:idx_virtual_human_images_human" json:"human_id"`                      // 所属真人
-	AssetID    uint64    `gorm:"not null;uniqueIndex:uk_virtual_human_images_user_asset,priority:2" json:"asset_id"` // 素材 ID（assets.id）
-	Sort       int       `gorm:"not null;default:0" json:"sort"`                                                     // 顺序，越小越靠前；第一张是封面
-	ChannelKey string    `gorm:"size:64;not null;default:''" json:"channel_key"`                                     // 备案所在渠道（提交时启用虚拟人像库的渠道）
-	ArkAssetID string    `gorm:"size:128;not null;default:''" json:"-"`                                              // 方舟素材 ID，生成时拼成 asset://<id>
-	Status     string    `gorm:"size:16;not null;default:'pending'" json:"status"`                                   // 备案状态：pending / active / failed
-	Error      string    `gorm:"size:500;not null;default:''" json:"error"`                                          // 备案失败的原因（给用户看的那句）
-	CreatedAt  time.Time `json:"created_at"`                                                                         // 创建时间
-	UpdatedAt  time.Time `json:"updated_at"`                                                                         // 更新时间
+	ID          uint64    `gorm:"primaryKey;index:idx_virtual_human_images_filing_due,priority:2,where:filing_next_at IS NOT NULL" json:"id"` // 图片 ID
+	UserID      uint64    `gorm:"not null;uniqueIndex:uk_virtual_human_images_user_asset,priority:1" json:"user_id"`                          // 所属用户
+	HumanID     uint64    `gorm:"not null;index:idx_virtual_human_images_human" json:"human_id"`                                              // 所属真人
+	AssetID     uint64    `gorm:"not null;uniqueIndex:uk_virtual_human_images_user_asset,priority:2" json:"asset_id"`                         // 素材 ID（assets.id）
+	Sort        int       `gorm:"not null;default:0" json:"sort"`                                                                             // 顺序，越小越靠前；第一张是封面
+	ChannelKey  string    `gorm:"size:64;not null;default:''" json:"channel_key"`                                                             // 备案所在渠道（提交时启用虚拟人像库的渠道）
+	ArkAssetID  string    `gorm:"size:128;not null;default:''" json:"-"`                                                                      // 方舟素材 ID，生成时拼成 asset://<id>
+	Status      string    `gorm:"size:16;not null;default:'pending'" json:"status"`                                                           // 备案状态：pending / active / failed
+	Error       string    `gorm:"size:500;not null;default:''" json:"error"`                                                                  // 备案失败的原因（给用户看的那句）
+	CreatedAt   time.Time `json:"created_at"`                                                                                                 // 创建时间
+	UpdatedAt   time.Time `json:"updated_at"`                                                                                                 // 更新时间
+	FilingWork  `gorm:"embedded" json:"-"`
+	FilingID    uint64              `gorm:"->;-:migration" json:"-"`
+	FilingCount uint64              `gorm:"->;-:migration" json:"-"`
+	Filings     []VirtualHumanImage `gorm:"-" json:"-"`
+}
+
+// FilingWork 持久化图片的备案阶段、查询进度和诊断。
+type FilingWork struct {
+	FilingBatchID uint64     `gorm:"not null;default:0;index:idx_virtual_human_images_filing_batch,where:filing_batch_id <> 0"`
+	FilingNextAt  *time.Time `gorm:"index:idx_virtual_human_images_filing_due,priority:1,where:filing_next_at IS NOT NULL"`
+	FilingDetails `gorm:"embedded"`
+}
+
+// FilingDetails 是每个渠道单独维护的提交状态、凭证目标快照和诊断。
+type FilingDetails struct {
+	FilingProviderCalls []FilingProviderCall `gorm:"-" json:"-"`
+	FilingPhase         string               `gorm:"not null;default:''"`
+	FilingPaused        bool                 `gorm:"not null;default:false"`
+	FilingCanRetry      bool                 `gorm:"not null;default:false"`
+	FilingRevision      int64                `gorm:"not null;default:0"`
+	FilingStartedAt     *time.Time
+	FilingFinishedAt    *time.Time
+	FilingName          string         `gorm:"not null;default:''"`
+	FilingBaseURL       string         `gorm:"not null;default:''"`
+	FilingGroupID       string         `gorm:"not null;default:''"`
+	FilingGroupType     string         `gorm:"not null;default:''"`
+	FilingProject       string         `gorm:"not null;default:''"`
+	FilingAttempts      int            `gorm:"type:integer;not null;default:0"`
+	FilingCode          string         `gorm:"not null;default:''"`
+	FilingRequestID     string         `gorm:"not null;default:''"`
+	FilingHistory       datatypes.JSON `gorm:"type:jsonb;not null;default:'[]'"`
 }
 
 // TableName 表名。
 func (VirtualHumanImage) TableName() string { return "virtual_human_images" }
+
+// VirtualHumanImageFiling 保存同一张图在一个渠道的独立备案任务。
+type VirtualHumanImageFiling struct {
+	ID            uint64 `gorm:"primaryKey;index:idx_vh_filings_due,priority:2,where:filing_next_at IS NOT NULL"`
+	UserID        uint64 `gorm:"not null;uniqueIndex:uk_vh_filings_image_channel,priority:1"`
+	ImageID       uint64 `gorm:"not null;uniqueIndex:uk_vh_filings_image_channel,priority:2"`
+	ChannelKey    string `gorm:"size:64;not null;uniqueIndex:uk_vh_filings_image_channel,priority:3"`
+	ArkAssetID    string `gorm:"size:128;not null;default:''"`
+	Status        string `gorm:"size:16;not null;default:'pending'"`
+	Error         string `gorm:"size:500;not null;default:''"`
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	FilingBatchID uint64     `gorm:"not null;default:0;index:idx_vh_filings_batch,where:filing_batch_id <> 0"`
+	FilingNextAt  *time.Time `gorm:"index:idx_vh_filings_due,priority:1,where:filing_next_at IS NOT NULL"`
+	FilingDetails `gorm:"embedded"`
+}
+
+// TableName 返回真人图片备案任务表。
+func (VirtualHumanImageFiling) TableName() string { return "virtual_human_image_filings" }
 
 // 真人图片的备案状态。
 const (
 	FilingPending = "pending" // 已提交方舟，等待审核
 	FilingActive  = "active"  // 方舟审核通过，可以用 asset:// 引用
 	FilingFailed  = "failed"  // 提交失败或审核未通过
+)
+
+// 后台单图备案的阶段。
+const (
+	FilingQueued           = "submitting"
+	FilingSending          = "sending"
+	FilingPaused           = "paused"
+	FilingUncertain        = "confirmation_pending"
+	FilingProcessing       = "processing"
+	FilingSubmissionFailed = "submission_failed"
+	FilingProcessingFailed = "processing_failed"
 )
 
 // 真人库的上限与长度规则。
@@ -55,10 +118,35 @@ const (
 
 // VirtualHumanImageView 返回给前端的真人图片。
 type VirtualHumanImageView struct {
-	ID     idcodec.ID `json:"id"`     // 图片 ID（十六进制串）
-	Asset  *AssetView `json:"asset"`  // 素材；素材已被删除时为 null
-	Status string     `json:"status"` // 备案状态：pending / active / failed
-	Error  string     `json:"error"`  // 备案失败的原因
+	Filings    []VirtualHumanChannelFilingView `json:"filings,omitempty"`
+	ID         idcodec.ID                      `json:"id"`     // 图片 ID（十六进制串）
+	Asset      *AssetView                      `json:"asset"`  // 素材；素材已被删除时为 null
+	Status     string                          `json:"status"` // 备案状态：pending / active / failed
+	Error      string                          `json:"error"`  // 备案失败的原因
+	Phase      string                          `json:"phase,omitempty"`
+	Diagnostic *FilingDiagnostic               `json:"diagnostic,omitempty"`
+	NextAt     *time.Time                      `json:"next_at,omitempty"`
+	CanRefresh bool                            `json:"can_refresh,omitempty"`
+}
+
+// VirtualHumanChannelFilingView 返回一个渠道的备案状态和诊断。
+type VirtualHumanChannelFilingView struct {
+	Channel    string            `json:"channel"`
+	Site       string            `json:"site"`
+	Status     string            `json:"status"`
+	Phase      string            `json:"phase,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	Diagnostic *FilingDiagnostic `json:"diagnostic,omitempty"`
+	NextAt     *time.Time        `json:"next_at,omitempty"`
+	CanRefresh bool              `json:"can_refresh,omitempty"`
+}
+
+// FilingDiagnostic 是可以展示和复制的备案诊断。
+type FilingDiagnostic struct {
+	Code        string `json:"code,omitempty"`
+	RequestID   string `json:"request_id,omitempty"`
+	ReferenceID string `json:"reference_id,omitempty"`
+	Message     string `json:"message"`
 }
 
 // VirtualHumanView 返回给前端的真人。
@@ -70,10 +158,17 @@ type VirtualHumanView struct {
 	CreatedAt time.Time               `json:"created_at"` // 创建时间
 }
 
+// VirtualHumanFilingChannel 是用于选择目标的渠道信息。
+type VirtualHumanFilingChannel struct {
+	Key  string `json:"key"`
+	Site string `json:"site"`
+}
+
 // VirtualHumanListView 是真人列表（不分页，每用户最多 200 个）。
 type VirtualHumanListView struct {
-	Items       []VirtualHumanView `json:"items"`        // 全部真人，新建的在前
-	FilingReady bool               `json:"filing_ready"` // 管理员是否已配置好虚拟人像库；没配好时不能加入新图片
+	Items          []VirtualHumanView          `json:"items"` // 全部真人，新建的在前
+	FilingChannels []VirtualHumanFilingChannel `json:"filing_channels"`
+	FilingReady    bool                        `json:"filing_ready"` // 管理员是否已配置好虚拟人像库；没配好时不能加入新图片
 }
 
 // VirtualHumanRefView 是真人图片被角色卡使用的一处。
@@ -92,8 +187,9 @@ type VirtualHumanRefListView struct {
 
 // CreateVirtualHumanReq 新建真人：名称 + 第一张图片。名称的长度与空白校验在服务里做。
 type CreateVirtualHumanReq struct {
-	Name    string `json:"name" label:"名称"`                              // 名称
-	AssetID uint64 `json:"asset_id" binding:"required,min=1" label:"素材"` // 第一张图片的素材 ID
+	Channels []string `json:"channels" binding:"max=16,dive,required,max=64"`
+	Name     string   `json:"name" label:"名称"`                              // 名称
+	AssetID  uint64   `json:"asset_id" binding:"required,min=1" label:"素材"` // 第一张图片的素材 ID
 }
 
 // RenameVirtualHumanReq 修改真人名称。
@@ -103,7 +199,8 @@ type RenameVirtualHumanReq struct {
 
 // AddVirtualHumanImageReq 给真人加一张图片。
 type AddVirtualHumanImageReq struct {
-	AssetID uint64 `json:"asset_id" binding:"required,min=1" label:"素材"` // 素材 ID
+	Channels []string `json:"channels" binding:"max=16,dive,required,max=64"`
+	AssetID  uint64   `json:"asset_id" binding:"required,min=1" label:"素材"` // 素材 ID
 }
 
 // SetVirtualHumanCoverReq 把一张图片设为封面（排到第一张）。

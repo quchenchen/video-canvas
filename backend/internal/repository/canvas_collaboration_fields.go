@@ -26,6 +26,9 @@ type collaborationFields struct {
 const collaborationOutputField = "data.activeOutputId"
 
 func validateCollaborationBatch(batch CanvasCollaborationBatch) error {
+	if batch.GuardGenerationInputs && !singleGenerationConfirmation(batch.Changes) {
+		return ErrCanvasCollaborationInvalidBatch
+	}
 	if !collaborationOpID.MatchString(batch.OpID) || batch.Epoch == 0 || batch.BaseRevision == 0 || len(batch.Changes) == 0 || len(batch.Changes) > model.CanvasCollaborationMaxBatchRecords {
 		return ErrCanvasCollaborationInvalidBatch
 	}

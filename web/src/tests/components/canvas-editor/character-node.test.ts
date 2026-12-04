@@ -135,6 +135,13 @@ describe("voiceCell：封面下方声音格", () => {
     expect(voiceCell(character({ voice: audio }))).toEqual({ kind: "audio", title: "声音" });
   });
 
+  test("音色已失效：显示失效提示并引导重新绑定", () => {
+    expect(voiceCell(character({ voice: { ...audio, invalid: true } }))).toEqual({
+      kind: "invalid",
+      title: "音色已失效，点开详情重新绑定",
+    });
+  });
+
   test("绑的音色有名字：格子上写名字，老数据没有名字才退回「声音」", () => {
     expect(voiceCell(character({ voice: { ...audio, name: "魅力女友" } }))).toEqual({
       kind: "audio",

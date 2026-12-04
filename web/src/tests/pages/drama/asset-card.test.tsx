@@ -111,6 +111,98 @@ describe("AssetCard：往空卡里上传", () => {
     expect(out).toContain(">上传<");
   });
 
+  test("多版本场景和道具卡提供历史入口", () => {
+    for (const type of ["scene", "prop"] as const) {
+      const out = card(
+        item({
+          type,
+          status: "done",
+          data: {
+            kind: "image",
+            src: "https://cdn/new.png",
+            assetId: "new",
+            outputs: [
+              {
+                id: "old",
+                src: "https://cdn/old.png",
+                mediaType: "image",
+                assetId: "old",
+                createdAt: 1,
+              },
+              {
+                id: "new",
+                src: "https://cdn/new.png",
+                mediaType: "image",
+                assetId: "new",
+                createdAt: 2,
+              },
+            ],
+            activeOutputId: "new",
+          } as CanvasNodeData,
+        }),
+      );
+      expect(out).toContain("查看 林薇 的历史版本");
+    }
+  });
+
+  test("已有场景、道具和图片节点显示本地与素材库替换入口", () => {
+    for (const type of ["scene", "prop", "image"] as const) {
+      const out = card(
+        item({
+          type,
+          status: "done",
+          data: { kind: "image", src: "https://cdn/a.png", assetId: "a1" } as CanvasNodeData,
+        }),
+      );
+      expect(out).toContain("上传替换");
+      expect(out).toContain("素材库替换");
+    }
+  });
+
+  test("生成中或上传中时不显示替换入口", () => {
+    const busyData: Partial<CanvasNodeData>[] = [
+      { kind: "image", src: "https://cdn/a.png", status: "running" },
+      { kind: "image", src: "https://cdn/a.png", uploadProgress: 35 },
+    ];
+    for (const data of busyData) {
+      const out = card(
+        item({
+          type: "scene",
+          status: data.uploadProgress === undefined ? "running" : "uploading",
+          data: data as CanvasNodeData,
+        }),
+      );
+      expect(out).not.toContain("上传替换");
+      expect(out).not.toContain("素材库替换");
+    }
+  });
+
+  test("多选和查看模式下不提供已有图片替换入口", () => {
+    const value = item({
+      type: "scene",
+      status: "done",
+      data: { kind: "image", src: "https://cdn/a.png", assetId: "a1" } as CanvasNodeData,
+    });
+    expect(card(value, true)).not.toContain("上传替换");
+    const shared = renderToStaticMarkup(
+      <SharedWorkspaceContext.Provider value={{} as SharedWorkspace}>
+        <AssetCard
+          item={value}
+          index={0}
+          multi={false}
+          selected={false}
+          onToggle={noop}
+          onLocate={noop}
+          onEditPrompt={noop}
+          onEditCharacter={noop}
+          onReplaceUpload={noop}
+          onReplaceLibrary={noop}
+        />
+      </SharedWorkspaceContext.Provider>,
+    );
+    expect(shared).not.toContain("上传替换");
+  });
+
   test("已经生成过的卡不给上传，也不给替换", () => {
     const out = card(
       item({

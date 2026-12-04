@@ -313,16 +313,21 @@ func (s *AgentCanvasService) Catalog(ctx context.Context, run *model.AgentRun, o
 
 // Detail 读取一批节点的详情（不含媒体地址）。
 func (s *AgentCanvasService) Detail(ctx context.Context, run *model.AgentRun, ids []string) (*canvasgraph.DetailResult, error) {
-	g, _, err := s.load(ctx, run)
+	detail, _, err := s.detailAtRevision(ctx, run, ids)
+	return detail, err
+}
+
+func (s *AgentCanvasService) detailAtRevision(ctx context.Context, run *model.AgentRun, ids []string) (*canvasgraph.DetailResult, uint64, error) {
+	g, revision, err := s.load(ctx, run)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	d, err := canvasgraph.Detail(g, ids)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	canvasgraph.AnnotateModes(d, s.modelOpsLookup(ctx))
-	return d, nil
+	return d, revision, nil
 }
 
 // load 读取并解析运行所属用户的画布，返回图和当前 revision。
@@ -383,7 +388,8 @@ func (s *AgentCanvasService) mutate(ctx context.Context, run *model.AgentRun, to
 		err = s.commitMutation(ctx, repository.CommitInput{
 			UserID: run.UserID, CanvasID: run.CanvasID, BaseRevision: revision, Payload: payload, Mutation: mut, UndoRunID: undoRunID,
 			CollaborationEpoch: run.CollaborationEpoch,
-			CreatedReads:       canvasReadRows(run, nodeIDsByOp(ed.changes, canvasgraph.ChangeCreate)),
+			AgentSessionID:     run.SessionID,
+			CreatedReads:       canvasReadRows(run, nodeIDsByOp(ed.changes, canvasgraph.ChangeCreate), revision+1),
 		})
 		if err != nil {
 			return outcome{}, err
@@ -402,6 +408,10 @@ func (s *AgentCanvasService) mutate(ctx context.Context, run *model.AgentRun, to
 	})
 	if errors.Is(err, repository.ErrRevisionConflict) {
 		err = errcode.ErrAgentWriteConflict
+	}
+	var conflict *repository.AgentCanvasContentConflict
+	if errors.As(err, &conflict) {
+		err = errcode.ErrAgentWriteConflict.WithMsg(conflict.Error())
 	}
 	return out.result, out.extra, err
 }

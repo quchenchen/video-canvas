@@ -609,7 +609,7 @@ export function useStudioState(drama: Drama, no: number, refresh: () => Promise<
         if (preview.deadLabels.length > 0 && !options?.deadConfirmed) {
           const go = await confirm({
             title: "有引用已失效",
-            description: `「${preview.deadLabels.join("」「")}」对应的资产已被删除，这部分只会按文字提交。要继续生成吗？`,
+            description: `「${preview.deadLabels.join("」「")}」有素材已失效。继续生成时会跳过失效素材，并保留可用的参考。`,
             confirmLabel: "继续生成",
           });
           if (!go) return;
@@ -740,7 +740,7 @@ export function useStudioState(drama: Drama, no: number, refresh: () => Promise<
     if (dead.size > 0) {
       const go = await confirm({
         title: "有引用已失效",
-        description: `「${[...dead].join("」「")}」对应的资产已被删除，这部分只会按文字提交。要继续批量生成吗？`,
+        description: `「${[...dead].join("」「")}」有素材已失效。继续批量生成时会跳过失效素材，并保留可用的参考。`,
         confirmLabel: "继续生成",
       });
       if (!go) return;

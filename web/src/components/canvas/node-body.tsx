@@ -254,7 +254,7 @@ export function NodeMediaBody({
         style={{ aspectRatio: aspect }}
       >
         {mediaType === "image" ? (
-          <MediaPreview src={src} alt={alt} />
+          <MediaPreview src={src} alt={alt} draggable={false} />
         ) : mediaType === "audio" ? (
           // 音频没有画面：波形播放器填满同一个盒子（画幅固定 1:1，设计 6.18）
           <AudioPlayer src={src} active={active} />

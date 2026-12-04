@@ -2,7 +2,7 @@ import type { AssetDto } from "@/api/asset/type";
 import type { CanvasNodeData, MediaType, NodeKind } from "@/types";
 
 import { takeUploadFile } from "./media";
-import { appendOutput, isGenerating } from "./outputs";
+import { appendOutput, activeOutputIdOf, isGenerating, readOutputs } from "./outputs";
 
 /** 能往里放文件的节点种类，和它收的素材种类：角色卡收的是形象图 */
 const FILL_MEDIA: Partial<Record<NodeKind, MediaType>> = {
@@ -13,6 +13,14 @@ const FILL_MEDIA: Partial<Record<NodeKind, MediaType>> = {
 };
 
 const MEDIA_LABEL: Record<MediaType, string> = { image: "图片", video: "视频", audio: "音频" };
+
+/** 图片素材的 DTO 类型，供替换路径在编译期排除视频和音频。 */
+export type ImageAssetDto = Omit<AssetDto, "kind"> & { kind: "image" };
+
+/** 素材库或上传返回的素材是否为图片。 */
+export function isImageAsset(asset: AssetDto): asset is ImageAssetDto {
+  return asset.kind === "image";
+}
 
 /**
  * 节点能不能往里上传文件：只有空节点可以——图片 / 视频 / 音频 / 角色卡，没有素材、没有生成历史、不在生成。
@@ -72,6 +80,7 @@ export function fillStartPatch(file: File, mediaType: MediaType): Partial<Canvas
 export function fillAssetPatch(asset: AssetDto): Partial<CanvasNodeData> {
   return {
     uploaded: true,
+    ...(asset.source ? { assetSource: asset.source } : {}),
     src: asset.url,
     assetId: asset.id,
     mediaType: asset.kind,
@@ -82,13 +91,19 @@ export function fillAssetPatch(asset: AssetDto): Partial<CanvasNodeData> {
 }
 
 /**
- * 图片节点能不能从资产库换主图：已经有存下来的主图（本地 blob 还没传完的不算），且没在生成、没在上传。
+ * 图片类资产（画布图片、短剧场景或道具）能不能从素材库换主图：当前版本是已保存的图片，且没在生成、没在上传。
  * 空节点走「素材库」填充（canFillNode），不走这里。
  * @param data 节点数据
  */
 export function canReplaceImage(data: CanvasNodeData): boolean {
-  if (data.kind !== "image") return false;
-  if (!data.src || data.src.startsWith("blob:")) return false;
+  const isImageNode =
+    data.kind === "image" || data.drama?.type === "scene" || data.drama?.type === "prop";
+  if (!isImageNode) return false;
+  const outputs = readOutputs(data);
+  const active = outputs.find((output) => output.id === activeOutputIdOf(data));
+  const src = active?.src ?? data.src;
+  const mediaType = active?.mediaType ?? data.mediaType ?? (data.kind === "image" ? "image" : null);
+  if (mediaType !== "image" || !src || src.startsWith("blob:")) return false;
   return !isGenerating(data) && data.uploadProgress === undefined;
 }
 
@@ -102,7 +117,7 @@ export function canReplaceImage(data: CanvasNodeData): boolean {
  */
 export function replaceImagePatch(
   data: CanvasNodeData,
-  asset: AssetDto,
+  asset: ImageAssetDto,
   now: number = Date.now(),
 ): Partial<CanvasNodeData> {
   return {

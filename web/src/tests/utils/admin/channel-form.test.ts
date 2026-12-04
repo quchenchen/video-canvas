@@ -9,12 +9,33 @@ import {
   emptyChannelForm,
   filingSiteOf,
   isOfficialFilingHost,
+  patchChannelForm,
   showFilingSwitch,
   formatLoad,
   formatRateLimit,
   MAX_CHANNEL_HEADERS,
   type ChannelFormState,
 } from "@/utils/admin/channel-form";
+
+test("切换备案项目或站点后清除旧素材组", () => {
+  const form = {
+    ...emptyChannelForm(),
+    baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+    filingGroupId: "group-original",
+  };
+  expect(patchChannelForm(form, { filingProjectName: "default" }).filingGroupId).toBe(
+    "group-original",
+  );
+  expect(patchChannelForm(form, { filingProjectName: "studio" }).filingGroupId).toBe("");
+  expect(
+    patchChannelForm(form, { baseUrl: "https://ark.ap-southeast.bytepluses.com/api/v3" })
+      .filingGroupId,
+  ).toBe("");
+  expect(
+    patchChannelForm(form, { filingProjectName: "studio", filingGroupId: "group-studio" })
+      .filingGroupId,
+  ).toBe("group-studio");
+});
 
 const view = (extra: Partial<ChannelView> = {}): ChannelView => ({
   key: "openai-main",
@@ -318,7 +339,7 @@ describe("虚拟人像库配置", () => {
     });
   });
 
-  test("启用时素材组 ID 必填；关闭时不校验", () => {
+  test("启用时允许先保存待初始化；关闭时不校验", () => {
     const original = view({
       base_url: official,
       filing: { ...filing, enabled: false, group_id: "" },
@@ -327,8 +348,7 @@ describe("虚拟人像库配置", () => {
       { ...channelFormFromView(original), filingEnabled: true },
       original,
     );
-    expect(on.ok).toBe(false);
-    expect(!on.ok && on.errors.filingGroupId).toBe("启用虚拟人像库时必须填写素材组 ID");
+    expect(on.ok).toBe(true);
     const off = buildChannelRequest(channelFormFromView(original), original);
     expect(off.ok).toBe(true);
   });

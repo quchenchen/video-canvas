@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -133,6 +134,8 @@ import { NodePreviewProvider } from "./preview-context";
 import { ReadOnlyBanner } from "./readonly-banner";
 import { SharedCanvasScene, type SharedSceneProps } from "./shared-scene";
 import { MultiSelectProvider, SelectionToolbar } from "./selection-toolbar";
+import { StoryboardEditorHost } from "./storyboard-node";
+import { TextNodeEditor, type TextNodeDraft } from "./text-node-editor";
 import { useCanvasShortcuts } from "./use-canvas-shortcuts";
 
 /** 新节点的估算尺寸：从视口中心落节点时，让节点正中对准视口中心 */
@@ -390,8 +393,12 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
     }
     return finished;
   }, []);
+  const collaborationCommits = useRef<(() => void)[]>([]);
+  useLayoutEffect(() => {
+    for (const committed of collaborationCommits.current.splice(0)) committed();
+  }, [nodes]);
   const renderCollaborationGraph = useCallback(
-    (graph: CanvasGraphDto) => {
+    (graph: CanvasGraphDto, committed?: () => void) => {
       const previous = previousCollaborationGraph.current;
       const previousNodes = new Map(previous.nodes.map((node) => [node.id, node]));
       const projectedNodes = new Map(renderedNodes.current.map((node) => [node.id, node]));
@@ -440,6 +447,7 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
       changeSaveRef.current = false;
       nodesRef.current = nextNodes;
       edgesRef.current = nextEdges;
+      if (committed) collaborationCommits.current.push(committed);
       setNodes(nextNodes);
       if (nextEdges !== currentEdges) setEdges(nextEdges);
     },
@@ -1105,10 +1113,42 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
     [getNode],
   );
 
-  const { beginTextEdit, beginSceneEdit } = graphAdapter;
+  const { beginTextEdit, beginSceneEdit, sceneEditing, promptEditing } = graphAdapter;
+  const [textNodeDraft, setTextNodeDraft] = useState<TextNodeDraft | null>(null);
+  const openTextEditor = useCallback<NonNullable<NodeExtensions["openTextEditor"]>>(
+    (id, data, writable) => {
+      const text = data.text ?? "";
+      setTextNodeDraft({
+        id,
+        title: data.label,
+        text,
+        editable: writable,
+        finish: writable ? beginTextEdit?.(id, "data.text", text) : undefined,
+      });
+    },
+    [beginTextEdit],
+  );
   const extensions = useMemo<NodeExtensions>(
-    () => ({ toolbarExtra, toolbarVisible, readOnly: !editable, beginTextEdit, beginSceneEdit }),
-    [toolbarExtra, editable, toolbarVisible, beginTextEdit, beginSceneEdit],
+    () => ({
+      toolbarExtra,
+      toolbarVisible,
+      readOnly: !editable,
+      beginTextEdit,
+      beginSceneEdit,
+      sceneEditing,
+      openTextEditor,
+      promptEditing,
+    }),
+    [
+      toolbarExtra,
+      editable,
+      toolbarVisible,
+      beginTextEdit,
+      beginSceneEdit,
+      sceneEditing,
+      openTextEditor,
+      promptEditing,
+    ],
   );
   const openAssetPicker = openAssetPickerAtCenter;
   /** 对外命令：引用稳定，读的都是最新数据（getNodes 直接取 xyflow 的当前节点表） */
@@ -1161,6 +1201,7 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
                               <TooltipProvider delay={400}>
                                 {/* 画布和页面停靠的侧栏（aside 插槽）并排；侧栏浮窗时盖在画布上 */}
                                 <CanvasWorkspace
+                                  contentNodes={tracksGestures ? undefined : contentNodes}
                                   containerClassName={containerClassName}
                                   tool={activeTool}
                                   aside={aside ?? <CanvasWorkbenchSidePanel />}
@@ -1300,6 +1341,7 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
                                   )}
                                   <NodeHistoryDialog />
                                   <DirectorHost />
+                                  <StoryboardEditorHost />
                                   <StoryboardSplitSync />
                                   <MediaLightbox
                                     items={liveItems ?? lastItems}
@@ -1415,6 +1457,14 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
                                       else fill.fillAsset(fillPicker.id, assets[0]);
                                     }}
                                   />
+                                  {textNodeDraft && (
+                                    <TextNodeEditor
+                                      key={textNodeDraft.id}
+                                      draft={textNodeDraft}
+                                      editable={editable}
+                                      close={() => setTextNodeDraft(null)}
+                                    />
+                                  )}
                                 </CanvasWorkspace>
                               </TooltipProvider>
                             </NodePreviewProvider>

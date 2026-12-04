@@ -190,11 +190,11 @@ export interface ChannelView {
   created_at: string;
 }
 
-/** 渠道的虚拟人像库配置：真人图片备案到哪个方舟素材组；全平台只能有一个渠道启用 */
+/** 渠道的虚拟人像库配置：真人图片备案到哪个方舟素材组；组 ID 可在初始化或选组后写入 */
 export interface ChannelFiling {
   /** 是否启用 */
   enabled: boolean;
-  /** 方舟素材组 ID，启用时必填 */
+  /** 方舟素材组 ID，待初始化时为空 */
   group_id: string;
   /** 方舟项目名，空串按 default */
   project_name: string;
@@ -208,6 +208,63 @@ export interface ChannelFilingView extends ChannelFiling {
   access_key_set: boolean;
   /** Secret Key 是否已设置 */
   secret_key_set: boolean;
+}
+
+export interface ChannelFilingQuery {
+  base_url: string;
+  project_name: string;
+  access_key?: string;
+  secret_key?: string;
+}
+
+export interface ChannelFilingTestRequest extends ChannelFilingQuery {
+  group_id: string;
+}
+
+export type ChannelFilingGroupType = "AIGC" | "LivenessFace";
+
+export interface ChannelFilingGroup {
+  id: string;
+  name: string;
+  type: string;
+  project: string;
+  request_id?: string;
+}
+
+export interface ChannelFilingDiagnostic {
+  code?: string;
+  request_id?: string;
+  message: string;
+}
+
+export interface ChannelFilingGroupListRequest extends ChannelFilingQuery {
+  group_type: ChannelFilingGroupType;
+  next_token?: string;
+}
+
+export interface ChannelFilingGroupListResult {
+  items: ChannelFilingGroup[];
+  next_token?: string;
+  request_id?: string;
+  diagnostic?: ChannelFilingDiagnostic;
+}
+
+export interface ChannelFilingTestResult {
+  site: string;
+  group?: ChannelFilingGroup;
+  diagnostic?: ChannelFilingDiagnostic;
+}
+
+/** 初始化渠道的 AIGC 素材组结果 */
+export interface ChannelFilingInitializeResult {
+  /** 根据 Base URL 推断的站点 */
+  site: string;
+  /** 初始化后经详情接口核验的素材组 */
+  group?: ChannelFilingGroup;
+  /** 是否由本次操作创建了素材组 */
+  created: boolean;
+  /** 初始化失败或待确认时的脱敏诊断 */
+  diagnostic?: ChannelFilingDiagnostic;
 }
 
 /** POST /admin/ai/channels 的请求体（Key 与 Secret Key 另走 secret 接口） */

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 
 import { findClip, mainTrack, updateTrack } from "./model";
 import { Inspector } from "./inspector";
+import { rebaseInspectorDraft } from "./inspector-draft";
 import { MediaPanel } from "./media-panel";
 import { placeMedia } from "./place";
 import { Preview } from "./preview/preview";
@@ -17,6 +18,7 @@ import type {
   DropTarget,
   EditorTimeline,
   MediaItem,
+  TimelineClipDraft,
   TimelineEditorProps,
 } from "./types";
 import { usePlayer } from "./use-player";
@@ -30,8 +32,7 @@ const HANDLE_ROW =
 /** 左上面板的两个页：素材 / 属性 */
 type Mode = "media" | "props";
 
-/** 拖动属性滑杆时的临时时间线：只给预览看，松手才交给宿主；base 变了就作废 */
-type Draft = { base: EditorTimeline; value: EditorTimeline };
+type Draft = TimelineClipDraft & { review?: boolean };
 
 /** 解析画面比例：「x:y」得到宽高，认不出来按 9:16 */
 function parseRatio(ratio: string): [number, number] {
@@ -62,7 +63,10 @@ export function TimelineEditor({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [mode, setMode] = useState<Mode>("media");
   const [draft, setDraft] = useState<Draft | null>(null);
-  const shown = draft && draft.base === timeline ? draft.value : timeline;
+  const shown = draft?.value ?? timeline;
+  const comparison = draft?.review
+    ? rebaseInspectorDraft(draft.base, draft.value, timeline, draft.clipId)
+    : null;
   const activeIds = selectedIds.filter((id) => findClip(shown, id));
   const activeId = activeIds.length === 1 ? activeIds[0] : null;
   const player = usePlayer(shown, host.resolve);
@@ -92,14 +96,18 @@ export function TimelineEditor({
   });
 
   /** 选中片段会自动切到属性；取消选中不强制切回素材 */
-  const select = useCallback((ids: string[]) => {
-    setSelectedIds(ids);
-    if (ids.length > 0) setMode("props");
-  }, []);
+  const select = useCallback(
+    (ids: string[]) => {
+      if (draft) return;
+      setSelectedIds(ids);
+      if (ids.length > 0) setMode("props");
+    },
+    [draft],
+  );
 
   // 宿主要求定位到某个片段：选中它并切到属性（渲染期更新状态，nonce 变了才触发），播放头在下面的 effect 里移动
   const [handledFocus, setHandledFocus] = useState(focus?.nonce ?? null);
-  if (focus && focus.nonce !== handledFocus) {
+  if (focus && !draft && focus.nonce !== handledFocus) {
     setHandledFocus(focus.nonce);
     setSelectedIds([focus.clipId]);
     setMode("props");
@@ -117,11 +125,27 @@ export function TimelineEditor({
   /** 一次完整的修改交给宿主，临时预览作废 */
   const commit = useCallback(
     (next: EditorTimeline) => {
-      setDraft(null);
       if (next !== timelineRef.current) onChange(next);
     },
     [onChange],
   );
+
+  const finishClipDraft = (edited: TimelineClipDraft) => {
+    const result = rebaseInspectorDraft(
+      edited.base,
+      edited.value,
+      timelineRef.current,
+      edited.clipId,
+    );
+    if (result.conflict) {
+      setSelectedIds([edited.clipId]);
+      setMode("props");
+      setDraft({ ...edited, review: true });
+      return;
+    }
+    setDraft(null);
+    if (result.timeline) commit(result.timeline);
+  };
 
   /** 把拖入或点「+」的素材做成片段并放进时间线；放不下就提示原因 */
   const addMedia = useCallback(
@@ -141,8 +165,10 @@ export function TimelineEditor({
   );
 
   const onAdd = useCallback(
-    (item: MediaItem) => void addMedia({ type: item.type, payload: item.payload }, null),
-    [addMedia],
+    (item: MediaItem) => {
+      if (!draft) void addMedia({ type: item.type, payload: item.payload }, null);
+    },
+    [addMedia, draft],
   );
 
   const toggleMainMute = () => {
@@ -168,6 +194,7 @@ export function TimelineEditor({
               key={value}
               type="button"
               role="tab"
+              disabled={!!draft}
               aria-selected={mode === value}
               onClick={() => setMode(value)}
               className={cn(
@@ -182,6 +209,35 @@ export function TimelineEditor({
           ))}
         </div>
       </div>
+      {comparison && (
+        <div
+          className="text-muted-foreground flex flex-wrap items-center gap-2 px-4 py-2 text-xs"
+          role="status"
+        >
+          <span>
+            {comparison.timeline
+              ? "该片段的属性已在别处修改，预览仍显示你的草稿。"
+              : "当前时间线无法应用这份草稿，你仍可查看草稿。"}
+          </span>
+          <button type="button" className="underline" onClick={() => setDraft(null)}>
+            保留当前时间线
+          </button>
+          {comparison.timeline && (
+            <button
+              type="button"
+              className="underline"
+              disabled={readOnly}
+              onClick={() => {
+                if (timelineRef.current !== timeline || !comparison.timeline) return;
+                setDraft(null);
+                commit(comparison.timeline);
+              }}
+            >
+              应用草稿属性
+            </button>
+          )}
+        </div>
+      )}
       {mode === "media" ? (
         <MediaPanel
           tabs={host.tabs}
@@ -202,8 +258,15 @@ export function TimelineEditor({
             host={host}
             readOnly={readOnly}
             ratio={aspect}
-            onPreview={(next) => setDraft({ base: timeline, value: next })}
-            onCommit={commit}
+            onPreview={(next) => {
+              if (!activeId) return;
+              setDraft((current) => ({
+                base: current?.base ?? timeline,
+                clipId: activeId,
+                value: next,
+              }));
+            }}
+            onCommit={(next) => (draft ? finishClipDraft({ ...draft, value: next }) : commit(next))}
           />
         </div>
       )}
@@ -215,7 +278,7 @@ export function TimelineEditor({
       timeline={shown}
       player={player}
       ratio={aspect}
-      readOnly={readOnly}
+      readOnly={readOnly || !!draft}
       emptyAction={host.emptyAction}
       onToggleMainMute={toggleMainMute}
     />
@@ -223,15 +286,16 @@ export function TimelineEditor({
 
   const track = (
     <TimelinePanel
-      timeline={shown}
+      timeline={timeline}
       host={host}
       selectedIds={activeIds}
       onSelect={select}
       player={player.handle}
-      readOnly={readOnly}
+      readOnly={readOnly || !!draft}
       canUndo={history.canUndo}
       canRedo={history.canRedo}
       onChange={commit}
+      onClipDraft={finishClipDraft}
       onUndo={history.undo}
       onRedo={history.redo}
       onDropMedia={(item, target) => void addMedia(item, target)}

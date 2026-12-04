@@ -124,6 +124,9 @@ func TestMarketing_RenderH3_AdaptsOnceAndUsesAdaptation(t *testing.T) {
 	if len(ledger) != 2 || ledger[0].Type != model.LedgerFreeze || ledger[1].Type != model.LedgerSettle {
 		t.Fatalf("转写应成对写冻结与结算流水：%+v", ledger)
 	}
+	if ledger[1].UsageKind != model.KindText || ledger[1].UsageModelKey != "text-a" {
+		t.Fatalf("转写结算应记录实际文本模型：%+v", ledger[1])
+	}
 	if env.credit().Balance >= before {
 		t.Fatalf("转写和出片都应扣费：%d → %d", before, env.credit().Balance)
 	}

@@ -2,6 +2,8 @@ import { useSharedWorkspace } from "@/hooks/use-shared-workspace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { getCanvas } from "@/api/canvas";
+import { getUnavailableAudioAssetIds } from "@/api/asset";
+import { deletedAudioIdsNow, useDeletedAudioIds } from "@/hooks/use-audio-availability";
 import type { CanvasGraphDto } from "@/api/canvas/type";
 import { useTasksStore } from "@/store/tasks";
 import { subscribeCanvasPatch } from "@/utils/agent/patch-bus";
@@ -27,12 +29,26 @@ export type DramaAssetsState = {
 
 const NONE: RefAsset[] = [];
 const NO_BOARDS: ReadonlyMap<string, BoardNode> = new Map();
+const NO_AUDIO_IDS: ReadonlySet<string> = new Set();
 
 /** 声音任务状态随任务快照更新，失败任务不妨碍继续使用先前已绑定的音色。 */
 const withVoiceTasks = (assets: RefAsset[], tasks: TaskMap): RefAsset[] =>
   assets.map((asset) =>
     asset.voiceTaskId ? { ...asset, voiceTaskStatus: tasks[asset.voiceTaskId]?.status } : asset,
   );
+
+const withAudioAvailability = (assets: RefAsset[], unavailable: ReadonlySet<string>): RefAsset[] =>
+  assets.map((asset) => {
+    const voiceUnavailable =
+      asset.character?.voice?.mode === "audio" && unavailable.has(asset.character.voice.assetId);
+    const audioUnavailable =
+      asset.type === "audio" && !!asset.assetId && unavailable.has(asset.assetId);
+    return {
+      ...asset,
+      ...(voiceUnavailable ? { voiceUnavailable: true } : {}),
+      ...(audioUnavailable ? { audioUnavailable: true } : {}),
+    };
+  });
 
 /**
  * 短剧画布上的资产节点（角色 / 场景 / 道具）：分集卡片计数、片段工作区资产库和 @ 候选都读它；
@@ -47,28 +63,64 @@ export function useDramaAssets(canvasId: string, reloadKey = 0): DramaAssetsStat
   const [assets, setAssets] = useState<RefAsset[]>(NONE);
   const [status, setStatus] = useState<DramaAssetsState["status"]>("loading");
   const [boards, setBoards] = useState<ReadonlyMap<string, BoardNode>>(NO_BOARDS);
+  const [unavailableAudioIds, setUnavailableAudioIds] = useState<ReadonlySet<string>>(NO_AUDIO_IDS);
+  const lastAvailability = useRef<{ canvasId: string; ids: ReadonlySet<string> }>(null);
   const boardsRef = useRef<ReadonlyMap<string, BoardNode>>(NO_BOARDS);
   const seq = useRef(0);
+  const latest = useRef<Promise<RefAsset[] | null>>(null);
   const tasks = useTasksStore((state) => state.tasks);
-  const current = useMemo(() => withVoiceTasks(assets, tasks), [assets, tasks]);
+  const deletedAudioIds = useDeletedAudioIds();
+  const current = useMemo(
+    () =>
+      withAudioAvailability(
+        withVoiceTasks(assets, tasks),
+        shared ? unavailableAudioIds : new Set([...unavailableAudioIds, ...deletedAudioIds]),
+      ),
+    [assets, deletedAudioIds, shared, tasks, unavailableAudioIds],
+  );
 
   /** 用一份画布节点更新资产和故事板；mine 不是最新一次（被更晚的读取 / 存盘顶掉）就作废，返回 null */
   const ingest = useCallback(
     async (nodes: CanvasGraphDto["nodes"], mine: number): Promise<RefAsset[] | null> => {
       const next = assetsFromGraph(nodes);
+      let unavailable: ReadonlySet<string> | undefined = NO_AUDIO_IDS;
+      if (!shared) {
+        const audioIds = [
+          ...new Set(
+            next.flatMap((asset) => [
+              ...(asset.type === "audio" && asset.assetId ? [asset.assetId] : []),
+              ...(asset.character?.voice?.mode === "audio" ? [asset.character.voice.assetId] : []),
+            ]),
+          ),
+        ];
+        try {
+          unavailable = await getUnavailableAudioAssetIds(audioIds);
+        } catch {
+          unavailable = undefined;
+        }
+      }
       const voiceIds = [
         ...new Set(next.flatMap((asset) => (asset.voiceTaskId ? [asset.voiceTaskId] : []))),
       ];
       if (!shared && voiceIds.length) await reconcileTaskIds(voiceIds);
       if (mine !== seq.current) return null;
+      unavailable ??=
+        lastAvailability.current?.canvasId === canvasId
+          ? lastAvailability.current.ids
+          : NO_AUDIO_IDS;
+      lastAvailability.current = shared ? null : { canvasId, ids: unavailable };
       setAssets(next);
+      setUnavailableAudioIds(unavailable);
       const nextBoards = boardsFromGraph(nodes);
       boardsRef.current = nextBoards;
       setBoards(nextBoards);
       setStatus("ready");
-      return withVoiceTasks(next, useTasksStore.getState().tasks);
+      return withAudioAvailability(
+        withVoiceTasks(next, useTasksStore.getState().tasks),
+        shared ? unavailable : new Set([...unavailable, ...deletedAudioIdsNow()]),
+      );
     },
-    [shared],
+    [canvasId, shared],
   );
 
   const load = useCallback(async (): Promise<RefAsset[] | null> => {
@@ -92,12 +144,11 @@ export function useDramaAssets(canvasId: string, reloadKey = 0): DramaAssetsStat
       const nextBoards = boardsFromGraph(nodes);
       boardsRef.current = nextBoards;
       setBoards(nextBoards);
-      void ingest(nodes, mine).catch(() => undefined);
+      latest.current = ingest(nodes, mine).catch(() => null);
     },
     [ingest],
   );
   // 被更晚一次读取顶掉的调用改等最新结果：批量提交时多个片段同时重读，不能有人空手而归
-  const latest = useRef<Promise<RefAsset[] | null>>(null);
   const reload = useCallback(() => followLatest(latest, load()), [load]);
 
   useEffect(() => {

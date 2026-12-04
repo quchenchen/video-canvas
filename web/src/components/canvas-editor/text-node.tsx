@@ -1,11 +1,9 @@
-import { useCallback, useContext, useRef, useState } from "react";
+import { useCallback, useContext } from "react";
 import { Position, useReactFlow } from "@xyflow/react";
 
 import { NodeCard, NodeTextBody, type NodeCardHandle } from "@/components/canvas";
-import { TextEditorDialog } from "@/components/canvas/text-editor-dialog";
 import { NODE_META } from "@/constants/canvas";
 import type { CanvasNode, CanvasNodeData } from "@/types";
-import { textEditPatch } from "@/utils/canvas/text-body";
 import { useCanvasReadOnly, useSharedCanvas } from "@/utils/canvas/read-only";
 
 import { boundScriptDocument, OpenScriptDocument } from "@/utils/drama/script-document";
@@ -41,12 +39,9 @@ export function TextCanvasNode({
   const multiSelected = useMultiSelected();
   const dragSelected = useDragSelected(id);
 
-  /** 编辑弹窗是否打开：双击正文、工具栏「放大」都走它 */
-  const [editing, setEditing] = useState(false);
   const binding = boundScriptDocument(id, data);
   const openDocument = useContext(OpenScriptDocument);
-  const { beginTextEdit } = useNodeExtensions();
-  const confirmOrigin = useRef<((confirmed: string) => void) | undefined>(undefined);
+  const { openTextEditor } = useNodeExtensions();
   /** 生成中锁定：弹窗只能看，免得和即将回填的结果打架 */
   const readOnly = useCanvasReadOnly();
   const shared = useSharedCanvas();
@@ -56,23 +51,8 @@ export function TextCanvasNode({
       openDocument(binding);
       return;
     }
-    confirmOrigin.current = editable
-      ? beginTextEdit?.(id, "data.text", data.text ?? "")
-      : undefined;
-    setEditing(true);
-  }, [beginTextEdit, binding, data.text, editable, id, openDocument]);
-
-  /** 弹窗关闭时写回正文：正文就是下游引用到的那份 */
-  const onTextChange = useCallback(
-    (draft: string) => {
-      const patch = textEditPatch(data, draft);
-      if (patch) {
-        confirmOrigin.current?.(draft);
-        updateNodeData(id, patch);
-      }
-    },
-    [data, id, updateNodeData],
-  );
+    openTextEditor?.(id, data, editable);
+  }, [binding, data, editable, id, openDocument, openTextEditor]);
 
   return (
     <>
@@ -111,14 +91,6 @@ export function TextCanvasNode({
           </button>
         )}
       </NodeCard>
-      <TextEditorDialog
-        open={editing}
-        onOpenChange={setEditing}
-        title={data.label}
-        text={data.text ?? ""}
-        editable={editable}
-        onSave={onTextChange}
-      />
       <NodeOverlaysPresence multiSelected={multiSelected}>
         {selected && !dragSelected && (
           <NodeOverlays key="overlays" id={id} data={data} onOpenText={openEditor} />

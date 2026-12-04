@@ -33,6 +33,7 @@ import {
 } from "@/utils/canvas/collaboration-graph";
 import type { DirectorScene } from "@/types";
 import { createCollaborationReplayBudget } from "@/utils/canvas/collaboration-replay-budget";
+import { getCollaborationTrace } from "@/utils/canvas/collaboration-trace";
 import {
   CanvasCollaborationSession,
   canvasCollaborationDraftKey,
@@ -103,6 +104,7 @@ function collaborationSaveStatus(session: CanvasCollaborationSession): SaveStatu
 export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
   const { canvas, epoch } = snapshot;
   const [account] = useState(getCurrentUserId);
+  const [trace] = useState(() => getCollaborationTrace(canvas.id, epoch));
   const draftKey = canvasCollaborationDraftKey(account, canvas.id, epoch);
   const initiallyCanGenerate =
     snapshot.role === "owner" || (snapshot.role === "editor" && snapshot.canGenerate === true);
@@ -110,10 +112,8 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
     const current = new CanvasCollaborationSession(epoch, canvas.version, canvas.graph);
     if (snapshot.role !== "viewer") {
       current.restore(draftKey);
-      if (!initiallyCanGenerate) {
-        current.discardGeneration();
-        current.store(draftKey);
-      }
+      current.discardGeneration();
+      current.store(draftKey);
     }
     return current;
   });
@@ -129,8 +129,12 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
   const baseline = useRef({ graph: canvas.graph, revision: canvas.version });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlight = useRef<Promise<boolean> | null>(null);
+  const replayFlight = useRef<Promise<void> | null>(null);
+  const noticeRevision = useRef<CanvasVersion>(0);
   const needsSync = useRef(false);
   const textOrigins = useRef(new Map<string, CollaborationTextOrigin>());
+  const [promptListeners] = useState(() => new Set<() => void>());
+  const generating = useRef(new Set<string>());
   const access = useRef<CollaborationRole | null>(snapshot.role);
   const [canGenerate, setCanGenerate] = useState(initiallyCanGenerate);
   const [canCopyToLibrary, setCanCopyToLibrary] = useState(
@@ -168,16 +172,34 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
     if (changed) baseline.current = { graph, revision: shown.revision };
   }, [session, draftKey]);
 
-  const render = useCallback(() => {
-    const graph = session.optimistic;
-    const previous = baseline.current.graph;
-    baseline.current = { graph, revision: session.revision };
-    if (previous !== graph) graphIO.current?.render(graph);
-    session.store(draftKey);
-    setConflicts(session.conflicts);
-    setPendingCount(session.pendingCount);
-    setStatus(collaborationSaveStatus(session));
-  }, [session, draftKey]);
+  const render = useCallback(
+    (events?: CollaborationResult[]) => {
+      const graph = session.optimistic;
+      const previous = baseline.current.graph;
+      baseline.current = { graph, revision: session.revision };
+      if (previous !== graph) {
+        const applied = trace && events?.filter((event) => event.changes?.length);
+        graphIO.current?.render(
+          graph,
+          applied?.length
+            ? () => {
+                for (const event of applied) trace?.("view-commit", event.revision, event.opId);
+                requestAnimationFrame(() => {
+                  for (const event of applied) trace?.("view-frame", event.revision, event.opId);
+                });
+              }
+            : undefined,
+        );
+        if (applied) for (const event of applied) trace?.("publish", event.revision, event.opId);
+      }
+      session.store(draftKey);
+      setConflicts(session.conflicts);
+      setPendingCount(session.pendingCount);
+      setStatus(collaborationSaveStatus(session));
+      for (const listener of promptListeners) listener();
+    },
+    [session, draftKey, promptListeners, trace],
+  );
 
   const updateRole = useCallback(
     (current: CollaborationRole | null, generate?: boolean, copyToLibrary?: boolean) => {
@@ -193,33 +215,42 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
         textOrigins.current.clear();
         setUndoResult(null);
         session.clear(draftKey);
+        for (const listener of promptListeners) listener();
         setConflicts([]);
         setStatus("ended");
         setPendingCount(session.pendingCount);
         pruneCanvasCollaborationDrafts(account, canvas.id);
       }
     },
-    [account, canvas.id, session, draftKey],
+    [account, canvas.id, session, draftKey, promptListeners],
   );
 
   const sync = useCallback(
     async (signal: AbortSignal) => {
       const hasReplayBudget = createCollaborationReplayBudget(session.confirmed);
+      const applied = trace ? ([] as CollaborationResult[]) : undefined;
       for (let page = 0; page < replayPageBudget; page++) {
         const after = session.revision;
+        trace?.("replay-start", after);
         const replay = await replayCollaboration(canvas.id, epoch, after, signal);
+        trace?.("replay-response", replay.revision);
         if (signal.aborted) return;
         capture();
         updateRole(replay.role, replay.canGenerate, replay.canCopyToLibrary);
         if (replay.role === "viewer") return;
         if (
           replay.snapshotRequired ||
-          replay.events.some((event) => !session.apply(event, "replay"))
+          replay.events.some((event) => {
+            if (!session.apply(event, "replay")) return true;
+            trace?.("apply", event.revision, event.opId);
+            applied?.push(event);
+            return false;
+          })
         )
           break;
         if (compareCanvasVersions(session.revision, replay.revision) >= 0) {
           if (replay.title !== undefined) acceptTitle(replay.title);
-          render();
+          render(applied);
           return;
         }
         if (session.revision === after || !hasReplayBudget(replay.events)) break;
@@ -238,7 +269,7 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
       acceptTitle(replacement.canvas.title);
       render();
     },
-    [canvas.id, epoch, session, capture, updateRole, render, acceptTitle],
+    [canvas.id, epoch, session, capture, updateRole, render, acceptTitle, trace],
   );
 
   const reportFailure = useCallback(
@@ -257,6 +288,40 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
     [updateRole],
   );
 
+  const synchronize = useCallback(
+    (signal: AbortSignal, force = false): Promise<void> => {
+      needsSync.current ||= force;
+      if (replayFlight.current) return replayFlight.current;
+      const work = Promise.resolve()
+        .then(async () => {
+          while (
+            !signal.aborted &&
+            (needsSync.current ||
+              compareCanvasVersions(noticeRevision.current, session.revision) > 0)
+          ) {
+            needsSync.current = false;
+            noticeRevision.current = 0;
+            await sync(signal);
+          }
+        })
+        .finally(() => {
+          if (replayFlight.current === work) replayFlight.current = null;
+        });
+      replayFlight.current = work;
+      return work;
+    },
+    [session, sync],
+  );
+
+  const synchronizeReceipt = useCallback(
+    async (signal: AbortSignal, revision: CanvasVersion) => {
+      await synchronize(signal, !replayFlight.current);
+      if (!signal.aborted && compareCanvasVersions(session.revision, revision) < 0)
+        await synchronize(signal, true);
+    },
+    [session, synchronize],
+  );
+
   const flush = useCallback(
     (catchUp = false): Promise<boolean> => {
       const signal = requests.current?.signal;
@@ -267,9 +332,8 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
       const work = async () => {
         let sent = 0;
         while (!signal.aborted && access.current && access.current !== "viewer") {
-          if (needsSync.current) {
-            needsSync.current = false;
-            await sync(signal);
+          if (needsSync.current || replayFlight.current) {
+            await synchronize(signal);
             continue;
           }
           if (sent >= 32) break;
@@ -277,6 +341,7 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
           const undoId = !pending && !session.unsaved ? session.undoId : null;
           if (!pending && !undoId) break;
           session.store(draftKey);
+          trace?.("write-start", session.revision, pending?.opId ?? undoId ?? undefined);
           const request = pending
             ? commitCollaboration(canvas.id, pending, signal)
             : undoCollaboration(canvas.id, epoch, undoId!, session.redoPending, signal);
@@ -289,15 +354,9 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
               error.code === 10001
             )
               return "rejected" as const;
-            if (error instanceof ApiError && error.status === 404) await sync(signal);
+            if (error instanceof ApiError && error.status === 404)
+              await synchronize(signal, !replayFlight.current);
             if (access.current === "viewer" || !access.current) return null;
-            if (
-              !generateAccess.current &&
-              pending?.changes[0]?.fields?.["data.generationInput"] !== undefined &&
-              error instanceof ApiError &&
-              error.status === 404
-            )
-              return null;
             throw error;
           });
           sent++;
@@ -310,8 +369,9 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
             render();
             continue;
           }
+          trace?.("write-receipt", result.revision, result.opId);
           if (!session.apply(result)) {
-            await sync(signal);
+            await synchronizeReceipt(signal, result.revision);
             if (signal.aborted || (undoId && session.undoId !== undoId) || !session.apply(result))
               return false;
           }
@@ -343,7 +403,18 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
       inFlight.current = pending;
       return pending;
     },
-    [canvas.id, epoch, session, draftKey, capture, sync, render, reportFailure],
+    [
+      canvas.id,
+      epoch,
+      session,
+      draftKey,
+      capture,
+      synchronize,
+      synchronizeReceipt,
+      render,
+      reportFailure,
+      trace,
+    ],
   );
 
   const rename = useCallback(
@@ -403,6 +474,31 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
     timer.current = setTimeout(() => void flush(), samplingInterval);
   }, [flush]);
 
+  const promptEditing = useMemo<NonNullable<CanvasGraphAdapter["promptEditing"]>>(() => {
+    const begin = (id: string, value: string) => {
+      const revision = session.revision;
+      return (confirmed: string) => {
+        if (!active.current || !access.current || access.current === "viewer") return;
+        if (session.promptValue(id) === undefined) capture();
+        if (!session.stagePrompt(id, confirmed, revision, value)) return;
+        session.store(draftKey);
+        setPendingCount(session.pendingCount);
+        setConflicts(session.conflicts);
+        for (const listener of promptListeners) listener();
+        changed();
+      };
+    };
+    return {
+      subscribe: (listener) => {
+        promptListeners.add(listener);
+        return () => promptListeners.delete(listener);
+      },
+      read: (id) => session.promptValue(id),
+      write: (id, value) => begin(id, session.promptValue(id) ?? "")(value),
+      begin,
+    };
+  }, [capture, changed, draftKey, promptListeners, session]);
+
   useEffect(() => {
     pruneCanvasCollaborationDrafts(
       account,
@@ -419,6 +515,12 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
       if (access.current && document.visibilityState === "visible") void flush(true);
     };
     const unwatch = watchCanvasRoom(canvas.id, (event) => {
+      if (
+        event.type === "canvas.collaboration" &&
+        event.data.epoch === epoch &&
+        event.data.revision !== undefined
+      )
+        trace?.("notice", event.data.revision);
       if (event.type === "canvas.collaboration" && event.data.transferPending) {
         if (access.current === "editor" && event.data.epoch === epoch) {
           toast.warning("所有者正在尝试转移画布", {
@@ -439,8 +541,24 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
         event.type !== "canvas.presence" &&
         event.type !== "canvas.generation_progress" &&
         event.type !== "canvas.tasks_changed"
-      )
-        void flush(true);
+      ) {
+        const revision =
+          event.type === "canvas.collaboration" && event.data.epoch === epoch
+            ? event.data.revision
+            : undefined;
+        if (revision !== undefined && compareCanvasVersions(revision, noticeRevision.current) > 0)
+          noticeRevision.current = revision;
+        void synchronize(controller.signal, revision === undefined).then(
+          () => {
+            if (session.unsaved && !inFlight.current && !controller.signal.aborted) void flush();
+          },
+          (error: unknown) => {
+            if (controller.signal.aborted) return;
+            needsSync.current = true;
+            reportFailure(error);
+          },
+        );
+      }
     });
     const interval = setInterval(reconcile, reconcileInterval);
     document.addEventListener("visibilitychange", reconcile);
@@ -452,13 +570,15 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
       active.current = false;
       controller.abort();
       inFlight.current = null;
+      replayFlight.current = null;
+      noticeRevision.current = 0;
       unwatch();
       clearInterval(interval);
       document.removeEventListener("visibilitychange", reconcile);
       window.removeEventListener("online", reconcile);
       window.removeEventListener("pagehide", capture);
     });
-  }, [canvas.id, epoch, session, capture, flush, resources]);
+  }, [canvas.id, epoch, session, capture, flush, resources, trace, synchronize, reportFailure]);
 
   const connect = useCallback(
     (io: CanvasGraphAdapterIO) => {
@@ -496,14 +616,96 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
     },
     [beginFieldEdit],
   );
+  const sceneEditing = useMemo<CanvasGraphAdapter["sceneEditing"]>(
+    () => ({
+      subscribe: (listener) => {
+        promptListeners.add(listener);
+        return () => {
+          promptListeners.delete(listener);
+        };
+      },
+      pending: (id) => session.hasPendingField(id, "data.scene"),
+    }),
+    [promptListeners, session],
+  );
   const confirmGeneration = useCallback(
     async (id: string, model: string, input: Record<string, unknown>) => {
-      if (!generateAccess.current || !(await flush()) || !generateAccess.current) return null;
-      if (!session.confirmed.nodes.some((node) => node.id === id)) return null;
-      const receiptRevision = session.confirmGeneration(id, model, input);
-      return (await flush()) && generateAccess.current ? receiptRevision() : null;
+      const signal = requests.current?.signal;
+      if (!signal || signal.aborted || !generateAccess.current || generating.current.has(id))
+        return null;
+      capture();
+      const inputs = session.generationInputsSignature(id);
+      if (inputs === null) return null;
+      const valid = () =>
+        !signal.aborted &&
+        active.current &&
+        generateAccess.current &&
+        session.generationInputsSignature(id) === inputs;
+      const ready = () => valid() && !needsSync.current && !session.hasPendingGenerationInputs(id);
+      generating.current.add(id);
+      try {
+        if (session.hasPendingGenerationInputs(id)) {
+          let check = () => {};
+          const progress = new Promise<void>((resolve) => {
+            check = () => {
+              if (!valid() || !session.hasPendingGenerationInputs(id)) resolve();
+            };
+            promptListeners.add(check);
+            signal.addEventListener("abort", check);
+          });
+          try {
+            await Promise.race([flush(), progress]);
+          } finally {
+            promptListeners.delete(check);
+            signal.removeEventListener("abort", check);
+          }
+        } else if (session.unsaved) void flush();
+        if (needsSync.current || replayFlight.current) await synchronize(signal);
+        if (!ready() || !session.confirmed.nodes.some((node) => node.id === id)) return null;
+        const batch = session.createGenerationBatch(id, model, input);
+        trace?.("write-start", batch.baseRevision, batch.opId);
+        const result = await commitCollaboration(canvas.id, batch, signal).catch(
+          async (error: unknown) => {
+            if (signal.aborted) return null;
+            if (error instanceof ApiError && error.status === 404) {
+              await synchronize(signal, !replayFlight.current);
+              return null;
+            }
+            if (error instanceof ApiError && error.status > 0 && error.status < 500) throw error;
+            await synchronize(signal, !replayFlight.current);
+            if (!ready()) return null;
+            return commitCollaboration(canvas.id, batch, signal);
+          },
+        );
+        if (!result || signal.aborted) return null;
+        trace?.("write-receipt", result.revision, result.opId);
+        capture();
+        if (!session.apply(result)) {
+          await synchronizeReceipt(signal, result.revision);
+          if (signal.aborted || !session.apply(result)) return null;
+        }
+        render();
+        if (replayFlight.current) await replayFlight.current;
+        return ready() && !result.conflicts?.length ? result.revision : null;
+      } catch (error) {
+        if (!signal.aborted) reportFailure(error);
+        return null;
+      } finally {
+        generating.current.delete(id);
+      }
     },
-    [flush, session],
+    [
+      canvas.id,
+      capture,
+      flush,
+      promptListeners,
+      session,
+      synchronize,
+      synchronizeReceipt,
+      trace,
+      render,
+      reportFailure,
+    ],
   );
   const requestHistory = useCallback(
     (redo: boolean) => {
@@ -527,9 +729,11 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
   const undo = useCallback(() => requestHistory(false), [requestHistory]);
   const redo = useCallback(() => requestHistory(true), [requestHistory]);
   const retrySync = useCallback(() => flush(true), [flush]);
-  const resolve = (id: string, applyDraft: boolean) => {
+  const resolve = (id: string, applyDraft: boolean, reviewRevision?: CanvasVersion) => {
     capture();
-    session.resolve(id, applyDraft);
+    if (!session.resolve(id, applyDraft, reviewRevision)) {
+      toast.info("画布已更新，请重新比较草稿");
+    }
     render();
     void flush();
   };
@@ -592,6 +796,8 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
     rename,
     beginTextEdit: beginFieldEdit,
     beginSceneEdit,
+    sceneEditing,
+    promptEditing,
     connect,
     supportsLocalWrites: false,
     supportsLocalHistory: false,
@@ -618,7 +824,7 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
           agent,
           library,
           retrySync,
-          conflicts: { drafts: conflicts, resolve, undoResult, dismissUndo },
+          conflicts: { drafts: session.reviewConflicts, resolve, undoResult, dismissUndo },
           discardAccess,
           dispose: resources.dispose,
         }

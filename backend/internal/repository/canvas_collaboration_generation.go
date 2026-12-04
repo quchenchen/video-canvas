@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"video-canvas/internal/agent/canvasgraph"
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/idcodec"
 )
@@ -127,14 +128,60 @@ func guardGenerationCanvas(tx *gorm.DB, task *model.GenerationTask) error {
 		return ErrCanvasCollaborationInput
 	}
 	if task.AgentRunID != 0 {
-		if project.Revision != task.CollaborationInputRevision || collaborationString(fields.get("data.status")) == "running" ||
-			collaborationString(fields.get("data.assetId")) != "" || collaborationString(fields.get("data.kind")) != task.Kind ||
-			collaborationString(fields.get("data.model")) != task.ModelKey {
+		return guardAgentGenerationInput(tx, project, task, fields)
+	}
+	if fields.versions[generationDependencyGuard] == task.CollaborationInputRevision {
+		current, err := generationDependenciesCurrent(tx, project, collaborationTaskNode(task), task.CollaborationInputRevision)
+		if err != nil {
+			return err
+		}
+		if !current {
 			return ErrCanvasCollaborationInput
 		}
-		return nil
 	}
 	return guardConfirmedCandidateInput(tx, task, record.Revision, fields, project.UserID == task.UserID)
+}
+
+func guardAgentGenerationInput(tx *gorm.DB, project *model.CanvasProject, task *model.GenerationTask, fields *collaborationFields) error {
+	if collaborationString(fields.get("data.status")) == "running" || collaborationString(fields.get("data.assetId")) != "" ||
+		collaborationString(fields.get("data.kind")) != task.Kind || collaborationString(fields.get("data.model")) != task.ModelKey {
+		return ErrCanvasCollaborationInput
+	}
+	if project.Revision == task.CollaborationInputRevision {
+		return nil
+	}
+	if task.AgentInputFingerprint == ([sha256.Size]byte{}) {
+		return ErrCanvasCollaborationInput
+	}
+	source, err := readAgentGenerationSource(tx, project.ID, task.NodeID)
+	if err != nil {
+		return err
+	}
+	if source.InputFingerprint() != task.AgentInputFingerprint {
+		return ErrCanvasCollaborationInput
+	}
+	return nil
+}
+
+func readAgentGenerationSource(tx *gorm.DB, canvasID uint64, nodeID string) (*canvasgraph.GenSource, error) {
+	incoming := tx.Model(&model.CanvasCollaborationRecord{}).
+		Where("canvas_id = ? AND NOT deleted AND kind = 'edge' AND body->>'target' = ?", canvasID, nodeID)
+	var records []model.CanvasCollaborationRecord
+	query := tx.Where("canvas_id = ? AND NOT deleted", canvasID).
+		Where("(kind = 'edge' AND body->>'target' = ?) OR (kind = 'node' AND (record_id = ? OR record_id IN (?)))",
+			nodeID, nodeID, incoming.Select("body->>'source'"))
+	if err := query.Order("ordinal, kind, record_id").Find(&records).Error; err != nil {
+		return nil, err
+	}
+	payload, err := assembleCollaborationPayload(map[string]json.RawMessage{}, records)
+	if err != nil {
+		return nil, err
+	}
+	graph, err := canvasgraph.Parse(payload)
+	if err != nil {
+		return nil, err
+	}
+	return canvasgraph.Generation(graph, nodeID)
 }
 
 func lockGenerationCollaboration(tx *gorm.DB, task *model.GenerationTask) (*model.CanvasProject, error) {

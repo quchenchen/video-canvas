@@ -29,11 +29,17 @@ func guardConfirmedCandidateInput(tx *gorm.DB, task *model.GenerationTask, recor
 	if recordRevision <= task.CollaborationInputRevision {
 		return nil
 	}
+	revision := task.CollaborationInputRevision
+	if fields.versions[generationDependencyGuard] == revision &&
+		max(fields.versions["data.taskId"], fields.versions["data.voiceTaskId"]) <= revision &&
+		candidateInputsUnchanged(fields, revision) {
+		return nil
+	}
 	same, err := sameCollaborationCandidateBatch(tx, task, fields)
 	if err != nil {
 		return err
 	}
-	if !same || !candidateInputsUnchanged(fields, task.CollaborationInputRevision) {
+	if !same || !candidateInputsUnchanged(fields, revision) {
 		return ErrCanvasCollaborationInput
 	}
 	return nil

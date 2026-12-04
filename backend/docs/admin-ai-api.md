@@ -124,6 +124,15 @@
 | GET    | `/channels/:key/delete-check` | 删除预检（super_admin）；kind：`channel_models`（refs 是引用它的模型 key + 展示名 label，没有 label 用 key）、`active_tasks`。渠道不存在 404（50011） |
 | DELETE | `/channels/:key`              | 硬删除渠道，连同 ai_secrets 里的 `channel:<key>` 与 `channel:<key>:secret`（super_admin）：仍被模型（`channels[].channel`）或非终态任务的快照引用 409（50016，msg 带数量）；不存在 404（50011）。写审计 `channel.delete` 并刷新 Registry |
 
+### 方舟素材组查询
+
+这些接口仅对 `super_admin` 开放。渠道须已存在，`base_url` 使用方舟或 BytePlus 官方地址，`project_name` 留空使用 `default`。查询接口可同时传 `access_key` 和 `secret_key` 测试草稿凭证，两项都留空时读取已保存的 IAM 凭证。查询接口不写入渠道配置、凭证或配置审计。初始化接口只使用已保存的凭证，并在核验成功后写回方舟生成的素材组 ID。
+
+- `POST /channels/:key/filing-groups` 接收 `base_url`、`project_name`、`group_type`（`AIGC` 或 `LivenessFace`）、可选 `next_token` 和 IAM 凭证。返回 `items`（每项为 `id`、`name`、`type`、`project`）、可选 `next_token` 和上游 `request_id`。下一页保持查询条件不变并原样传入 `next_token`。
+- `POST /channels/:key/filing-test` 接收 `base_url`、`project_name`、`group_id` 和可选 IAM 凭证。返回 `site`、`group`（同上，可带上游 `request_id`）。查询成功表示该组可读，上传权限由实际提交验证。
+- `POST /channels/:key/filing-groups/initialize` 仅使用渠道已保存的 IAM 凭证，自动复用同项目下名称为 `video-canvas-<channel_key>` 的唯一 `AIGC` 组；没有候选时调用方舟 `CreateAssetGroup`，再用 `GetAssetGroup` 核验并把方舟返回的 `group_id` 写回渠道。重复初始化在进程内串行，创建超时或响应丢失时先重新查询同名组，不自动重复创建。返回 `site`、`group`、`created`，待确认或失败时返回脱敏 `diagnostic`。
+- 方舟查询失败时返回 `diagnostic`（`message`、可选 `code` 和方舟 `request_id`）。缺少 `ListAssetGroups` 权限时，可在高级设置手填已有素材组 ID，通过 `filing-test` 验证读取权限。
+
 ### 审计日志
 
 写插件 / 渠道都写 `ai_audit_logs`（操作人 `actor_id`、时间、目标；`detail_json` 里**不含任何凭证与插件代码**）。写入失败不回滚已提交的变更，只记 Error 日志。

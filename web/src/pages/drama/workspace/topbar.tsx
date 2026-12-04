@@ -15,6 +15,7 @@ import { confirm } from "@/components/admin-ui/confirm-dialog";
 import { ChromePill, ChromeSeparator } from "@/components/canvas/chrome/chrome";
 import { useAgentModel } from "@/components/drama/agent-model-picker";
 import { ModelLogo } from "@/components/model-logo";
+import { ProjectCreditUsagePill } from "@/components/project-credit-usage";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { useDramaStyles } from "@/hooks/use-drama-styles";
@@ -86,7 +87,7 @@ function TitleInput() {
           event.currentTarget.blur();
         }
       }}
-      className="hover:bg-muted focus:bg-muted focus-visible:ring-ring/50 font-display h-8 w-44 min-w-0 rounded-lg bg-transparent px-2 text-sm font-bold tracking-wide outline-none focus-visible:ring-2 max-sm:w-28"
+      className="hover:bg-muted focus:bg-muted focus-visible:ring-ring/50 font-display h-8 w-44 min-w-0 rounded-lg bg-transparent px-2 text-sm font-bold tracking-wide outline-none focus-visible:ring-2 max-sm:w-28 max-[25rem]:w-full"
     />
   );
 }
@@ -165,51 +166,60 @@ export function Topbar({
   const shared = useSharedWorkspace();
   const status = SAVE_LABEL[save];
   return (
-    <header className="border-border bg-chrome relative z-30 grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] items-center gap-3 border-b px-3 backdrop-blur-xl">
-      <div className="flex min-w-0 items-center gap-1">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="返回短剧列表"
-          render={<Link to={shared ? "/canvases?scope=shared-drama" : "/drama"} />}
-        >
-          <ArrowLeft />
-        </Button>
-        {shared ? <strong className="truncate">{drama.title}</strong> : <TitleInput />}
-        <span
-          role="status"
-          className={cn(
-            "text-muted-foreground ml-1 inline-flex shrink-0 items-center gap-1 text-xs whitespace-nowrap ",
-            status.tone,
-          )}
-        >
-          {!shared && status.icon}
-          {shared ? "仅查看" : status.text}
-        </span>
-        {!shared && <TaskPill onGo={onGo} />}
-        {shared && (
+    <header className="border-border bg-chrome relative z-30 grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] items-center gap-3 border-b px-3 backdrop-blur-xl max-md:h-auto max-md:grid-cols-[minmax(4rem,1fr)_auto_auto] max-md:gap-1 max-md:py-1.5">
+      <div className="flex min-w-0 items-center max-md:contents">
+        <div className="flex min-w-0 items-center gap-1 max-md:col-start-1 max-md:row-start-1 max-[25rem]:col-span-full">
           <Button
-            size="sm"
             variant="ghost"
-            onClick={async () => {
-              if (
-                !(await confirm({
-                  title: "退出这部短剧的共享？",
-                  description: drama.title,
-                  confirmLabel: "退出共享",
-                }))
-              )
-                return;
-              await dramaSharing.remove(drama.id, "me");
-              navigate("/canvases?scope=shared-drama", { replace: true });
-            }}
+            size="icon-sm"
+            aria-label="返回短剧列表"
+            render={<Link to={shared ? "/canvases?scope=shared-drama" : "/drama"} />}
           >
-            退出共享
+            <ArrowLeft />
           </Button>
+          {shared ? <strong className="truncate">{drama.title}</strong> : <TitleInput />}
+          <span
+            role="status"
+            className={cn(
+              "text-muted-foreground ml-1 inline-flex shrink-0 items-center gap-1 text-xs whitespace-nowrap",
+              !shared && "max-lg:hidden",
+              status.tone,
+            )}
+          >
+            {!shared && status.icon}
+            {shared ? "仅查看" : status.text}
+          </span>
+          {shared && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={async () => {
+                if (
+                  !(await confirm({
+                    title: "退出这部短剧的共享？",
+                    description: drama.title,
+                    confirmLabel: "退出共享",
+                  }))
+                )
+                  return;
+                await dramaSharing.remove(drama.id, "me");
+                navigate("/canvases?scope=shared-drama", { replace: true });
+              }}
+            >
+              退出共享
+            </Button>
+          )}
+        </div>
+        {!shared && (
+          <div className="contents max-md:col-start-3 max-md:row-start-2 max-md:block max-md:empty:hidden max-lg:[&_[data-slot=task-pill]]:max-w-28 max-md:[&_[data-slot=task-pill]]:ml-0 max-md:[&_[data-slot=task-pill]]:max-w-20 max-[25rem]:row-start-3">
+            <TaskPill onGo={onGo} />
+          </div>
         )}
       </div>
-      <StageTabs stage={stage} hints={hints} onChange={onStage} />
-      <div className="flex items-center justify-end gap-0.5">
+      <div className="justify-self-center max-md:col-span-2 max-md:col-start-1 max-md:row-start-2 max-md:max-w-full max-md:overflow-x-auto max-md:p-px max-md:[scrollbar-width:none] max-[25rem]:row-start-3">
+        <StageTabs stage={stage} hints={hints} onChange={onStage} />
+      </div>
+      <div className="flex min-w-0 items-center justify-end gap-0.5 max-md:col-span-2 max-md:col-start-2 max-md:row-start-1 max-md:flex-wrap max-sm:[&_[data-slot=chrome-button]]:px-1.5 max-[25rem]:col-span-full max-[25rem]:col-start-1 max-[25rem]:row-start-2">
         {/* 画风 / 比例 / 模型：这里只显示；点开进项目设置，模型在那里改 */}
         {!shared && <ProjectSettings onSettings={onSettings} />}
         <Button
@@ -226,6 +236,7 @@ export function Topbar({
           <kbd className="bg-muted rounded px-1 font-mono text-[11px]">⌘K</kbd>
         </Button>
         <ThemeToggle />
+        {!shared && <ProjectCreditUsagePill scope="drama" projectId={drama.id} />}
         <CreditsPill />
       </div>
     </header>

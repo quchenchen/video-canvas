@@ -96,32 +96,33 @@ func (s *MarketingService) ensureAdapted(ctx context.Context, userID uint64, c *
 		return "", errcode.ErrMarketingScriptBusy.WithMsg("正在转写这份脚本的提示词，请稍候再试")
 	}
 	defer s.adapting.Delete(key)
-	out, credits, err := s.callAdapt(ctx, userID, st.TextModel, in, reserve)
+	out, credits, modelKey, err := s.callAdapt(ctx, userID, st.TextModel, in, reserve)
 	if err != nil {
 		return "", err
 	}
 	note := "营销出片转写 · H3 · " + clipRunes(c.sc.Title, 40)
-	if err := s.saveAdaptation(ctx, userID, c.sc.ID, f, model.MarketingAdaptation{Prompt: out, SourceHash: hash, UpdatedAt: s.now()}, credits, note); err != nil {
+	ledger := model.CreditLedger{UserID: userID, MarketingScriptID: &c.sc.ID, UsageKind: model.KindText, UsageModelKey: modelKey, Note: note}
+	if err := s.saveAdaptation(ctx, ledger, f, model.MarketingAdaptation{Prompt: out, SourceHash: hash, UpdatedAt: s.now()}, credits); err != nil {
 		return "", err
 	}
 	return out, nil
 }
 
 // callAdapt 调文本模型转写，最多两次：第一次不合格时把校验原因交给模型修正；只收通过校验那一次的钱。
-func (s *MarketingService) callAdapt(ctx context.Context, userID uint64, textModel string, in marketing.AdaptInput, reserve int) (string, int, error) {
+func (s *MarketingService) callAdapt(ctx context.Context, userID uint64, textModel string, in marketing.AdaptInput, reserve int) (string, int, string, error) {
 	snap, err := s.pickTextModel(ctx, textModel, needAny)
 	if err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
 	if err := s.checkAdaptBalance(ctx, userID, snap, in, reserve); err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, adaptTimeout)
 	defer cancel()
 	for range 2 {
 		prompt, err := marketing.AdaptPrompt(in)
 		if err != nil {
-			return "", 0, err
+			return "", 0, "", err
 		}
 		res, err := s.caller.Complete(callCtx, snap, []llmgateway.Message{{Role: "user", Text: prompt}})
 		if err != nil {
@@ -131,17 +132,17 @@ func (s *MarketingService) callAdapt(ctx context.Context, userID uint64, textMod
 			if up := upstreamText(err); up != "" {
 				msg = up
 			}
-			return "", 0, errcode.ErrMarketingAdaptFailed.WithMsg("转写提示词失败：" + msg)
+			return "", 0, "", errcode.ErrMarketingAdaptFailed.WithMsg("转写提示词失败：" + msg)
 		}
 		out, err := marketing.DecodeAdapt(res.Text)
 		if err == nil {
 			if err = marketing.ValidateAdapt(in, out); err == nil {
-				return out, adaptCost(snap, utf8.RuneCountInString(prompt), res), nil
+				return out, adaptCost(snap, utf8.RuneCountInString(prompt), res), snap.Model.Key, nil
 			}
 		}
 		in.ValidationError = err.Error()
 	}
-	return "", 0, errcode.ErrMarketingAdaptFailed
+	return "", 0, "", errcode.ErrMarketingAdaptFailed
 }
 
 // adaptEstimate 按转写提示词字数预估一次转写的积分。
@@ -180,9 +181,10 @@ func (s *MarketingService) checkAdaptBalance(ctx context.Context, userID uint64,
 }
 
 // saveAdaptation 在锁住脚本的事务里存下一份转写稿并扣转写费。
-func (s *MarketingService) saveAdaptation(ctx context.Context, userID, scriptID uint64, promptFormat string, a model.MarketingAdaptation, credits int, note string) error {
+func (s *MarketingService) saveAdaptation(ctx context.Context, ledger model.CreditLedger, promptFormat string, a model.MarketingAdaptation, credits int) error {
+	scriptID := *ledger.MarketingScriptID
 	return s.repo.WithTx(ctx, func(tx repository.MarketingTx) error {
-		sc, err := tx.Script(ctx, userID, scriptID, true)
+		sc, err := tx.Script(ctx, ledger.UserID, scriptID, true)
 		if err != nil {
 			return err
 		}
@@ -198,17 +200,17 @@ func (s *MarketingService) saveAdaptation(ctx context.Context, userID, scriptID 
 		if err := tx.UpdateScript(ctx, scriptID, map[string]any{"adaptations": raw}); err != nil {
 			return err
 		}
-		return chargeMarketingAdapt(ctx, tx, userID, scriptID, credits, note)
+		return chargeMarketingAdapt(ctx, tx, ledger, credits)
 	})
 }
 
 // chargeMarketingAdapt 扣转写费：实扣封顶在可用积分，不扣成负数、不动进行中任务冻结的积分；
 // 和短剧转写一样成对写一条冻结流水和一条结算流水，后台对账等式保持成立。应收为 0 或账户不存在时不写。
-func chargeMarketingAdapt(ctx context.Context, tx repository.MarketingTx, userID, scriptID uint64, credits int, note string) error {
+func chargeMarketingAdapt(ctx context.Context, tx repository.MarketingTx, ledger model.CreditLedger, credits int) error {
 	if credits <= 0 {
 		return nil
 	}
-	credit, err := tx.LockCredit(ctx, userID)
+	credit, err := tx.LockCredit(ctx, ledger.UserID)
 	if errors.Is(err, repository.ErrNotFound) {
 		return nil
 	}
@@ -220,11 +222,13 @@ func chargeMarketingAdapt(ctx context.Context, tx repository.MarketingTx, userID
 		return nil
 	}
 	for _, typ := range []string{model.LedgerFreeze, model.LedgerSettle} {
-		if _, err := tx.InsertLedger(ctx, &model.CreditLedger{UserID: userID, MarketingScriptID: &scriptID, Type: typ, Amount: charged, Note: note}); err != nil {
+		entry := ledger
+		entry.Type, entry.Amount = typ, charged
+		if _, err := tx.InsertLedger(ctx, &entry); err != nil {
 			return err
 		}
 	}
-	return tx.AddCredit(ctx, userID, -charged, 0)
+	return tx.AddCredit(ctx, ledger.UserID, -charged, 0)
 }
 
 // adaptPromptView 组装需要转写的模型的提示词预览：原稿（含是否手改）、转写稿（含是否过期）、转写一次的预估积分。

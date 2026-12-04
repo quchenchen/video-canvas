@@ -8,6 +8,58 @@ import type { AssetDto, BackendAssetDto } from "@/api/asset/type";
  */
 export type FilingStatus = "pending" | "active" | "failed";
 
+export type FilingPhase =
+  | "submitting"
+  | "paused"
+  | "confirmation_pending"
+  | "processing"
+  | "submission_failed"
+  | "processing_failed"
+  | "active";
+
+export interface FilingDiagnostic {
+  code?: string;
+  request_id?: string;
+  reference_id?: string;
+  message: string;
+}
+
+/** 可接收备案的渠道。 */
+export interface FilingChannelOption {
+  /** 渠道键。 */
+  key: string;
+  /** 方舟站点。 */
+  site: string;
+}
+
+/** 后端按渠道返回的备案结果。 */
+export interface BackendChannelFiling {
+  /** 渠道键。 */
+  channel: string;
+  /** 备案站点。 */
+  site: string;
+  /** 备案状态。 */
+  status: FilingStatus;
+  /** 备案阶段。 */
+  phase?: FilingPhase;
+  /** 失败原因。 */
+  error?: string;
+  /** 上游诊断。 */
+  diagnostic?: FilingDiagnostic;
+  /** 下次自动查询时间。 */
+  next_at?: string;
+  /** 是否可手动恢复查询。 */
+  can_refresh?: boolean;
+}
+
+/** 前端按渠道展示的备案结果。 */
+export type ChannelFiling = Omit<BackendChannelFiling, "next_at" | "can_refresh"> & {
+  /** 下次自动查询时间。 */
+  nextAt?: string;
+  /** 是否可手动恢复查询。 */
+  canRefresh?: boolean;
+};
+
 /** 后端真人图片（snake_case） */
 export interface BackendVirtualHumanImageDto {
   /** 图片 ID（十六进制串） */
@@ -18,6 +70,12 @@ export interface BackendVirtualHumanImageDto {
   status: FilingStatus;
   /** 备案失败的原因，其余状态为空串 */
   error: string;
+  phase?: FilingPhase;
+  diagnostic?: FilingDiagnostic;
+  next_at?: string;
+  can_refresh?: boolean;
+  /** 各渠道独立备案结果。 */
+  filings?: BackendChannelFiling[];
 }
 
 /** 后端真人（snake_case） */
@@ -40,6 +98,8 @@ export interface BackendVirtualHumanListDto {
   items: BackendVirtualHumanDto[] | null;
   /** 管理员是否已配置好虚拟人像库 */
   filing_ready: boolean;
+  /** 当前可接收备案的渠道。 */
+  filing_channels?: FilingChannelOption[];
 }
 
 /** 后端引用位置 */
@@ -66,6 +126,12 @@ export interface VirtualHumanImageDto {
   status: FilingStatus;
   /** 备案失败的原因，其余状态为空串 */
   error: string;
+  phase?: FilingPhase;
+  diagnostic?: FilingDiagnostic;
+  nextAt?: string;
+  canRefresh?: boolean;
+  /** 各渠道独立备案结果。 */
+  filings?: ChannelFiling[];
 }
 
 /** 前端使用的真人 */
@@ -88,6 +154,8 @@ export interface VirtualHumanListDto {
   items: VirtualHumanDto[];
   /** 管理员是否已配置好虚拟人像库；false 时不能加入新图片 */
   filingReady: boolean;
+  /** 当前可接收备案的渠道。 */
+  filingChannels?: FilingChannelOption[];
 }
 
 /** 真人图片被角色卡使用的一处 */

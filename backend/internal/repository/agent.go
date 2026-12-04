@@ -92,6 +92,7 @@ func (r *AgentRepository) GetCanvas(ctx context.Context, userID, id uint64) (*mo
 // CommitInput 是一次画布写入的全部内容。
 type CommitInput struct {
 	CollaborationEpoch uint64
+	AgentSessionID     uint64
 	MediaImports       map[uint64]CanvasCollaborationImport
 	UserID             uint64                  // 画布所有者
 	CanvasID           uint64                  // 画布 id
@@ -107,10 +108,14 @@ type CommitInput struct {
 // 画布不存在或不属于该用户返回 ErrNotFound，revision 与库里不一致返回 ErrRevisionConflict。
 // 成功时 Mutation 的 seq、revision_before、revision_after 被回填。
 func (r *AgentRepository) CommitCanvasMutation(ctx context.Context, in CommitInput) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var rejection *AgentCanvasContentConflict
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if in.CollaborationEpoch > 0 {
-			if err := commitAgentCollaboration(tx, in); err != nil {
+			if err := commitAgentCollaboration(tx, in, &rejection); err != nil {
 				return err
+			}
+			if rejection != nil {
+				return nil
 			}
 			return recordAgentMutation(tx, in)
 		}
@@ -128,6 +133,10 @@ func (r *AgentRepository) CommitCanvasMutation(ctx context.Context, in CommitInp
 		}
 		return recordAgentMutation(tx, in)
 	})
+	if err == nil && rejection != nil {
+		return rejection
+	}
+	return err
 }
 
 func recordAgentMutation(tx *gorm.DB, in CommitInput) error {

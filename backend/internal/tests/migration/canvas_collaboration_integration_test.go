@@ -30,6 +30,7 @@ func TestCanvasCollaborationMigrationUpgradeAndModeRollback(t *testing.T) {
 	seedCanvasBeforeCollaboration(t, db)
 	runReal(t, db)
 	runReal(t, db)
+	assertCanvasCollaborationRedoIndex(t, db)
 
 	ctx := t.Context()
 	const owner, viewer, canvas = 701, 702, 703
@@ -63,6 +64,18 @@ func TestCanvasCollaborationMigrationUpgradeAndModeRollback(t *testing.T) {
 		t.Fatalf("SQL 迁移后的图谱应能确认新变更 (%+v, %v)", confirmed, err)
 	}
 	assertMigratedCanvasRollback(t, collaboration, projects, shares, owner, viewer, canvas, batch, confirmed.Revision)
+}
+
+func assertCanvasCollaborationRedoIndex(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var valid bool
+	const query = `SELECT EXISTS (
+		SELECT 1 FROM pg_index WHERE indrelid = 'canvas_collaboration_events'::regclass
+		AND indexrelid = to_regclass('idx_canvas_collab_events_redo') AND indisvalid AND indpred IS NOT NULL
+	)`
+	if err := db.WithContext(t.Context()).Raw(query).Scan(&valid).Error; err != nil || !valid {
+		t.Fatalf("协作升级应创建可用的重做部分索引 (%v, %v)", valid, err)
+	}
 }
 
 func assertMigratedCanvasToolWritesBlocked(t *testing.T, db *gorm.DB, active *model.CanvasProject) {

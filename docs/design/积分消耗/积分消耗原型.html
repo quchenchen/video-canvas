@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>积分消耗原型</title>
+<style>
+  :root {
+    color-scheme: light;
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --border: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    --chrome: oklch(1 0 0 / 0.82);
+    --chrome-border: oklch(0 0 0 / 0.08);
+    --chrome-hover: oklch(0 0 0 / 0.05);
+    --canvas-bg: oklch(0.975 0 0);
+    --canvas-dot: oklch(0 0 0 / 0.16);
+    --credit: oklch(0.72 0.15 75);
+    --status-success: oklch(0.6 0.15 155);
+    --popover: oklch(1 0 0);
+    --muted: oklch(0.97 0 0);
+    --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  }
+  .dark {
+    color-scheme: dark;
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --border: oklch(1 0 0 / 10%);
+    --ring: oklch(0.556 0 0);
+    --chrome: oklch(0.2 0 0 / 0.78);
+    --chrome-border: oklch(1 0 0 / 0.08);
+    --chrome-hover: oklch(1 0 0 / 0.07);
+    --canvas-bg: oklch(0.13 0 0);
+    --canvas-dot: oklch(1 0 0 / 0.14);
+    --credit: oklch(0.82 0.15 85);
+    --status-success: oklch(0.75 0.15 155);
+    --popover: oklch(0.205 0 0);
+    --muted: oklch(0.269 0 0);
+  }
+  .drama-theme {
+    --background: oklch(0.95 0.007 85);
+    --foreground: oklch(0.22 0.01 85);
+    --card: oklch(1 0 0);
+    --muted-foreground: oklch(0.5 0.015 85);
+    --border: oklch(0.22 0.02 85 / 0.1);
+    --ring: oklch(0.67 0.14 78);
+    --chrome: oklch(0.95 0.007 85 / 0.78);
+    --chrome-border: oklch(0.22 0.02 85 / 0.1);
+    --chrome-hover: oklch(0.22 0.02 85 / 0.06);
+    --status-success: oklch(0.6 0.13 160);
+    --popover: oklch(0.985 0.004 85);
+    --muted: oklch(0.92 0.008 85);
+  }
+  .dark .drama-theme {
+    --background: oklch(0.145 0.002 286);
+    --foreground: oklch(0.955 0.008 85);
+    --card: oklch(0.19 0.004 286);
+    --muted-foreground: oklch(0.75 0.015 85);
+    --border: oklch(1 0 0 / 0.08);
+    --ring: oklch(0.81 0.15 82);
+    --chrome: oklch(0.145 0.002 286 / 0.72);
+    --chrome-border: oklch(1 0 0 / 0.08);
+    --chrome-hover: oklch(1 0 0 / 0.06);
+    --status-success: oklch(0.8 0.15 160);
+    --popover: oklch(0.225 0.006 286);
+    --muted: oklch(0.275 0.01 286);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    font: 14px/1.5 "Geist Variable", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    background: var(--background);
+    color: var(--foreground);
+  }
+  main { max-width: 1440px; padding: 24px clamp(12px, 3vw, 32px); margin-inline: auto; }
+  h1 { margin: 0 0 16px; font-size: 22px; }
+  h2 { margin: 0; font-size: 15px; }
+  p { margin: 0; }
+  button, select {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card);
+    color: inherit;
+    font: inherit;
+    min-height: 36px;
+    padding-inline: 10px;
+  }
+  button { cursor: pointer; transition: transform 120ms var(--ease-out); }
+  button:hover, button[aria-pressed="true"] { background: var(--accent); }
+  button:active { transform: scale(0.96); }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .controls, .total, .filters, .identity, .tools, .chrome-pill { display: flex; align-items: center; gap: 8px; }
+  .controls { flex-wrap: wrap; margin-bottom: 12px; }
+  .spacer { flex: 1; }
+  .muted, .scope-note, .demo { color: var(--muted-foreground); }
+  .demo, .scope-note { font-size: 12px; }
+  .preview { container-type: inline-size; margin-inline: auto; width: 100%; }
+  .preview.compact { max-width: 390px; }
+  .workspace {
+    position: relative;
+    min-height: 500px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    color: var(--foreground);
+    background: var(--background);
+  }
+  .topbar {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+    align-items: center;
+    min-height: 56px;
+    gap: 12px;
+    padding-inline: 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--chrome);
+    border-radius: 12px 12px 0 0;
+  }
+  [data-scope="canvas"].workspace {
+    background-color: var(--canvas-bg);
+    background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.3px);
+    background-size: 20px 20px;
+  }
+  [data-scope="canvas"] .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    padding: 12px;
+    min-height: 0;
+    background: none;
+    border: 0;
+  }
+  .identity, .tools { min-width: 0; }
+  .tools { justify-content: flex-end; }
+  [data-scope="canvas"] .tools { margin-inline-start: auto; max-width: 100%; flex-wrap: wrap; }
+  .identity { gap: 4px; }
+  [data-scope="canvas"] .identity { flex: 1 1 128px; }
+  [data-scope="canvas"] .identity { justify-self: start; max-width: 100%; }
+  [data-scope="canvas"] .identity, .chrome-pill, .stages {
+    min-height: 40px;
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--chrome);
+    box-shadow: 0 0 0 1px var(--chrome-border), 0 4px 12px var(--chrome-border);
+    backdrop-filter: blur(24px) saturate(1.5);
+  }
+  .chrome-pill { gap: 2px; white-space: nowrap; }
+  .chrome-button, .chrome-item, .stages button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    min-width: 32px;
+    min-height: 32px;
+    padding-inline: 8px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+  .chrome-button:hover, .chrome-button[aria-expanded="true"], .stages button:hover, .stages [aria-pressed="true"] { background: var(--chrome-hover); }
+  #view-switch { width: 32px; padding-inline: 0; color: var(--muted-foreground); }
+  #view-switch svg, #personal-icon { width: 14px; height: 14px; color: var(--muted-foreground); }
+  .project, .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .saved { color: var(--muted-foreground); white-space: nowrap; font-size: 12px; padding-inline: 4px; }
+  .saved b { color: var(--status-success); }
+  .stages { display: flex; gap: 2px; }
+  .stages button { padding-inline: 14px; color: var(--muted-foreground); }
+  .stages [aria-pressed="true"] { color: var(--foreground); box-shadow: 0 0 0 1px var(--chrome-border) inset; }
+  .setting-item { color: var(--muted-foreground); }
+  .sparkle { color: var(--credit); font-size: 18px; }
+  .separator { width: 1px; height: 18px; margin: 0 4px; background: var(--chrome-border); }
+  .avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--muted); }
+  .chart { height: 14px; display: inline-flex; align-items: end; gap: 2px; color: var(--muted-foreground); }
+  .chart i { width: 2px; height: 7px; background: currentColor; border-radius: 1px; }
+  .chart i:nth-child(2) { height: 11px; }
+  .chart i:nth-child(3) { height: 14px; }
+  #stage { padding: clamp(16px, 3vw, 32px); }
+  .overview { padding: clamp(20px, 4vw, 36px); border: 1px solid var(--border); border-radius: 24px; background: var(--card); }
+  .overview h2 { font-size: clamp(26px, 4vw, 48px); margin: 4px 0 8px; }
+  .node-strip { display: flex; align-items: center; justify-content: center; gap: 16px; padding-top: 90px; }
+  .node-placeholder { width: min(160px, 38%); min-height: 100px; padding: 12px; border-radius: 8px; background: var(--card); border: 1px solid var(--border); }
+  .node-placeholder span { display: block; margin-top: 8px; color: var(--muted-foreground); font-size: 12px; }
+  .panel {
+    position: absolute;
+    z-index: 1;
+    width: min(384px, calc(100% - 24px));
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--popover);
+    box-shadow: 0 4px 12px var(--chrome-border);
+    transform-origin: top right;
+    opacity: 1;
+    transform: translateY(0);
+    transition: opacity 100ms var(--ease-out), transform 100ms var(--ease-out), display 100ms allow-discrete;
+  }
+  .panel[hidden] {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  @starting-style {
+    .panel:not([hidden]) { opacity: 0; transform: translateY(-8px) scale(0.95); }
+  }
+  .total { justify-content: space-between; flex-wrap: wrap; padding: 16px 16px 12px; }
+  .total h2 { color: var(--muted-foreground); font-size: 13px; font-weight: 500; }
+  .points { font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .total strong { font-size: 22px; }
+  .categories { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin: 0; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 12px; }
+  .categories:empty { display: none; }
+  .categories div { display: flex; justify-content: space-between; gap: 8px; }
+  dt { color: var(--muted-foreground); }
+  dd { margin: 0; }
+  .filters { position: relative; gap: 2px; background: var(--muted); padding: 3px; margin: 0 16px; border-radius: 10px; }
+  .filters button { z-index: 1; flex: 1; font-size: 12px; min-height: 32px; padding-inline: 4px; border: 0; background: none; color: var(--muted-foreground); }
+  .filters button[aria-pressed="true"] { color: var(--foreground); background: none; font-weight: 550; }
+  .filter-thumb { position: absolute; inset-block: 3px; inset-inline-start: 3px; width: calc((100% - 14px) / 5); border-radius: 8px; background: var(--background); transform: translateX(calc(var(--filter-index, 0) * (100% + 2px))); transition: transform 180ms var(--ease-out); }
+  .models { list-style: none; margin: 8px 0 0; padding: 0 16px 8px; max-height: min(256px, 35vh); overflow-y: auto; }
+  .models:empty { display: none; }
+  .models li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 44px; padding-block: 8px; border-top: 1px solid var(--border); }
+  .models .no-results { display: block; color: var(--muted-foreground); }
+  .model-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--chrome-hover); color: var(--muted-foreground); font-size: 12px; font-weight: 600; }
+  .model-icon svg { width: 68%; height: 68%; }
+  .model-icon.branded { background: oklch(1 0 0); color: oklch(0.205 0 0); box-shadow: 0 1px 3px var(--chrome-border); }
+  .model-name { display: block; overflow-wrap: anywhere; font-size: 13px; line-height: 1.35; font-weight: 550; }
+  .kind { display: block; margin-top: 2px; font-size: 12px; color: var(--muted-foreground); }
+  .model-credits { color: var(--credit); font-size: 12px; font-weight: 500; text-align: right; }
+  .scope-note { padding: 10px 16px 12px; }
+  @container (max-width: 1080px) { .settings-summary { display: none; } }
+  @container (max-width: 840px) { .wide-label, .saved { display: none; } }
+  @container (max-width: 640px) {
+    .topbar { grid-template-columns: minmax(64px, 1fr) auto; gap: 2px 8px; padding-block: 6px; }
+    .tools { max-width: 100%; flex-wrap: wrap; }
+    .stages { grid-column: 1 / -1; grid-row: 2; overflow-x: auto; scrollbar-width: none; justify-self: center; max-width: 100%; }
+    .stages button { padding-inline: 9px; }
+  }
+  @container (width < 400px) {
+    [data-scope="drama"] .identity { grid-column: 1 / -1; grid-row: 1; }
+    [data-scope="drama"] .tools { grid-column: 1 / -1; grid-row: 2; justify-self: end; }
+    [data-scope="drama"] .stages { grid-row: 3; }
+  }
+  @media (prefers-reduced-motion: reduce) { button, .panel, .panel[hidden], .filter-thumb { transition: none; } }
+</style>
+<main>
+  <h1>积分消耗</h1>
+  <div class="controls">
+    <button type="button" data-scope="drama" aria-pressed="true">短剧</button>
+    <button type="button" data-scope="canvas" aria-pressed="false">画布</button>
+    <button type="button" data-scope="collaboration" aria-pressed="false">协同画布</button>
+    <select id="collaborator" aria-label="预览协作身份" hidden>
+      <option value="owner">发起者</option>
+      <option value="editor">编辑成员</option>
+    </select>
+    <button id="theme-toggle" type="button" aria-pressed="false">深色预览</button>
+    <button id="width-toggle" type="button" aria-pressed="false">窄屏预览</button>
+    <div class="spacer"></div>
+    <label class="demo" for="state">样例数据</label>
+    <select id="state">
+      <option value="normal">已有消费</option>
+      <option value="loading">首次加载</option>
+      <option value="partial">历史覆盖不全</option>
+      <option value="empty">暂无消费</option>
+      <option value="stale">已有消费，刷新失败</option>
+      <option value="error">查询失败</option>
+    </select>
+  </div>
+  <div class="preview" id="preview">
+  <div class="workspace drama-theme" id="workspace" data-scope="drama">
+    <header class="topbar">
+      <div class="identity">
+        <span class="chrome-item" aria-hidden="true">←</span>
+        <strong class="project" id="project">夜航计划</strong>
+        <span class="saved"><b aria-hidden="true">✓</b> 已保存</span>
+      </div>
+      <nav id="stages" class="stages" aria-label="制作工序">
+        <button type="button" aria-pressed="true">总览</button>
+        <button type="button" aria-pressed="false">剧本</button>
+        <button type="button" aria-pressed="false">资产管理</button>
+        <button type="button" aria-pressed="false">片场</button>
+        <button type="button" aria-pressed="false">成片</button>
+      </nav>
+      <div class="tools">
+        <div id="more" class="chrome-pill" hidden><span class="chrome-item" title="更多操作">⋯</span></div>
+        <div id="settings" class="chrome-pill settings-summary" title="项目设置">
+          <span class="chrome-item">影视写实</span><span class="separator"></span>
+          <span class="chrome-item points">9:16</span><span class="separator"></span>
+          <span class="chrome-item">模型 E</span>
+        </div>
+        <button id="toolbar-theme" class="chrome-button" type="button" aria-label="切换主题" title="切换主题">◐</button>
+        <div class="chrome-pill" id="usage-pill">
+          <button id="trigger" class="chrome-button" type="button" aria-expanded="false" aria-controls="panel">
+            <span id="canvas-icon" class="chart" aria-hidden="true"><i></i><i></i><i></i></span>
+            <svg id="personal-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" hidden><circle cx="12" cy="8" r="4"/><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/></svg>
+            <span id="label" class="wide-label">全剧消耗</span>
+            <span id="verified" class="muted demo" hidden>已核实</span>
+            <strong class="points" id="badge">12,840</strong>
+            <span id="stale" class="muted demo" hidden>待刷新</span>
+          </button>
+          <span id="view-separator" class="separator" aria-hidden="true" hidden></span>
+          <button id="view-switch" class="chrome-button" type="button" aria-label="切换到我的消耗" title="切换到我的消耗" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 4 4-4 4M20 7H4m4 6-4 4 4 4m-4-4h16"/></svg>
+          </button>
+        </div>
+        <div class="chrome-pill">
+          <span id="wallet" class="chrome-item" title="可用积分 5,000"><span class="sparkle" aria-hidden="true">✦</span> <strong class="points">5,000</strong></span>
+          <span id="account-separator" class="separator" hidden></span>
+          <span id="account-avatar" class="avatar" hidden>我</span>
+        </div>
+      </div>
+    </header>
+      <section id="panel" class="panel" aria-labelledby="panel-title" hidden inert>
+        <div class="total">
+          <h2 id="panel-title">全剧积分消耗</h2>
+          <strong class="points" id="total"></strong>
+        </div>
+        <dl class="categories" id="categories"></dl>
+        <div class="filters" id="filters" role="group" aria-label="按消费类型筛选模型"></div>
+        <ul class="models" id="models" aria-label="模型积分消耗"></ul>
+        <p class="scope-note" id="message" aria-live="polite"></p>
+      </section>
+    <div id="stage">
+      <div id="drama-stage" class="overview">
+        <span id="stage-name" class="muted">总览</span>
+        <h2>夜航计划</h2>
+        <p class="muted">12 集 · 9:16</p>
+      </div>
+      <div id="canvas-stage" class="node-strip" hidden>
+        <div class="node-placeholder"><strong>角色设定</strong><span>图片节点</span></div>
+        <div class="node-placeholder"><strong>夜航镜头</strong><span>视频节点</span></div>
+      </div>
+    </div>
+  </div>
+  </div>
+</main>
+<script>
+  const examples = {
+    drama: {
+      prefix: "全剧", project: "夜航计划",
+      rows: [["模型 A", "视频", 8640], ["模型 B", "视频", 1680], ["超分-gpt-image-2.6-sunburst", "图片", 1320, "openai"],
+        ["超分-gpt-image-2.5-flare", "图片", 760, "openai"], ["模型 E", "文本", 280], ["模型 F", "音频", 160]],
+    },
+    canvas: {
+      prefix: "本画布", project: "夜航计划 · 角色与镜头",
+      rows: [["模型 A", "视频", 2640], ["超分-gpt-image-2.6-sunburst", "图片", 920, "openai"], ["模型 E", "文本", 280]],
+    },
+  };
+  const types = ["图片", "视频", "文本", "音频"];
+  const openAiLogo = `<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></svg>`;
+  const format = new Intl.NumberFormat("zh-CN");
+  const byId = (id) => document.getElementById(id);
+  const panel = byId("panel");
+  const trigger = byId("trigger");
+  const stateControl = byId("state");
+  const scopeButtons = document.querySelectorAll(".controls [data-scope]");
+  const stageButtons = byId("stages").querySelectorAll("button");
+  const preview = byId("preview");
+  const workspace = byId("workspace");
+  const collaborator = byId("collaborator");
+  const viewSwitch = byId("view-switch");
+  const personalRows = [["模型 A", "视频", 540], ["超分-gpt-image-2.6-sunburst", "图片", 320, "openai"]];
+  let scope = "drama";
+  let collaboration = false;
+  let personal = false;
+  let filter = "全部";
+
+  function visibleRows() {
+    const state = stateControl.value;
+    if (state !== "normal" && state !== "partial" && state !== "stale") return [];
+    return collaboration && personal ? personalRows : examples[scope].rows;
+  }
+
+  function render() {
+    const example = examples[scope];
+    const state = stateControl.value;
+    const rows = visibleRows();
+    const sum = rows.reduce((total, row) => total + row[2], 0);
+    const points = state === "loading" ? "—" : state === "error" ? "暂不可用" : format.format(sum);
+    const hasTotal = state !== "error" && state !== "loading";
+    const collaborationLabel = personal ? "我的消耗" : "画布总消耗";
+    const verified = state === "partial";
+    const stale = state === "stale";
+    const summary = collaboration ? collaborationLabel : `${example.prefix}${state === "partial" ? "已核实" : "消耗"}`;
+    byId("project").textContent = example.project;
+    byId("panel-title").textContent = collaboration
+      ? (personal ? "我在本画布的积分消耗" : "画布总消耗")
+      : `${example.prefix}积分消耗`;
+    collaborator.hidden = !collaboration;
+    viewSwitch.hidden = !collaboration;
+    byId("view-separator").hidden = !collaboration;
+    byId("canvas-icon").toggleAttribute("hidden", collaboration && personal);
+    byId("personal-icon").toggleAttribute("hidden", !(collaboration && personal));
+    viewSwitch.title = personal ? "切换到画布总消耗" : "切换到我的消耗";
+    viewSwitch.setAttribute("aria-label", viewSwitch.title);
+    byId("label").textContent = !collaboration && verified ? "" : summary;
+    byId("verified").hidden = !verified;
+    byId("stale").hidden = !stale;
+    byId("badge").textContent = points;
+    byId("total").textContent = hasTotal ? `${points} 积分` : "";
+    const accessibleLabel = `${collaboration && personal ? "我在本画布的积分消耗" : summary}${collaboration && verified ? "（已核实）" : ""} ${points}${hasTotal ? " 积分" : ""}${stale ? "（待刷新）" : ""}`;
+    trigger.setAttribute("aria-label", accessibleLabel);
+    trigger.title = accessibleLabel;
+    workspace.dataset.scope = scope;
+    workspace.classList.toggle("drama-theme", scope === "drama");
+    for (const id of ["stages", "settings", "toolbar-theme", "drama-stage"]) byId(id).hidden = scope !== "drama";
+    for (const id of ["more", "account-separator", "account-avatar", "canvas-stage"]) byId(id).hidden = scope !== "canvas";
+    byId("categories").innerHTML = !rows.length ? "" : types.map((type) => {
+      const subtotal = rows.filter((row) => row[1] === type).reduce((total, row) => total + row[2], 0);
+      return `<div><dt>${type}</dt><dd class="points">${format.format(subtotal)} 积分</dd></div>`;
+    }).join("");
+    byId("filters").hidden = !rows.length;
+    if (!rows.length) byId("filters").replaceChildren();
+    byId("message").textContent = {
+      normal: "累计已结算积分消耗",
+      loading: "正在加载积分消耗…",
+      partial: "部分历史消费无法确认项目归属，当前仅展示已核实金额。",
+      empty: "暂无已结算的积分消耗",
+      stale: "待刷新",
+      error: "暂时无法获取积分消耗，请重试。",
+    }[state];
+    if (state === "error" || stale) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = "重试";
+      retry.addEventListener("click", () => {
+        stateControl.value = "normal";
+        update();
+        trigger.focus();
+      });
+      byId("message").append(" ", retry);
+    }
+    renderModels();
+    positionPanel();
+  }
+
+  function renderModels() {
+    const rows = visibleRows();
+    const visible = rows.filter((row) => filter === "全部" || row[1] === filter);
+    byId("models").innerHTML = visible.map(([name, type, amount, vendor]) => `
+      <li>${vendor === "openai" ? `<span class="model-icon branded" role="img" aria-label="OpenAI">${openAiLogo}</span>` : `<span class="model-icon" aria-hidden="true">${name[0]}</span>`}
+        <div><span class="model-name">${name}</span>${filter === "全部" ? `<span class="kind">${type}</span>` : ""}</div>
+        <strong class="points model-credits">${format.format(amount)} 积分</strong></li>`).join("");
+    if (rows.length && !visible.length) byId("models").innerHTML = '<li class="no-results">该类型暂无消耗</li>';
+    byId("filters").querySelectorAll("button").forEach((button, index) => {
+      const active = button.textContent === filter;
+      button.setAttribute("aria-pressed", String(active));
+      if (active) byId("filters").style.setProperty("--filter-index", index);
+    });
+  }
+
+  function update() {
+    const state = stateControl.value;
+    filter = "全部";
+    if (state === "normal" || state === "partial" || state === "stale") {
+      const filterButtons = ["全部", ...types].map((type) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = type;
+        button.addEventListener("click", () => {
+          filter = type;
+          renderModels();
+        });
+        return button;
+      });
+      const thumb = document.createElement("span");
+      thumb.className = "filter-thumb";
+      thumb.setAttribute("aria-hidden", "true");
+      byId("filters").replaceChildren(thumb, ...filterButtons);
+    }
+    render();
+  }
+
+  function setOpen(open) {
+    trigger.setAttribute("aria-expanded", String(open));
+    panel.hidden = !open;
+    panel.inert = !open;
+    positionPanel();
+  }
+
+  function positionPanel() {
+    if (panel.hidden) return;
+    const frame = workspace.getBoundingClientRect();
+    const anchor = trigger.getBoundingClientRect();
+    const maxLeft = Math.max(12, workspace.clientWidth - 12 - panel.offsetWidth);
+    panel.style.left = `${Math.max(12, Math.min(maxLeft, anchor.right - frame.left - panel.offsetWidth))}px`;
+    panel.style.top = `${anchor.bottom - frame.top + 10}px`;
+  }
+
+  function toggleTheme() {
+    const dark = document.documentElement.classList.toggle("dark");
+    byId("theme-toggle").setAttribute("aria-pressed", String(dark));
+  }
+
+  trigger.addEventListener("click", () => setOpen(panel.hidden));
+  viewSwitch.addEventListener("click", () => {
+    personal = !personal;
+    render();
+  });
+  collaborator.addEventListener("change", () => {
+    personal = collaborator.value === "editor";
+    update();
+  });
+  byId("theme-toggle").addEventListener("click", toggleTheme);
+  byId("toolbar-theme").addEventListener("click", toggleTheme);
+  byId("width-toggle").addEventListener("click", () => {
+    const compact = preview.classList.toggle("compact");
+    byId("width-toggle").setAttribute("aria-pressed", String(compact));
+    positionPanel();
+  });
+  stageButtons.forEach((button) => button.addEventListener("click", () => {
+    stageButtons.forEach((option) => option.setAttribute("aria-pressed", String(option === button)));
+    byId("stage-name").textContent = button.textContent;
+  }));
+  window.addEventListener("resize", positionPanel);
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !panel.hidden) {
+      setOpen(false);
+      trigger.focus();
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!panel.hidden && !panel.contains(event.target) && !byId("usage-pill").contains(event.target)
+        && !event.target.closest(".controls, #toolbar-theme")) setOpen(false);
+  });
+  stateControl.addEventListener("change", update);
+  scopeButtons.forEach((button) => button.addEventListener("click", () => {
+    collaboration = button.dataset.scope === "collaboration";
+    scope = collaboration ? "canvas" : button.dataset.scope;
+    personal = collaboration && collaborator.value === "editor";
+    scopeButtons.forEach((option) => option.setAttribute("aria-pressed", String(option === button)));
+    update();
+  }));
+  update();
+</script>
+</html>

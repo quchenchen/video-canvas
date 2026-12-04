@@ -117,6 +117,15 @@ func (r *fakeMeRepo) ActivityDays(_ context.Context, userID uint64, tz string, f
 	return r.days, nil
 }
 
+func (r *fakeMeRepo) PeriodCounts(context.Context, uint64, []model.MePeriodBucket) (map[int]model.MePeriodCounts, error) {
+	return nil, nil
+}
+
+func (r *fakeMeRepo) PeriodUsageSnapshot(_ context.Context, userID uint64, _ []model.MePeriodBucket, from, to time.Time) (map[int]model.MePeriodCounts, *model.ProjectCreditUsage, error) {
+	r.actUser, r.actFrom, r.actTo = userID, from, to
+	return nil, &model.ProjectCreditUsage{}, nil
+}
+
 func (r *fakeMeRepo) ListLedgerPage(_ context.Context, f repository.LedgerPageFilter) ([]model.MeLedgerItem, error) {
 	if err := r.errs["ListLedgerPage"]; err != nil {
 		return nil, err

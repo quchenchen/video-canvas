@@ -264,7 +264,7 @@ type Adapter struct {
 }
 
 // AdaptSegment 记录输入并返回预设结果；Mutate 在返回前执行，模拟转写期间用户改了原稿。
-func (a *Adapter) AdaptSegment(_ context.Context, _ *model.DramaProject, format string, in drama.AdaptInput) (string, int, error) {
+func (a *Adapter) AdaptSegment(_ context.Context, _ *model.DramaProject, format string, in drama.AdaptInput) (string, int, string, error) {
 	a.Calls, a.Format = append(a.Calls, in), append(a.Format, format)
 	if a.Entered != nil {
 		a.Entered <- struct{}{}
@@ -276,9 +276,9 @@ func (a *Adapter) AdaptSegment(_ context.Context, _ *model.DramaProject, format 
 		a.Mutate()
 	}
 	if a.Err != nil {
-		return "", 0, a.Err
+		return "", 0, "", a.Err
 	}
-	return a.Out, a.Credits, nil
+	return a.Out, a.Credits, "fake-text-model", nil
 }
 
 // EnsureCredit 没有账户时按初始积分建一个。

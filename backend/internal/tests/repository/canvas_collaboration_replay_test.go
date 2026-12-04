@@ -33,9 +33,13 @@ func TestCanvasCollaborationReadAccessUsesOneGrantQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	queries := 0
+	graphReads := 0
 	if err := db.Callback().Query().Before("gorm:query").Register("test:count_canvas_grant_reads", func(tx *gorm.DB) {
 		if tx.Statement.Table == "canvas_projects" || tx.Statement.Table == "canvas_viewers" {
 			queries++
+		}
+		if tx.Statement.Table == "canvas_collaboration_records" {
+			graphReads++
 		}
 	}); err != nil {
 		t.Fatal(err)
@@ -54,6 +58,14 @@ func TestCanvasCollaborationReadAccessUsesOneGrantQuery(t *testing.T) {
 	}
 	if queries != 2 {
 		t.Errorf("快照应分别读取画布和成员授权，实际 %d 次", queries)
+	}
+	if graphReads != 1 {
+		t.Fatalf("完整快照应读取图谱一次，实际 %d 次", graphReads)
+	}
+	metadata, role, err := repo.SnapshotMetadata(ctx, editor, project.ID)
+	if err != nil || role != model.CanvasRoleEditor || metadata.Revision != snapshot.Revision ||
+		!metadata.CollaborationCanGenerate || !metadata.CollaborationCanCopyToLibrary || len(metadata.PayloadJSON) > 0 || graphReads != 1 {
+		t.Fatalf("轻量读取应保留编辑授权且跳过图谱查询：%+v, %s, graphReads=%d, %v", metadata, role, graphReads, err)
 	}
 }
 

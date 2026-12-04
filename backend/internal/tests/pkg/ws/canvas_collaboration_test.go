@@ -48,6 +48,47 @@ func TestCanvasCollaborationNoticeRechecksAuthorization(t *testing.T) {
 	}
 }
 
+func TestCanvasCollaborationNoticeRecoversAfterGrantLookupFailure(t *testing.T) {
+	const canvas = "grant-lookup-recovery"
+	room := CanvasCollaborationChannel(canvas)
+	var state atomic.Int32
+	hub := NewHub(
+		WithAuthorizer(func(_ context.Context, actor uint64, channel string) bool { return actor == 8 && channel == room }),
+		WithRoomReaders(func(_ context.Context, _ []uint64, _ string) map[uint64]bool {
+			switch state.Load() {
+			case 1:
+				return map[uint64]bool{8: true}
+			case 2:
+				return map[uint64]bool{}
+			default:
+				return nil
+			}
+		}),
+	)
+	t.Cleanup(hub.Close)
+	conn := dialHub(t, hubTestServer(t, hub), 8)
+	if err := conn.WriteJSON(Message{Type: TypeSubscribe, Channel: room}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readMsg(t, conn, time.Second); got.Type != TypeSubscribed {
+		t.Fatal(got)
+	}
+	bus := NewCanvasCollaborationBus(hub, nil)
+	bus.Notice(t.Context(), CanvasCollaborationNotice{CanvasID: canvas, Epoch: 1, Revision: 2})
+	state.Store(1)
+	bus.Notice(t.Context(), CanvasCollaborationNotice{CanvasID: canvas, Epoch: 1, Revision: 3})
+	next := readMsg(t, conn, time.Second)
+	var notice CanvasCollaborationNotice
+	if next.Type != TypeCanvasCollaboration || json.Unmarshal(next.Data, &notice) != nil || notice.Revision != 3 {
+		t.Fatalf("鉴权失败期间应跳过通知，恢复后继续同一订阅：%+v", next)
+	}
+	state.Store(2)
+	bus.Notice(t.Context(), CanvasCollaborationNotice{CanvasID: canvas, Epoch: 1, Revision: 4})
+	if got := readMsg(t, conn, time.Second); got.Type != TypeUnsubscribed || got.Channel != room {
+		t.Fatalf("明确撤权后应取消订阅：%+v", got)
+	}
+}
+
 func TestCanvasTaskNoticeOnlyReachesEditors(t *testing.T) {
 	const canvas = "task-notices"
 	room := CanvasCollaborationChannel(canvas)

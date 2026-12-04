@@ -1,18 +1,23 @@
 import { useSharedWorkspace } from "@/hooks/use-shared-workspace";
+import { useNodeHistoryStore } from "@/store/node-history";
+import { readOutputs } from "@/utils/canvas/outputs";
 import { SharedAssetDetail } from "./shared-asset-detail";
 import { motion } from "motion/react";
 import {
   AudioLines,
   Check,
   CircleX,
+  AlertCircle,
   FolderOpen,
   Gem,
+  History as HistoryIcon,
   Image as ImageIcon,
   Loader2,
   Mountain,
   PencilLine,
   Plus,
   Type,
+  Trash2,
   Upload,
   UserRound,
   UserRoundCheck,
@@ -27,7 +32,8 @@ import { DramaPoster } from "@/components/drama/poster";
 import { Button } from "@/components/ui/button";
 import { DURATION, STAGGER, STAGGER_MAX, TAP_CARD } from "@/lib/motion";
 import { cn } from "@/lib/utils";
-import { canFillNode } from "@/utils/canvas/fill-upload";
+import { currentAudioId, useUploadedAudio } from "@/hooks/use-audio-availability";
+import { canFillNode, canReplaceImage } from "@/utils/canvas/fill-upload";
 import { assetUploaded, type AssetItem, type AssetType } from "@/utils/drama/assets";
 import { FILING_LABEL } from "@/utils/virtual-human/virtual-human";
 
@@ -132,6 +138,42 @@ function FillActions({
   );
 }
 
+function ReplaceActions({
+  onUpload,
+  onPickLibrary,
+}: {
+  onUpload?: () => void;
+  onPickLibrary?: () => void;
+}) {
+  return (
+    <div className="absolute inset-x-2.5 bottom-2.5 z-20">
+      <div className={HOVER_PILL_CLASS}>
+        <button
+          type="button"
+          aria-label="上传替换"
+          title="上传替换"
+          className={SEGMENT_CLASS}
+          onClick={onUpload}
+        >
+          <Upload />
+          上传替换
+        </button>
+        <span aria-hidden className="bg-chrome-border h-4 w-px shrink-0" />
+        <button
+          type="button"
+          aria-label="素材库替换"
+          title="素材库替换"
+          className={SEGMENT_CLASS}
+          onClick={onPickLibrary}
+        >
+          <FolderOpen />
+          素材库替换
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * 资产卡（原型资产列表）：封面按状态显示——已完成（素材）、生成中、分析设定中、失败、待生成（角色显示「待生成形象」）。
  * 点整张卡进画布定位到对应节点；名字旁的按钮弹框编辑提示词（角色卡还能打开详情改音色）；
@@ -151,6 +193,11 @@ export function AssetCard({
   onEditCharacter,
   onUpload,
   onPickLibrary,
+  onReplaceUpload,
+  onReplaceLibrary,
+  onDeleteAudio,
+  audioUnavailable,
+  voiceUnavailable,
   enroll,
 }: {
   item: AssetItem;
@@ -167,6 +214,14 @@ export function AssetCard({
   onUpload?: () => void;
   /** 从素材库选一个放进这张空卡 */
   onPickLibrary?: () => void;
+  /** 从素材库替换已有图片 */
+  onReplaceLibrary?: () => void;
+  /** 上传本地图片替换已有图片 */
+  onReplaceUpload?: () => void;
+  /** 永久删除本地上传的音频素材。 */
+  onDeleteAudio?: (assetId: string) => void;
+  audioUnavailable?: boolean;
+  voiceUnavailable?: boolean;
   /**
    * 角色形象图加入真人库：只有已有形象图、且管理员配置了虚拟人像库（或图片已在真人库）时才传。
    * human 是图片已经所在的真人，这时只显示状态，不能重复加入。
@@ -175,6 +230,8 @@ export function AssetCard({
 }) {
   const Icon = TYPE_ICON[item.type];
   const shared = useSharedWorkspace();
+  const openHistory = useNodeHistoryStore((state) => state.open);
+  const historyCount = readOutputs(item.data).length;
   const uploaded = assetUploaded(item.data);
   const generated =
     !uploaded && (item.type === "character" || item.type === "scene" || item.type === "prop");
@@ -184,6 +241,19 @@ export function AssetCard({
   const canGenerate =
     generated && (item.status === "idle" || item.status === "error" || item.status === "done");
   const hasVoice = item.type === "character" && !!item.data.character?.voice;
+  const invalidVoice =
+    hasVoice && (item.data.character?.voice?.invalid === true || voiceUnavailable === true);
+  const audioId = currentAudioId(item.data);
+  const canCheckAudio = !shared && !multi && !audioUnavailable && item.data.uploaded;
+  const uploadedAudio = useUploadedAudio(
+    canCheckAudio ? audioId : undefined,
+    audioId === item.data.assetId ? item.data.assetSource : undefined,
+  );
+  const replaceable =
+    !shared &&
+    !multi &&
+    (item.type === "scene" || item.type === "prop" || item.type === "image") &&
+    canReplaceImage(item.data);
 
   return (
     <motion.div
@@ -248,6 +318,10 @@ export function AssetCard({
 
         {fill}
 
+        {replaceable && (
+          <ReplaceActions onUpload={onReplaceUpload} onPickLibrary={onReplaceLibrary} />
+        )}
+
         {multi && canGenerate && (
           <button
             type="button"
@@ -286,6 +360,17 @@ export function AssetCard({
             {item.name}
             {item.look && <span className="text-muted-foreground font-normal"> · {item.look}</span>}
           </div>
+          {!shared && !multi && historyCount > 1 && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`查看 ${item.name} 的历史版本`}
+              title={`历史版本（${historyCount} 版）`}
+              onClick={() => openHistory(item.id)}
+            >
+              <HistoryIcon />
+            </Button>
+          )}
           {!shared && enroll && <EnrollButton name={item.name} enroll={enroll} />}
           {shared && <SharedAssetDetail item={item} />}
           {!shared && generated && (
@@ -310,9 +395,30 @@ export function AssetCard({
               <AudioLines />
             </Button>
           )}
+          {canCheckAudio && audioId && uploadedAudio && onDeleteAudio && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`删除音频 ${item.name}`}
+              title="永久删除音频"
+              onClick={() => onDeleteAudio(audioId)}
+            >
+              <Trash2 />
+            </Button>
+          )}
         </div>
         <div className="text-muted-foreground flex items-center gap-1.5 text-[11px]">
-          {hasVoice && <AudioLines className="size-3" aria-label="已设定音色" />}
+          {audioUnavailable && (
+            <span className="text-destructive inline-flex items-center gap-1">
+              <AlertCircle className="size-3.5" /> 音频已失效
+            </span>
+          )}
+          {hasVoice &&
+            (invalidVoice ? (
+              <AlertCircle className="text-destructive size-3.5" aria-label="音色引用已失效" />
+            ) : (
+              <AudioLines className="size-3" aria-label="已设定音色" />
+            ))}
           {item.episodes === null ? (
             <span className="text-status-warning">未分类</span>
           ) : item.episodes.length === 0 ? (

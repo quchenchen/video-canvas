@@ -2,6 +2,7 @@ import { useState } from "react";
 import { motion } from "motion/react";
 
 import type { VirtualHumanDto } from "@/api/virtual-human/type";
+import type { FilingBatch } from "@/api/virtual-human/filing-batch";
 import { AssetCover } from "@/components/assets/asset-card";
 import { AssetGridSkeleton } from "@/components/assets/asset-grid";
 import { AssetsToolbar } from "@/components/assets/assets-toolbar";
@@ -9,6 +10,7 @@ import { EmptyMark } from "@/components/home/empty-mark";
 import { Segmented } from "@/components/home/segmented";
 import { Button } from "@/components/ui/button";
 import { FilingStatus } from "@/components/virtual-human/filing-status";
+import { FilingRecords } from "@/components/virtual-human/filing-records";
 import { HumanDetailDialog } from "@/components/virtual-human/human-detail-dialog";
 import { useVirtualHumans } from "@/hooks/use-virtual-humans";
 import { TAP_CARD } from "@/lib/motion";
@@ -20,11 +22,11 @@ import {
 } from "@/utils/virtual-human/virtual-human";
 
 /** 筛选标签 */
-const FILTERS: { value: HumanFilter; label: string }[] = [
+const FILTERS: { value: HumanFilter | "attention"; label: string }[] = [
   { value: "all", label: "全部" },
   { value: "active", label: "可用" },
   { value: "pending", label: "备案中" },
-  { value: "failed", label: "失败" },
+  { value: "attention", label: "需处理" },
 ];
 
 /**
@@ -33,26 +35,39 @@ const FILTERS: { value: HumanFilter; label: string }[] = [
  * 加入真人库只能从「个人资产库」的图片菜单进入，这里不放新建按钮。
  */
 export function HumansView() {
-  const { humans, filingReady, loading, error, reload, upsert, drop } = useVirtualHumans(true);
-  const [filter, setFilter] = useState<HumanFilter>("all");
+  const { humans, filingReady, filingChannels, loading, error, reload, upsert, drop } =
+    useVirtualHumans(true);
+  const [filter, setFilter] = useState<HumanFilter | "attention">("all");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [replaceImageId, setReplaceImageId] = useState<string>();
+  const [records, setRecords] = useState(false);
+  const [seed, setSeed] = useState<FilingBatch | null>(null);
 
   const list = humans ?? [];
-  const counts = humanCounts(list);
-  const shown = filterHumans(list, filter);
+  const attention = list.filter((human) =>
+    human.images.some(
+      (image) =>
+        image.status === "failed" || image.phase === "confirmation_pending" || image.canRefresh,
+    ),
+  );
+  const counts = { ...humanCounts(list), attention: attention.length };
+  const shown = filter === "attention" ? attention : filterHumans(list, filter);
   const opened = list.find((h) => h.id === openId) ?? null;
 
   return (
     <div className="relative min-h-[60vh]">
       <AssetsToolbar className="mt-6 mb-7">
         <h2 className="flex h-9 items-center pr-2 pl-3 text-[15px] font-semibold">真人库</h2>
-        <Segmented<HumanFilter>
+        <Segmented<HumanFilter | "attention">
           className="ml-auto"
           label="按状态筛选"
           value={filter}
           onChange={setFilter}
           options={FILTERS.map((f) => ({ value: f.value, label: `${f.label} ${counts[f.value]}` }))}
         />
+        <Button variant="outline" size="sm" onClick={() => setRecords(true)}>
+          备案记录
+        </Button>
       </AssetsToolbar>
 
       {loading ? (
@@ -82,9 +97,36 @@ export function HumansView() {
         human={opened}
         humans={list}
         filingReady={filingReady}
-        onClose={() => setOpenId(null)}
+        channels={filingChannels}
+        onClose={() => {
+          setOpenId(null);
+          setReplaceImageId(undefined);
+        }}
         onChange={upsert}
         onRemoved={drop}
+        onBatchAccepted={reload}
+        replaceImageId={replaceImageId}
+        onBatch={(batch) => {
+          setOpenId(null);
+          setSeed(batch);
+          setRecords(true);
+        }}
+      />
+      <FilingRecords
+        open={records}
+        seed={seed}
+        onClose={() => {
+          setRecords(false);
+          setSeed(null);
+          reload();
+        }}
+        onHuman={(id, imageId) => {
+          setRecords(false);
+          setSeed(null);
+          setOpenId(id);
+          setReplaceImageId(imageId);
+          reload();
+        }}
       />
     </div>
   );

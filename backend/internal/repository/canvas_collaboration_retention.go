@@ -17,7 +17,10 @@ func (r *CanvasCollaborationRepository) PruneHistory(ctx context.Context, cutoff
 		if err := tx.Exec(pruneCollaborationCheckpoints, cutoff, cutoff, limit).Error; err != nil {
 			return err
 		}
-		return tx.Exec(pruneCollaborationReceipts, cutoff, limit).Error
+		if err := tx.Exec(pruneCollaborationReceipts, cutoff, limit).Error; err != nil {
+			return err
+		}
+		return tx.Exec(pruneAgentSuggestions, tx.NowFunc().Add(-agentSuggestionLifetime), limit).Error
 	})
 }
 
@@ -51,3 +54,8 @@ const pruneCollaborationReceipts = `WITH expired AS (
 	ORDER BY receipt.created_at, receipt.canvas_id, receipt.actor_id, receipt.op_id LIMIT ? FOR UPDATE OF receipt SKIP LOCKED
 ) DELETE FROM canvas_collaboration_receipts receipt USING expired
 	WHERE receipt.canvas_id = expired.canvas_id AND receipt.actor_id = expired.actor_id AND receipt.op_id = expired.op_id`
+
+const pruneAgentSuggestions = `WITH expired AS (
+	SELECT id FROM canvas_agent_suggestions WHERE created_at <= ?
+	ORDER BY created_at, id LIMIT ? FOR UPDATE SKIP LOCKED
+) DELETE FROM canvas_agent_suggestions item USING expired WHERE item.id = expired.id`

@@ -23,7 +23,7 @@ func (r *CanvasCollaborationRepository) CanEditRoom(ctx context.Context, user, c
 	return r.canAccessRoom(ctx, user, canvas, true)
 }
 
-// RoomReaders 一次查询当前仍有权接收画布版本通知的账号。
+// RoomReaders 一次查询当前仍有权接收画布版本通知的账号，查询失败返回 nil。
 func (r *CanvasCollaborationRepository) RoomReaders(ctx context.Context, users []uint64, canvas uint64) map[uint64]bool {
 	allowed := make(map[uint64]bool)
 	if len(users) == 0 {
@@ -35,10 +35,11 @@ func (r *CanvasCollaborationRepository) RoomReaders(ctx context.Context, users [
 		AND p.id = ? AND p.drama_id IS NULL AND p.deleted_at IS NULL AND p.collaboration_active
 		AND (p.user_id = u.id OR EXISTS (SELECT 1 FROM canvas_viewers v WHERE v.canvas_id = p.id AND v.user_id = u.id))`,
 		users, model.UserStatusActive, canvas).Scan(&ids).Error
-	if err == nil {
-		for _, id := range ids {
-			allowed[id] = true
-		}
+	if err != nil {
+		return nil
+	}
+	for _, id := range ids {
+		allowed[id] = true
 	}
 	return allowed
 }
@@ -68,10 +69,23 @@ type CanvasCollaborationReplay struct {
 
 // Snapshot returns a canvas and the caller's current role from the same committed view.
 func (r *CanvasCollaborationRepository) Snapshot(ctx context.Context, actorID, canvasID uint64) (*model.CanvasProject, string, error) {
+	return r.snapshot(ctx, actorID, canvasID, true)
+}
+
+// SnapshotMetadata 查询指定画布与调用者的当前权限，未授权时返回 ErrNotFound，协作关闭时返回 ErrCanvasCollaborationSession。
+func (r *CanvasCollaborationRepository) SnapshotMetadata(ctx context.Context, actorID, canvasID uint64) (*model.CanvasProject, string, error) {
+	return r.snapshot(ctx, actorID, canvasID, false)
+}
+
+func (r *CanvasCollaborationRepository) snapshot(ctx context.Context, actorID, canvasID uint64, includeGraph bool) (*model.CanvasProject, string, error) {
 	var project model.CanvasProject
 	var role string
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND drama_id IS NULL", canvasID).Take(&project).Error; err != nil {
+		query := tx.Where("id = ? AND drama_id IS NULL", canvasID)
+		if !includeGraph {
+			query = query.Omit("PayloadJSON")
+		}
+		if err := query.Take(&project).Error; err != nil {
 			return translate(err)
 		}
 		var err error
@@ -84,6 +98,9 @@ func (r *CanvasCollaborationRepository) Snapshot(ctx context.Context, actorID, c
 		}
 		if err := checkCanvasAutomation(tx, &project, actorID, role, false); err != nil {
 			return err
+		}
+		if !includeGraph {
+			return nil
 		}
 		return hydrateCollaborationProject(tx, &project)
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})

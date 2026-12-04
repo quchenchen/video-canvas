@@ -96,6 +96,30 @@ func (f *fakeAssetHandlerRepo) SetSha256IfEmpty(ctx context.Context, id uint64, 
 	return nil
 }
 
+func (f *fakeAssetHandlerRepo) ListAudioAvailableForUser(_ context.Context, userID uint64, ids []uint64) ([]uint64, error) {
+	allowed := make([]uint64, 0, len(ids))
+	for _, id := range ids {
+		a, ok := f.rows[id]
+		if !ok || a.Kind != "audio" {
+			continue
+		}
+		if (a.UserID == userID && (a.Source == model.AssetSourceUpload || a.Source == model.AssetSourceGenerated)) ||
+			(a.UserID == 0 && a.Source == model.AssetSourceOfficial) {
+			allowed = append(allowed, id)
+		}
+	}
+	return allowed, nil
+}
+
+func (f *fakeAssetHandlerRepo) DeleteOwned(ctx context.Context, userID, id uint64) error {
+	a, ok := f.rows[id]
+	if !ok || a.UserID != userID || a.Source != model.AssetSourceUpload || a.Kind != "audio" {
+		return repository.ErrNotFound
+	}
+	delete(f.rows, id)
+	return nil
+}
+
 // handlerRegistry 实现 service.StoreRegistry：只有一套存储，id 固定为 1。
 type handlerRegistry struct{ h *storage.Handle }
 
@@ -202,7 +226,7 @@ func TestAssetHandler_Upload(t *testing.T) {
 		if err := json.Unmarshal(resp.Data, &v); err != nil {
 			t.Fatal(err)
 		}
-		if v.ID == 0 || v.Kind != "image" || v.MimeType != "image/png" || v.Width != 30 || v.Height != 20 || v.FileName != "海报.png" || v.ByteSize != int64(len(pngBytes)) {
+		if v.ID == 0 || v.Kind != "image" || v.Source != model.AssetSourceUpload || v.MimeType != "image/png" || v.Width != 30 || v.Height != 20 || v.FileName != "海报.png" || v.ByteSize != int64(len(pngBytes)) {
 			t.Fatalf("视图不对：%+v", v)
 		}
 		if !strings.HasPrefix(v.URL, "/files/u1/") || !strings.HasSuffix(v.URL, ".png") {
@@ -221,7 +245,7 @@ func TestAssetHandler_Upload(t *testing.T) {
 		// 响应 JSON 的字段名（前端据此映射）
 		var raw map[string]any
 		_ = json.Unmarshal(resp.Data, &raw)
-		for _, k := range []string{"id", "kind", "url", "mime_type", "byte_size", "width", "height", "duration_ms", "file_name"} {
+		for _, k := range []string{"id", "kind", "source", "url", "mime_type", "byte_size", "width", "height", "duration_ms", "file_name"} {
 			if _, ok := raw[k]; !ok {
 				t.Errorf("响应缺少字段 %s", k)
 			}

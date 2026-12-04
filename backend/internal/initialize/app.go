@@ -56,6 +56,7 @@ type App struct {
 	hub                 *ws.Hub // WebSocket 连接管理，退出时需要显式关闭（Shutdown 不会等已劫持的连接）
 	canvasBus           *ws.CanvasCollaborationBus
 	canvasCollaboration *repository.CanvasCollaborationRepository
+	virtualHumans       *service.VirtualHumanService
 	taskQueue           *queue.Runtime            // 生成任务队列（River）：本实例是否执行任务由 ai.worker.enabled 决定，但入队和后台操作总是可用
 	queueConn           *pgxpool.Pool             // 队列用来 LISTEN 新任务通知的专用连接池，退出时关闭
 	skills              *agentsvc.SkillService    // Agent 技能库；后台周期清理过期暂存和待删除的版本
@@ -143,6 +144,9 @@ func NewApp(cfg *config.Config) (*App, error) {
 	assetRepo := repository.NewAssetRepository(db)
 	assetSvc := service.NewAssetService(assetRepo, storeRegistry, cfg.Storage) // 同时是 provider.AssetStore 和 provider.AssetSaver
 	assetSvc.SetCanvasReferences(collaborationRepo)
+	assetSvc.SetAssetReferences(canvasProjectRepo)
+	dramaAssetRepo := repository.NewDramaRepository(db)
+	assetSvc.SetDramaAssetReferences(dramaAssetRepo, canvasProjectRepo)
 	assetSvc.SetUploadIntents(repository.NewUploadIntentRepository(db)) // 开启浏览器直传
 	// 图片处理服务：给素材所在存储配置的云厂商缩略图 / 视频封面；素材服务通过它解析 /files?v=thumb|poster
 	processorSvc := service.NewImageProcessorService(repository.NewImageProcessorRepository(db), storageRepo, storeRegistry, service.NewHTTPProcessorFetcher())
@@ -198,7 +202,7 @@ func NewApp(cfg *config.Config) (*App, error) {
 
 	// 短剧流水线的文本步骤用后台的 Agent 模型（经 LLM 网关直接请求渠道）与账户计价；拆解写画布与角色卡由同一事务提交。
 	skillSvc := agentsvc.NewSkillService(repository.NewAgentSkillRepository(db), storeRegistry, auditRepo, agentsvc.SkillOptions{})
-	dramaRepo := repository.NewDramaRepository(db)
+	dramaRepo := dramaAssetRepo
 	dramaPresetRepo := repository.NewDramaPresetRepository(db)
 	// 开拍设置的题材 / 画风改由后台维护（drama_presets 表）；目录在 internal/drama 里做 60 秒缓存，
 	// 后台保存后立刻失效。注入失败（表为空、查询报错）时目录自动回落编译期内置 styles.json。
@@ -317,7 +321,14 @@ func NewApp(cfg *config.Config) (*App, error) {
 	aiChannelSvc := service.NewAIChannelService(aiChannelRepo, aiCfgSvc, aiCfgSvc, executor, aiChannelRepo, aiCfgSvc)
 	// 方舟虚拟人像库：真人库和生成时的审核状态查询共用一个客户端；解析器比渠道服务先建，这里补上备案目标
 	arkAssets := arkasset.New(arkasset.Options{})
+	aiChannelSvc.UseFilingGroups(arkAssets, arkAssets)
 	filedAssets.UseFiling(aiChannelSvc, arkAssets)
+	virtualHumans := service.NewVirtualHumanService(service.VirtualHumanDeps{
+		Repo: virtualHumanRepo, Canvases: canvasProjectRepo, Assets: assetSvc, AssetRows: assetRepo, Views: assetSvc,
+		Filing: aiChannelSvc, Client: arkAssets,
+		Batches:  virtualHumanRepo,
+		Workflow: &service.FilingWorkflow{Store: virtualHumanRepo, Client: arkAssets, LoadTargetKeys: aiChannelSvc.LoadFilingKeys},
+	})
 	adminAuditRepo := repository.NewAdminAssistantRepository(db)
 	adminUsers := service.NewAdminUserService(userRepo, auditRepo, settingsSvc, service.WithAdminControls(service.AdminControls{
 		Credits: taskRepo, // 积分调整与任务冻结 / 结算共用 LockCredit 行锁
@@ -423,6 +434,7 @@ func NewApp(cfg *config.Config) (*App, error) {
 		User:                handler.NewUserHandler(userSvc),
 		Me:                  handler.NewMeHandler(meSvc),
 		CanvasProject:       handler.NewCanvasProjectHandler(canvasProjectSvc),
+		ProjectCreditUsage:  handler.NewProjectCreditUsageHandler(service.NewProjectCreditUsageService(repository.NewProjectCreditUsageRepository(db, cfg.Canvas.CollaborationEnabled))),
 		Drama:               handler.NewDramaHandler(dramaSvc),
 		CanvasShare:         handler.NewCanvasShareHandler(service.NewCanvasShareService(canvasShares, assetSvc, canvasGuard).WithRoomBus(canvasBus)),
 		CanvasCollaboration: handler.NewCanvasCollaborationHandler(collaborationSvc),
@@ -459,16 +471,13 @@ func NewApp(cfg *config.Config) (*App, error) {
 			Folders: repository.NewAssetFolderRepository(db), Items: repository.NewAssetLibraryRepository(db),
 			Assets: assetRepo, Canvases: canvasProjectRepo, Views: assetSvc,
 		})),
-		VirtualHuman: handler.NewVirtualHumanHandler(service.NewVirtualHumanService(service.VirtualHumanDeps{
-			Repo: virtualHumanRepo, Canvases: canvasProjectRepo, Assets: assetSvc, AssetRows: assetRepo, Views: assetSvc,
-			Filing: aiChannelSvc, Client: arkAssets,
-		})),
+		VirtualHuman: handler.NewVirtualHumanHandler(virtualHumans),
 		Files:        handler.NewFilesHandler(assetSvc),
 		AIModel:      handler.NewAIModelHandler(aiCfgSvc),
 		AdminAI:      handler.NewAdminAIHandler(aiCfgSvc),
 		AdminCatalog: handler.NewAdminCatalogHandler(service.NewAICatalogService(aiChannelSvc, aiPluginSvc, aiCfgSvc)),
 		AdminPlugin:  handler.NewAdminPluginHandler(aiPluginSvc),
-		AdminChannel: handler.NewAdminChannelHandler(aiChannelSvc, aiCfgSvc),
+		AdminChannel: handler.NewAdminChannelHandler(aiChannelSvc, aiCfgSvc, arkAssets),
 		AdminStats:   handler.NewAdminStatsHandler(service.NewAIStatsService(repository.NewAIStatsRepository(db), aiCfgSvc)),
 		AdminQueue:   handler.NewAdminQueueHandler(adminQueue),
 		// River UI 能重试和删除 job，只许仍然启用的 super_admin 打开：停用的账号即使 cookie 还没过期也立即失效
@@ -504,6 +513,7 @@ func NewApp(cfg *config.Config) (*App, error) {
 		hub:                 hub,
 		canvasBus:           canvasBus,
 		canvasCollaboration: collaborationRepo,
+		virtualHumans:       virtualHumans,
 		agent:               agentRT,
 		skills:              skillSvc,
 		taskQueue:           taskQueue,
@@ -622,6 +632,7 @@ func (p cmdProcess) Kill() error {
 // Run 启动 HTTP 服务，ctx 取消（收到退出信号）后优雅关闭并释放资源。
 func (a *App) Run(ctx context.Context) error {
 	defer a.close()
+	defer a.startFiling()()
 	stopCanvasBus := runCanvasBus(a.canvasBus, a.canvasCollaboration)
 	defer stopCanvasBus()
 	// 与现有清理和同步任务共用可取消 ticker 的生命周期，不依赖生成 worker 是否启用。

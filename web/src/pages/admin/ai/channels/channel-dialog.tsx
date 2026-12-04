@@ -4,12 +4,13 @@ import { toast } from "sonner";
 
 import {
   createChannel,
+  initializeChannelFilingGroup,
   setChannelFilingSecret,
   setChannelSecret,
   setChannelSecretKey,
   updateChannel,
 } from "@/api/admin/ai";
-import type { ChannelView } from "@/api/admin/ai/type.d";
+import type { ChannelFilingInitializeResult, ChannelView } from "@/api/admin/ai/type.d";
 import { confirm } from "@/components/admin-ui/confirm-dialog";
 import { FormField } from "@/components/admin-ui/form-field";
 import { Notice } from "@/components/admin-ui/notice";
@@ -25,10 +26,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { openDialog, type DialogControl } from "@/store/dialog";
+import { persistChannelEdit } from "@/utils/admin/channel-filing";
 import {
   buildChannelRequest,
   channelFormFromView,
   emptyChannelForm,
+  patchChannelForm,
   showFilingSwitch,
   type ChannelFormState,
 } from "@/utils/admin/channel-form";
@@ -66,12 +69,14 @@ export function ChannelDialog({
 }: ChannelDialogProps & DialogControl) {
   return (
     <ChannelDialogShell open={open} onClose={onClose} onExited={onExited}>
-      {(requestClose, setDirty) => (
+      {(requestClose, setDirty, busy, setBusy) => (
         <ChannelForm
           {...props}
           onClose={onClose}
           onRequestClose={requestClose}
           onDirty={setDirty}
+          busy={busy}
+          onBusy={setBusy}
         />
       )}
     </ChannelDialogShell>
@@ -85,10 +90,17 @@ function ChannelDialogShell({
   onExited,
   children,
 }: DialogControl & {
-  children: (requestClose: () => void, setDirty: (dirty: boolean) => void) => ReactNode;
+  children: (
+    requestClose: () => void,
+    setDirty: (dirty: boolean) => void,
+    busy: boolean,
+    setBusy: (busy: boolean) => void,
+  ) => ReactNode;
 }) {
   const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
   const requestClose = () => {
+    if (busy) return;
     if (!dirty) return onClose();
     void confirm({
       title: "放弃未保存的修改？",
@@ -106,7 +118,7 @@ function ChannelDialogShell({
         showCloseButton={false}
         className="flex max-h-[min(90svh,860px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
       >
-        {children(requestClose, setDirty)}
+        {children(requestClose, setDirty, busy, setBusy)}
       </DialogContent>
     </Dialog>
   );
@@ -118,34 +130,38 @@ function ChannelForm({
   onClose,
   onRequestClose,
   onDirty,
+  busy,
+  onBusy,
 }: ChannelDialogProps & {
   onClose: () => void;
   onRequestClose: () => void;
   onDirty: (dirty: boolean) => void;
+  busy: boolean;
+  onBusy: (busy: boolean) => void;
 }) {
   const aliveRef = useAliveRef();
   const isNew = !channel;
   const [initial] = useState(() => (channel ? channelFormFromView(channel) : emptyChannelForm()));
   const [form, setForm] = useState<ChannelFormState>(initial);
+  const [savedChannel, setSavedChannel] = useState(channel);
   const [apiKey, setApiKey] = useState("");
   const [secretKey, setSecretKey] = useState("");
   /** 虚拟人像库的 AK/SK：只写，留空表示不改，两项要一起填 */
   const [filingAk, setFilingAk] = useState("");
   const [filingSk, setFilingSk] = useState("");
   const [attempted, setAttempted] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [initializing, setInitializing] = useState(false);
+  const [initialization, setInitialization] = useState<ChannelFilingInitializeResult>();
   /** 后端业务校验失败的原因（50013），展示在弹窗顶部 */
   const [topError, setTopError] = useState<string | null>(null);
 
-  const dirty =
-    JSON.stringify(form) !== JSON.stringify(initial) ||
-    apiKey !== "" ||
-    secretKey !== "" ||
-    filingAk !== "" ||
-    filingSk !== "";
+  const built = useMemo(() => buildChannelRequest(form, savedChannel), [form, savedChannel]);
+  const edited = savedChannel
+    ? !built.ok || built.changed
+    : JSON.stringify(form) !== JSON.stringify(initial);
+  const dirty = edited || apiKey !== "" || secretKey !== "" || filingAk !== "" || filingSk !== "";
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
-  const built = useMemo(() => buildChannelRequest(form, channel), [form, channel]);
   /** AK/SK 只填了一项 */
   const filingKeyHalf = (filingAk.trim() === "") !== (filingSk.trim() === "");
   const errors: Record<string, string> = {
@@ -154,19 +170,31 @@ function ChannelForm({
   };
 
   const patch = (next: Partial<ChannelFormState>) => {
-    setForm((prev) => {
-      return { ...prev, ...next };
-    });
+    if (
+      next.baseUrl !== undefined ||
+      next.filingEnabled !== undefined ||
+      next.filingGroupId !== undefined ||
+      next.filingProjectName !== undefined
+    ) {
+      setInitialization(undefined);
+    }
+    setForm((prev) => patchChannelForm(prev, next));
   };
 
-  const submit = async () => {
+  const submit = async (initialize = false) => {
     if (busy) return;
     setAttempted(true);
     setTopError(null);
     if (!built.ok || filingKeyHalf) return;
-    setBusy(true);
+    const keys = filingAk.trim() ? { access: filingAk.trim(), secret: filingSk.trim() } : undefined;
+    if (initialize && (!savedChannel || !form.filingEnabled || form.filingGroupId.trim())) return;
+    onBusy(true);
+    setInitializing(initialize);
+    if (initialize) setInitialization(undefined);
+    let savingCompleted = false;
+    let persisted = false;
     try {
-      if (!channel) {
+      if (!savedChannel) {
         // 渠道 key 是内部标识，由后端生成并在响应里返回
         const created = await createChannel(built.create);
         // 渠道已经建好：之后任何一步失败都不能再留在弹窗里重复创建，改为提示去“设置 Key”
@@ -201,24 +229,47 @@ function ChannelForm({
         onClose();
         return;
       }
-      const filingKeys = filingAk.trim() !== "" && filingSk.trim() !== "";
-      if (built.changed) await updateChannel(channel.key, built.update);
-      if (filingKeys) {
-        await setChannelFilingSecret(channel.key, filingAk.trim(), filingSk.trim());
-        setFilingAk("");
-        setFilingSk("");
+      const result = await persistChannelEdit(savedChannel, built.update, keys, initialize, {
+        update: updateChannel,
+        saveKeys: setChannelFilingSecret,
+        initialize: (key) => {
+          savingCompleted = true;
+          return initializeChannelFilingGroup(key);
+        },
+        onPersisted: (current, keysSaved) => {
+          persisted = true;
+          setSavedChannel(current);
+          setForm(channelFormFromView(current));
+          if (keysSaved) {
+            setFilingAk("");
+            setFilingSk("");
+          }
+        },
+      });
+      if (initialize) {
+        setInitialization(result);
+        return;
       }
-      if (built.changed || filingKeys) {
-        toast.success("渠道已更新");
-        onSaved(channel.key, false);
-      }
+      if (persisted) toast.success("渠道已更新");
       onClose();
     } catch (cause) {
-      // 全局 toast 已弹；这里把原因留在弹窗里，字段级问题挂到字段上
       if (!aliveRef.current) return;
-      if (isChannelInvalid(cause)) setTopError(errorMessage(cause, "渠道配置不合法"));
+      if (savingCompleted) {
+        setInitialization({
+          created: false,
+          site: "",
+          diagnostic: { message: errorMessage(cause, "初始化请求未完成，请重新查询或重试。") },
+        });
+      } else if (initialize || persisted || isChannelInvalid(cause)) {
+        const message = errorMessage(cause, "保存渠道配置失败，请重试。");
+        setTopError(persisted ? `渠道配置已保存，密钥保存未完成，请重试。${message}` : message);
+      }
     } finally {
-      if (aliveRef.current) setBusy(false);
+      if (persisted && savedChannel) onSaved(savedChannel.key, false);
+      if (aliveRef.current) {
+        onBusy(false);
+        setInitializing(false);
+      }
     }
   };
 
@@ -357,15 +408,27 @@ function ChannelForm({
 
         {channel && showFilingSwitch(form.baseUrl, form.filingEnabled) && (
           <FilingSection
+            channelKey={channel.key}
             form={form}
-            filing={channel.filing}
+            filing={savedChannel?.filing}
+            savedBaseUrl={savedChannel?.base_url}
             accessKey={filingAk}
             secretKey={filingSk}
             errors={errors}
             disabled={busy}
+            hasChanges={dirty}
+            initializing={initializing}
+            initialization={initialization}
+            onInitialize={() => void submit(true)}
             onPatch={patch}
-            onAccessKey={setFilingAk}
-            onSecretKey={setFilingSk}
+            onAccessKey={(value) => {
+              setInitialization(undefined);
+              setFilingAk(value);
+            }}
+            onSecretKey={(value) => {
+              setInitialization(undefined);
+              setFilingSk(value);
+            }}
           />
         )}
 

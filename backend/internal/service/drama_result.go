@@ -188,7 +188,13 @@ func settleDramaCredit(ctx context.Context, tx repository.DramaTx, j *model.Dram
 	if settle {
 		kind, amount = model.LedgerSettle, cost
 	}
-	inserted, e := tx.InsertLedger(ctx, &model.CreditLedger{UserID: j.UserID, DramaJobID: &j.ID, Type: kind, Amount: amount})
+	entry := &model.CreditLedger{UserID: j.UserID, DramaJobID: &j.ID, Type: kind, Amount: amount}
+	if settle {
+		entry.UsageDramaID = &j.DramaID
+		entry.UsageKind = model.KindText
+		entry.UsageModelKey = jobConfig(j).Model.Key
+	}
+	inserted, e := tx.InsertLedger(ctx, entry)
 	if e != nil {
 		return e
 	}

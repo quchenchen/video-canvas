@@ -285,8 +285,10 @@ export function LibraryAssetCard({
   onMove,
   onRename,
   onRemove,
+  onDeleteAsset,
   onEnroll,
   humanName,
+  filingLabel,
   select,
   natural,
 }: {
@@ -296,10 +298,13 @@ export function LibraryAssetCard({
   onMove?: () => void;
   onRename?: () => void;
   onRemove?: () => void;
+  /** 永久删除用户上传音频，调用方负责确认影响范围。 */
+  onDeleteAsset?: () => void;
   /** 加入真人库（只有图片、且还不在真人库里时才传） */
   onEnroll?: () => void;
   /** 图片已在真人库里时所属真人的名字，显示成角标 */
   humanName?: string | null;
+  filingLabel?: string;
   select?: CardSelect;
 }) {
   const { asset } = item;
@@ -335,7 +340,9 @@ export function LibraryAssetCard({
       {humanName && !select && (
         <span className={cn(CHIP, "pointer-events-none absolute top-2 left-2 max-w-[70%]")}>
           <UserRound className="size-3 shrink-0" />
-          <span className="truncate">真人 · {humanName}</span>
+          <span className="truncate">
+            {filingLabel ?? "真人"} · {humanName}
+          </span>
         </span>
       )}
       <span className="from-cover-scrim text-cover-foreground pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t to-transparent px-2.5 pt-7 pb-2 text-xs">
@@ -363,6 +370,12 @@ export function LibraryAssetCard({
             <Trash2 />
             删除
           </DropdownMenuItem>
+          {onDeleteAsset && (
+            <DropdownMenuItem variant="destructive" onClick={onDeleteAsset}>
+              <Trash2 />
+              永久删除音色
+            </DropdownMenuItem>
+          )}
         </CardMenu>
       )}
     </motion.div>

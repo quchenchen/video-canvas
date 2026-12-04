@@ -8,6 +8,11 @@ import type {
   AdminStats,
   AdminStatsDays,
   ChannelCreateRequest,
+  ChannelFilingTestRequest,
+  ChannelFilingTestResult,
+  ChannelFilingGroupListRequest,
+  ChannelFilingGroupListResult,
+  ChannelFilingInitializeResult,
   ChannelListItem,
   ChannelOption,
   ChannelUpdateRequest,
@@ -286,6 +291,22 @@ export const setChannelFilingSecret = (key: string, accessKey: string, secretKey
   service.put<unknown>(ep.channelFilingSecret(key), {
     access_key: accessKey,
     secret_key: secretKey,
+  });
+
+export const testChannelFiling = (key: string, data: ChannelFilingTestRequest) =>
+  service.post<ChannelFilingTestResult>(`${ep.channel(key)}/filing-test`, data, { silent: true });
+
+export const listChannelFilingGroups = (key: string, data: ChannelFilingGroupListRequest) =>
+  service.post<ChannelFilingGroupListResult>(ep.channelFilingGroups(key), data, { silent: true });
+
+/**
+ * 初始化渠道的 AIGC 素材组，组 ID 由方舟生成并在详情核验成功后写回渠道。
+ * @param key 渠道 key
+ * @returns 初始化结果和脱敏诊断
+ */
+export const initializeChannelFilingGroup = (key: string) =>
+  service.post<ChannelFilingInitializeResult>(ep.channelFilingGroupsInitialize(key), undefined, {
+    silent: true,
   });
 
 /**

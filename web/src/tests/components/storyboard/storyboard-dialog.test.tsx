@@ -15,10 +15,11 @@ let shotsModule: typeof ShotsModule;
 let Harness: (props: { shots: StoryboardShot[] }) => React.ReactElement;
 /** 测试里读节点最新的镜头 */
 let latest: () => StoryboardShot[];
+let replaceShot: (shot: StoryboardShot) => void;
 
 beforeAll(async () => {
   dom = await installDom();
-  const { ReactFlowProvider, useNodes, useStoreApi } = await import("@xyflow/react");
+  const { ReactFlowProvider, useNodes, useReactFlow, useStoreApi } = await import("@xyflow/react");
   const { StoryboardDialog } = await import("@/components/storyboard/storyboard-dialog");
   shotsModule = await import("@/utils/storyboard/shots");
   // Body 每次提交后把节点最新的镜头放进来，测试里读它
@@ -30,15 +31,21 @@ beforeAll(async () => {
     const store = useStoreApi<CanvasNode>();
     if (!store.getState().hasDefaultNodes) store.setState({ hasDefaultNodes: true });
     const node = useNodes<CanvasNode>()[0];
+    const { updateNodeData } = useReactFlow<CanvasNode>();
     const board = node.data.storyboard ?? { shots: [] };
     useEffect(() => {
       seen.shots = board.shots;
+      replaceShot = (shot) =>
+        updateNodeData(node.id, {
+          storyboard: { shots: board.shots.map((old) => (old.id === shot.id ? shot : old)) },
+        });
     });
     return (
       <StoryboardDialog
         id={node.id}
         label={node.data.label}
         board={board}
+        draftScope='["canvas-collaboration","account","canvas",1]:["storyboard","sb1"]'
         open
         focusShotId={null}
         onOpenChange={() => {}}
@@ -85,6 +92,53 @@ const blur = (el: HTMLElement | null) =>
   });
 
 describe("分镜表编辑弹窗", () => {
+  test("重开分镜表后恢复同一协作会话的冲突草稿", async () => {
+    const original = makeShots(1)[0];
+    const remote = { ...original, scene: "另一账号已保存" };
+    const draft = "我的分镜草稿";
+    const first = await dom.mount(<Harness shots={[original]} />);
+    try {
+      const cell = byLabel("第 1 镜的画面描述");
+      await dom.act(async () => cell?.focus());
+      await dom.type(cell, draft);
+      await dom.act(async () => replaceShot(remote));
+      await blur(cell);
+      expect(buttonByText("使用我的草稿")).not.toBeNull();
+    } finally {
+      await first.unmount();
+    }
+    const reopened = await dom.mount(<Harness shots={[remote]} />);
+    try {
+      const cell = byLabel("第 1 镜的画面描述") as HTMLTextAreaElement;
+      expect(cell.value).toBe(draft);
+      expect(buttonByText("使用我的草稿")).not.toBeNull();
+      await dom.click(buttonByText("使用我的草稿"));
+      expect(latest()[0].scene).toBe(draft);
+    } finally {
+      await reopened.unmount();
+    }
+  });
+
+  test("并发更新保留聚焦的镜头草稿，失焦后比较再决定", async () => {
+    const original = makeShots(1)[0];
+    const m = await dom.mount(<Harness shots={[original]} />);
+    try {
+      const cell = byLabel("第 1 镜的画面描述") as HTMLTextAreaElement;
+      await dom.act(async () => cell.focus());
+      await dom.type(cell, "我的画面草稿");
+      await dom.act(async () =>
+        replaceShot({ ...original, scene: "远端画面", dialogue: "保留远端对白" }),
+      );
+      expect(cell.value).toBe("我的画面草稿");
+      await blur(cell);
+      expect(latest()[0].scene).toBe("远端画面");
+      expect(body().textContent).toContain("远端画面");
+      await dom.click(buttonByText("使用我的草稿"));
+      expect(latest()[0]).toMatchObject({ scene: "我的画面草稿", dialogue: "保留远端对白" });
+    } finally {
+      await m.unmount();
+    }
+  });
   test("50 镜：表头统计、镜号从 01 连续到 50", async () => {
     const m = await dom.mount(<Harness shots={makeShots(50)} />);
     await dom.flush();

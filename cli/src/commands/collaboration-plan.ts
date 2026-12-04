@@ -159,7 +159,7 @@ function checkSize(plan: Batch, capabilities?: CollaborationCapabilities): void 
 
 export async function getCollaborationActor(ctx: Ctx): Promise<string> {
   const id = ctx.automation
-    ? (await getCollaboration(ctx, ctx.automation.canvasId)).automationActor
+    ? (await getCollaboration(ctx, ctx.automation.canvasId, "metadata")).automationActor
     : (await collaborationRequest<{ id?: number | string }>(ctx, "/me")).id;
   if (isPositiveVersion(id) || (typeof id === "string" && /^[1-9][0-9]*$/.test(id)))
     return String(id);
@@ -419,7 +419,7 @@ export async function canvasPlan(ctx: Ctx, args: Args): Promise<void> {
       ? await createMultiPlan(ctx, code, input)
       : await newCollaborationPlan(
           ctx,
-          await getCollaboration(ctx, code),
+          await getCollaboration(ctx, code, "metadata"),
           validateChanges(isRecord(input) ? input.changes : undefined),
         );
   const output = args.flags.output;
@@ -437,7 +437,7 @@ async function createMultiPlan(
 ): Promise<MultiPlan> {
   if (input.changes !== undefined) throw new APIError(-1, "changes 与 batches 只能指定一个", 2);
   const batches = readPlanBatches(input.batches, true);
-  const snapshot = await getCollaboration(ctx, code);
+  const snapshot = await getCollaboration(ctx, code, "metadata");
   requireEditor(snapshot);
   const plan = validateMultiPlan({
     base: baseOf(ctx),
@@ -585,7 +585,7 @@ export async function canvasOpStatus(ctx: Ctx, args: Args): Promise<void> {
     throw new APIError(-1, "用法：canvas op status <画布> <操作编号> [--epoch 会话代数]", 2);
   }
   const epoch = versionFlag(args.flags, "epoch");
-  const snapshot = await getCollaboration(ctx, code);
+  const snapshot = await getCollaboration(ctx, code, "metadata");
   requireEditor(snapshot);
   const receipt = await readReceipt(ctx, snapshot.canvas.id, epoch ?? snapshot.epoch, opId);
   emit(
@@ -605,7 +605,7 @@ export async function canvasApply(ctx: Ctx, args: Args, resume = false): Promise
   if (!code) throw new APIError(-1, usage, 2);
   const selected = stringFlag(args.flags, resume ? "run" : "plan", usage);
   if (resume && !OP_ID.test(selected)) throw new APIError(-1, "无效的协作操作编号", 2);
-  const snapshot = await getCollaboration(ctx, code);
+  const snapshot = await getCollaboration(ctx, code, "metadata");
   requireEditor(snapshot);
   const actor = await getCollaborationActor(ctx);
   const filename = resume ? journalPath(ctx, snapshot.canvas.id, actor, selected) : selected;

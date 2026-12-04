@@ -1,10 +1,26 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { AssetMasonry } from "@/components/assets/asset-grid";
-import { AssetsToolbar } from "@/components/assets/assets-toolbar";
+import type { AssetsToolbar as AssetsToolbarType } from "@/components/assets/assets-toolbar";
 
 describe("资产页工具条", () => {
+  let AssetsToolbar: typeof AssetsToolbarType;
+
+  beforeAll(async () => {
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const { window } = new JSDOM();
+    Object.defineProperty(globalThis, "window", { value: window, configurable: true });
+    try {
+      ({ AssetsToolbar } = await import("@/components/assets/assets-toolbar"));
+    } finally {
+      if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+      else Reflect.deleteProperty(globalThis, "window");
+      window.close();
+    }
+  });
+
   test("是一条半透明胶囊，内容放在里面", () => {
     const out = renderToStaticMarkup(
       <AssetsToolbar>
@@ -17,7 +33,7 @@ describe("资产页工具条", () => {
     expect(out).toContain("图片");
   });
 
-  test("首屏没有滚动，不出现顶栏里的收起胶囊", () => {
+  test("浏览器环境移除后，服务端首屏仍然只渲染主工具条", () => {
     const out = renderToStaticMarkup(
       <AssetsToolbar>
         <span>筛选</span>

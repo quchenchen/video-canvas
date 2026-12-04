@@ -12,13 +12,68 @@ import (
 // AdminChannelHandler 是渠道的管理接口：列表 / 详情 / 拉取与导入模型（admin 可用），创建 / 更新 / 设 Key / 设 Secret Key / 排序 /
 // 删除及其预检（仅 super_admin，由路由挂中间件）。渠道只管连接信息，协议在模型里选。
 type AdminChannelHandler struct {
-	svc *service.AIChannelService
-	ai  *service.AIConfigService
+	svc    *service.AIChannelService
+	ai     *service.AIConfigService
+	filing service.FilingGroupCatalog
 }
 
 // NewAdminChannelHandler 创建渠道管理接口的 handler。ai 用来调整渠道内模型的顺序。
-func NewAdminChannelHandler(svc *service.AIChannelService, ai *service.AIConfigService) *AdminChannelHandler {
-	return &AdminChannelHandler{svc: svc, ai: ai}
+func NewAdminChannelHandler(svc *service.AIChannelService, ai *service.AIConfigService, filing ...service.FilingGroupCatalog) *AdminChannelHandler {
+	handler := &AdminChannelHandler{svc: svc, ai: ai}
+	if len(filing) != 0 {
+		handler.filing = filing[0]
+	}
+	return handler
+}
+
+// ListFilingGroups 查询渠道表单所在项目的素材组。
+func (h *AdminChannelHandler) ListFilingGroups(c *gin.Context) {
+	key, ok := pathKey(c)
+	if !ok {
+		return
+	}
+	var input service.FilingGroupListInput
+	if !BindJSON(c, &input) {
+		return
+	}
+	result, err := h.svc.ListFilingGroups(c.Request.Context(), h.filing, key, input)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, result)
+}
+
+// TestFiling 用渠道表单中的配置执行一次素材组查询。
+func (h *AdminChannelHandler) TestFiling(c *gin.Context) {
+	key, ok := pathKey(c)
+	if !ok {
+		return
+	}
+	var input service.FilingTestInput
+	if !BindJSON(c, &input) {
+		return
+	}
+	result, err := h.svc.TestFiling(c.Request.Context(), h.filing, key, input)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, result)
+}
+
+// InitializeFilingGroup 显式初始化当前渠道的 AIGC 素材组。
+func (h *AdminChannelHandler) InitializeFilingGroup(c *gin.Context) {
+	key, ok := pathKey(c)
+	if !ok {
+		return
+	}
+	result, err := h.svc.InitializeFilingGroup(c.Request.Context(), key)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, result)
 }
 
 // createChannelReq 新建渠道。key 格式、base_url、headers、rate_limit 的业务规则由 service 校验（返回 50013 并说明原因），

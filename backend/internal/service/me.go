@@ -28,6 +28,8 @@ type MeRepo interface {
 	TaskStats(ctx context.Context, userID uint64) (*model.UserTaskStats, error)
 	// ActivityDays 按 tz 时区的日期统计用户在 [from, to) 内创建的正式任务数（排除试跑），只返回有任务的日子，按日期升序。
 	ActivityDays(ctx context.Context, userID uint64, tz string, from, to time.Time) ([]model.ActivityDay, error)
+	PeriodCounts(ctx context.Context, userID uint64, buckets []model.MePeriodBucket) (map[int]model.MePeriodCounts, error)
+	PeriodUsageSnapshot(ctx context.Context, userID uint64, buckets []model.MePeriodBucket, from, to time.Time) (map[int]model.MePeriodCounts, *model.ProjectCreditUsage, error)
 	// ListLedgerPage 按 created_at DESC, id DESC 分页查询用户的积分流水（不含操作人）。
 	ListLedgerPage(ctx context.Context, f repository.LedgerPageFilter) ([]model.MeLedgerItem, error)
 	// CountLedger 统计用户的积分流水条数，types 为空不筛类型。

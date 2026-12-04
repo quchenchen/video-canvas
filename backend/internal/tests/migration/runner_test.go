@@ -152,6 +152,35 @@ func TestRunAdoptsPreviousCollaborationMigrationNumber(t *testing.T) {
 	}
 }
 
+func TestRunAdoptsPreviousFilingMigrationNumbers(t *testing.T) {
+	db := connect(t, newSchema(t))
+	work := "ALTER TABLE users ADD COLUMN filing_phase TEXT"
+	batches := "ALTER TABLE users ADD COLUMN filing_batch BIGINT"
+	metrics := "ALTER TABLE users ADD COLUMN filing_finished_at TIMESTAMPTZ"
+	before := files(map[string]string{
+		"0001_baseline.sql":                     baselineSQL,
+		"0079_virtual_human_filing_work.sql":    work,
+		"0080_virtual_human_filing_batches.sql": batches,
+		"0081_virtual_human_filing_metrics.sql": metrics,
+	})
+	if err := run(t, db, opts(before)); err != nil {
+		t.Fatal(err)
+	}
+	after := files(map[string]string{
+		"0001_baseline.sql":                     baselineSQL,
+		"0079_drama_asset_prompt_ratio.sql":     "ALTER TABLE users ADD COLUMN drama_ratio TEXT",
+		"0080_virtual_human_filing_work.sql":    work,
+		"0081_virtual_human_filing_batches.sql": batches,
+		"0082_virtual_human_filing_metrics.sql": metrics,
+	})
+	if err := run(t, db, opts(after)); err != nil {
+		t.Fatalf("备案迁移只应被认领一次，上游迁移应正常执行：%v", err)
+	}
+	if !hasColumn(t, db, "users", "drama_ratio") {
+		t.Fatal("上游新增迁移没有执行")
+	}
+}
+
 func TestRunRejectsRenamedMigrationRecordCollision(t *testing.T) {
 	db := connect(t, newSchema(t))
 	content := "ALTER TABLE users ADD COLUMN collaboration INT"

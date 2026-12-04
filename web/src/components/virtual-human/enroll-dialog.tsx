@@ -23,8 +23,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { validateHumanName } from "@/utils/virtual-human/virtual-human";
+import { defaultFilingName } from "@/utils/virtual-human/filing-batch";
 
 /** 加入方式：新建一个真人，或加到已有真人下面 */
+import type { FilingChannelOption } from "@/api/virtual-human/type";
+import { FilingChannelPicker } from "./filing-channel-picker";
+
 type EnrollMode = "new" | "existing";
 
 /**
@@ -38,11 +42,13 @@ type EnrollMode = "new" | "existing";
 export function EnrollDialog({
   asset,
   humans,
+  channels = [],
   onClose,
   onDone,
 }: {
   asset: AssetDto | null;
   humans: VirtualHumanDto[];
+  channels?: FilingChannelOption[];
   onClose: () => void;
   onDone: (human: VirtualHumanDto) => void;
 }) {
@@ -54,38 +60,44 @@ export function EnrollDialog({
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="flex max-h-[min(88svh,40rem)] flex-col sm:max-w-md">
         <DialogSession open={open}>
-          {shown && <EnrollForm asset={shown} humans={humans} onClose={onClose} onDone={onDone} />}
+          {shown && (
+            <EnrollForm
+              asset={shown}
+              humans={humans}
+              channels={channels}
+              onClose={onClose}
+              onDone={onDone}
+            />
+          )}
         </DialogSession>
       </DialogContent>
     </Dialog>
   );
 }
 
-/** 文件名去掉扩展名和「_正面」这类后缀，作为默认名称 */
-const defaultName = (asset: AssetDto) =>
-  (asset.fileName ?? "")
-    .replace(/\.[^.]+$/, "")
-    .split(/[_\-\s]/)[0]
-    ?.slice(0, 30) ?? "";
-
 function EnrollForm({
   asset,
   humans,
+  channels = [],
   onClose,
   onDone,
 }: {
   asset: AssetDto;
   humans: VirtualHumanDto[];
+  channels?: FilingChannelOption[];
   onClose: () => void;
   onDone: (human: VirtualHumanDto) => void;
 }) {
+  const [selectedChannels, setSelectedChannels] = useState(() => channels.map(({ key }) => key));
   const [mode, setMode] = useState<EnrollMode>("new");
-  const [name, setName] = useState(() => defaultName(asset));
+  const [name, setName] = useState(() => defaultFilingName(asset.fileName));
   const [target, setTarget] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [touched, setTouched] = useState(false);
   const nameResult = validateHumanName(name);
-  const canSubmit = mode === "new" ? nameResult.ok : target !== null;
+  const canSubmit =
+    (channels.length < 2 || selectedChannels.length > 0) &&
+    (mode === "new" ? nameResult.ok : target !== null);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -95,8 +107,8 @@ function EnrollForm({
     try {
       const human =
         mode === "new" && nameResult.ok
-          ? await createVirtualHuman(nameResult.name, asset.id)
-          : await addVirtualHumanImage(target as string, asset.id);
+          ? await createVirtualHuman(nameResult.name, asset.id, selectedChannels)
+          : await addVirtualHumanImage(target as string, asset.id, selectedChannels);
       onDone(human);
       onClose();
     } catch {
@@ -136,7 +148,13 @@ function EnrollForm({
         />
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+        <FilingChannelPicker
+          channels={channels}
+          selected={selectedChannels}
+          disabled={saving}
+          onChange={setSelectedChannels}
+        />
         {mode === "new" ? (
           <div className="grid gap-1.5">
             <Input

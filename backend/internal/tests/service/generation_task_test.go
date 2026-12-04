@@ -1905,7 +1905,7 @@ func TestGenerationTaskService_Transitions(t *testing.T) {
 
 	t.Run("MarkFinalizing：running → finalizing，立即可处理并唤醒 worker", func(t *testing.T) {
 		env, task := newEnv(model.TaskRunning, func(t *model.GenerationTask) { t.PollAttempts = 5 })
-		applied, err := env.svc.MarkFinalizing(ctx, task)
+		applied, err := env.svc.MarkFinalizing(ctx, task, nil)
 		if err != nil || !applied {
 			t.Fatalf("applied=%v err=%v", applied, err)
 		}
@@ -1915,6 +1915,24 @@ func TestGenerationTaskService_Transitions(t *testing.T) {
 		}
 		if len(env.bc.msgs) != 1 {
 			t.Fatal("应推送")
+		}
+	})
+
+	t.Run("MarkFinalizing：带产物时写进 provider_result，不带时不动", func(t *testing.T) {
+		env, task := newEnv(model.TaskRunning, nil)
+		outs := json.RawMessage(`[{"type":"asset","asset_id":501}]`)
+		if applied, err := env.svc.MarkFinalizing(ctx, task, outs); err != nil || !applied {
+			t.Fatalf("applied=%v err=%v", applied, err)
+		}
+		if got := env.repo.tasks[task.ID]; got.Status != model.TaskFinalizing || string(got.ProviderResult) != string(outs) {
+			t.Fatalf("应写进 provider_result：%s", got.ProviderResult)
+		}
+		env, task = newEnv(model.TaskRunning, nil)
+		if _, err := env.svc.MarkFinalizing(ctx, task, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := env.repo.tasks[task.ID]; len(got.ProviderResult) != 0 {
+			t.Fatalf("不带产物时 provider_result 应为空：%s", got.ProviderResult)
 		}
 	})
 
@@ -2222,7 +2240,7 @@ func TestGenerationTaskService_Transitions(t *testing.T) {
 
 	t.Run("MarkFinalizing：只允许从 queued / running 迁移", func(t *testing.T) {
 		env, task := newEnv(model.TaskPending, nil)
-		applied, err := env.svc.MarkFinalizing(ctx, task)
+		applied, err := env.svc.MarkFinalizing(ctx, task, nil)
 		if err != nil || applied {
 			t.Fatalf("pending 不能直接 MarkFinalizing：%v %v", applied, err)
 		}

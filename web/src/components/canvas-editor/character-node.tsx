@@ -1,7 +1,17 @@
 import { useEffect } from "react";
 import { Position, useReactFlow } from "@xyflow/react";
 import { toast } from "sonner";
-import { AudioLines, Ellipsis, FolderOpen, Loader2, Pause, Play, Plus, Upload } from "lucide-react";
+import {
+  AlertCircle,
+  AudioLines,
+  Ellipsis,
+  FolderOpen,
+  Loader2,
+  Pause,
+  Play,
+  Plus,
+  Upload,
+} from "lucide-react";
 
 import type { AssetDto } from "@/api/asset/type";
 import { NodeCard, NodeVideoBody, type NodeCardHandle } from "@/components/canvas";
@@ -13,6 +23,7 @@ import { toggleVoice, useVoicePlaying } from "@/components/characters/voice-play
 import { Button } from "@/components/ui/button";
 import { NODE_META } from "@/constants/canvas";
 import { useCharacterMedia } from "@/hooks/use-character-media";
+import { useCanvasAudioAvailability } from "@/hooks/use-audio-availability";
 import { useMediaAspect } from "@/hooks/use-media-aspect";
 import { useTaskGeneration } from "@/hooks/use-task-generation";
 import { useTaskNode } from "@/hooks/use-task-node";
@@ -287,12 +298,18 @@ function CharacterNodeBody({
   const setDetailOpen = (open: boolean) =>
     open ? useCharacterDetail.getState().open(id) : useCharacterDetail.getState().close();
   const character = data.character ?? emptyCharacter(data.label);
+  const voiceAssetId = character.voice?.mode === "audio" ? character.voice.assetId : undefined;
+  const unavailableAudioIds = useCanvasAudioAvailability();
+  const displayCharacter =
+    voiceAssetId && unavailableAudioIds.has(voiceAssetId) && character.voice
+      ? { ...character, voice: { ...character.voice, invalid: true } }
+      : character;
   const view = characterNodeView(data);
   const KindIcon = NODE_META.get("character")?.icon;
 
   // 声音任务的结果由这里回填（节点始终挂载，详情页关着也能收到）
   const voiceTask = useVoiceBackfill(id, data);
-  const cell = voiceCell(character, voiceTask.phase === "generating");
+  const cell = voiceCell(displayCharacter, voiceTask.phase === "generating");
 
   /** 拿到素材后写进节点：主图落在节点自己的 assetId / src，补充图、音频落在 character 里 */
   const apply = (
@@ -383,11 +400,23 @@ function CharacterNodeBody({
         </div>
 
         <div className="flex items-center gap-1.5 px-2.5 pt-2.5">
-          {cell.kind === "audio" && character.voice ? (
+          {cell.kind === "audio" && displayCharacter.voice ? (
             <AudioCell
-              asset={{ id: character.voice.assetId, url: character.voice.src } as AssetDto}
-              name={character.voice.name}
+              asset={
+                { id: displayCharacter.voice.assetId, url: displayCharacter.voice.src } as AssetDto
+              }
+              name={displayCharacter.voice.name}
             />
+          ) : cell.kind === "invalid" ? (
+            <button
+              type="button"
+              title={cell.title}
+              aria-label={cell.title}
+              onClick={() => setDetailOpen(true)}
+              className="focus-visible:ring-ring/60 bg-destructive/10 text-destructive grid size-9 shrink-0 place-items-center rounded-[10px] outline-none focus-visible:ring-2"
+            >
+              <AlertCircle className="size-4" />
+            </button>
           ) : (
             <button
               type="button"

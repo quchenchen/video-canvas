@@ -40,7 +40,7 @@ func (r *AgentRepository) CheckAgentCanvasEpoch(ctx context.Context, userID, can
 	return nil
 }
 
-func commitAgentCollaboration(tx *gorm.DB, in CommitInput) error {
+func commitAgentCollaboration(tx *gorm.DB, in CommitInput, rejection **AgentCanvasContentConflict) error {
 	project, _, err := lockEditableCollaboration(tx, in.CanvasID, in.UserID, in.CollaborationEpoch)
 	if err != nil {
 		return err
@@ -58,6 +58,12 @@ func commitAgentCollaboration(tx *gorm.DB, in CommitInput) error {
 	if err := resolveAgentCollaborationKinds(tx, in.CanvasID, batch.Changes); err != nil {
 		return err
 	}
+	checkContent := in.Mutation.Kind == model.MutationApplyOps
+	if checkContent {
+		if err := setAgentContentFieldBases(tx, in, batch.Changes); err != nil {
+			return err
+		}
+	}
 	if err := validateCollaborationBatch(batch); err != nil {
 		return err
 	}
@@ -66,8 +72,24 @@ func commitAgentCollaboration(tx *gorm.DB, in CommitInput) error {
 	if err != nil {
 		return err
 	}
-	if result.Revision != in.BaseRevision+1 || len(result.Conflicts) > 0 {
+	if len(result.Conflicts) > 0 {
+		conflict := &AgentCanvasContentConflict{Fields: result.Conflicts}
+		if checkContent {
+			conflict.SuggestionID, err = storeAgentSuggestion(tx, in, batch.Changes)
+			if err != nil {
+				return err
+			}
+		}
+		*rejection = conflict
+		return nil
+	}
+	if result.Revision != in.BaseRevision+1 {
 		return ErrRevisionConflict
+	}
+	if checkContent {
+		if err := recordAgentContentFieldVersions(tx, in, result); err != nil {
+			return err
+		}
 	}
 	return recordConfirmedAgentCreations(in.Mutation, result.Changes)
 }
@@ -181,12 +203,23 @@ func agentCollaborationChange(change canvasgraph.Change) (CanvasCollaborationCha
 				continue
 			}
 			raw, _ := json.Marshal(agentCollaborationOptions(field, value))
+			if field == "data.params" && sameAgentOptions(change.Before[field], raw) {
+				continue
+			}
 			out.Fields[field] = raw
 		}
 	default:
 		return out, ErrCanvasCollaborationInvalidBatch
 	}
 	return out, nil
+}
+
+func sameAgentOptions(before any, proposed json.RawMessage) bool {
+	if before == nil {
+		before = map[string]any{}
+	}
+	previous, _ := json.Marshal(agentCollaborationOptions("data.params", before))
+	return equalCollaborationField(previous, proposed)
 }
 
 func agentClearedField(field string) any {

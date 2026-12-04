@@ -171,15 +171,27 @@ func NewAssetLibraryRepository(db *gorm.DB) *AssetLibraryRepository {
 	return &AssetLibraryRepository{db: db}
 }
 
-// Create 插入归属行，成功后 it.ID 已回填；该用户已有这个素材的归属返回 ErrDuplicate。
+// WithTx 在一个事务里执行素材归属写操作；回调内只使用绑定事务的仓储。
+func (r *AssetLibraryRepository) WithTx(ctx context.Context, fn func(*AssetLibraryRepository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(&AssetLibraryRepository{db: tx})
+	})
+}
+
+// Create 插入归属前锁定并复核素材仍属于该用户；删除素材与添加库条目互斥，重复归属返回 ErrDuplicate。
 func (r *AssetLibraryRepository) Create(ctx context.Context, it *model.AssetLibraryItem) error {
-	if err := r.db.WithContext(ctx).Create(it).Error; err != nil {
-		if isUniqueViolation(err) {
-			return ErrDuplicate
+	err := r.WithTx(ctx, func(tx *AssetLibraryRepository) error {
+		var asset model.Asset
+		if err := tx.db.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).
+			Where("id = ? AND user_id = ?", it.AssetID, it.UserID).Take(&asset).Error; err != nil {
+			return translate(err)
 		}
-		return err
+		return tx.db.WithContext(ctx).Create(it).Error
+	})
+	if err != nil && isUniqueViolation(err) {
+		return ErrDuplicate
 	}
-	return nil
+	return err
 }
 
 // GetByID 按 id + user_id 查询归属，不存在或不属于该用户返回 ErrNotFound。

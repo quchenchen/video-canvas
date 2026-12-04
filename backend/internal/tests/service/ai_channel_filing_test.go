@@ -2,14 +2,249 @@ package service_test
 
 import (
 	"context"
+	"net/http"
+	"strings"
 	"testing"
 
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
+	"video-canvas/internal/provider"
 	. "video-canvas/internal/service"
 )
 
-// 本文件测试渠道的虚拟人像库（方舟备案）配置：保存与校验、全平台只允许一个渠道启用、只写的 AK/SK，
+type filingGroupReaderFunc func(context.Context, provider.FilingTarget) (provider.FilingGroup, error)
+
+func (read filingGroupReaderFunc) GetAssetGroup(ctx context.Context, target provider.FilingTarget) (provider.FilingGroup, error) {
+	return read(ctx, target)
+}
+
+type filingGroupCatalogStub struct {
+	filingGroupReaderFunc
+	list func(provider.FilingTarget, string, string) (provider.FilingGroupPage, error)
+}
+
+type filingGroupCreatorFunc func(context.Context, provider.FilingTarget) (string, error)
+
+func (create filingGroupCreatorFunc) CreateAssetGroup(ctx context.Context, target provider.FilingTarget) (string, error) {
+	return create(ctx, target)
+}
+
+func TestAIChannelService_InitializeFilingGroup(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("复用同项目同名 AIGC 组并写回", func(t *testing.T) {
+		env := newAchEnv(t)
+		channel, err := env.svc.Create(ctx, officialInput())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.svc.SetFilingSecret(ctx, 1, channel.Key, "ak", "sk"); err != nil {
+			t.Fatal(err)
+		}
+		_, err = env.svc.Update(ctx, ChannelUpdateInput{Key: channel.Key, Filing: &model.ChannelFiling{Enabled: true, ProjectName: "studio"}, ActorID: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		created, listed := 0, 0
+		catalog := filingGroupCatalogStub{
+			filingGroupReaderFunc: func(_ context.Context, target provider.FilingTarget) (provider.FilingGroup, error) {
+				if target.GroupID != "group-reused" {
+					t.Fatalf("核验应使用已选定的素材组 ID，实际为 %q", target.GroupID)
+				}
+				return provider.FilingGroup{ID: target.GroupID, Name: "video-canvas-main", Type: "AIGC", Project: "studio"}, nil
+			},
+			list: func(_ provider.FilingTarget, groupType, _ string) (provider.FilingGroupPage, error) {
+				listed++
+				if groupType != "AIGC" {
+					t.Fatal("初始化应查询 AIGC 组")
+				}
+				return provider.FilingGroupPage{Items: []provider.FilingGroup{{ID: "group-reused", Name: "video-canvas-main", Type: "AIGC", Project: "studio"}}}, nil
+			},
+		}
+		creator := filingGroupCreatorFunc(func(context.Context, provider.FilingTarget) (string, error) {
+			created++
+			return "group-created", nil
+		})
+		env.svc.UseFilingGroups(catalog, creator)
+		result, err := env.svc.InitializeFilingGroup(ctx, channel.Key)
+		if err != nil || result.Group == nil || result.Group.ID != "group-reused" || result.Created || created != 0 {
+			t.Fatalf("初始化结果不符合预期: %+v, %v, created=%d", result, err, created)
+		}
+		view, err := env.svc.Get(ctx, channel.Key)
+		if err != nil || view.Filing.GroupID != "group-reused" || view.Filing.ProjectName != "studio" {
+			t.Fatalf("组 ID 未写回: %+v, %v", view, err)
+		}
+		result, err = env.svc.InitializeFilingGroup(ctx, channel.Key)
+		if err != nil || result.Group == nil || result.Group.ID != "group-reused" || result.Created || created != 0 || listed != 1 {
+			t.Fatalf("重新初始化应核验已绑定的组: %+v, %v, created=%d, listed=%d", result, err, created, listed)
+		}
+	})
+
+	t.Run("无候选时创建 AIGC 组并核验后写回", func(t *testing.T) {
+		env := newAchEnv(t)
+		channel, err := env.svc.Create(ctx, officialInput())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.svc.SetFilingSecret(ctx, 1, channel.Key, "ak", "sk"); err != nil {
+			t.Fatal(err)
+		}
+		_, err = env.svc.Update(ctx, ChannelUpdateInput{Key: channel.Key, Filing: &model.ChannelFiling{Enabled: true}, ActorID: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		catalog := filingGroupCatalogStub{
+			filingGroupReaderFunc: func(_ context.Context, target provider.FilingTarget) (provider.FilingGroup, error) {
+				return provider.FilingGroup{ID: target.GroupID, Name: "created", Type: "AIGC", Project: "default"}, nil
+			},
+			list: func(_ provider.FilingTarget, _ string, _ string) (provider.FilingGroupPage, error) {
+				return provider.FilingGroupPage{}, nil
+			},
+		}
+		creator := filingGroupCreatorFunc(func(_ context.Context, target provider.FilingTarget) (string, error) {
+			calls++
+			if target.ProjectName != "" || target.AccessKey != "ak" || target.SecretKey != "sk" {
+				t.Fatal("创建组应使用已保存的项目和密钥")
+			}
+			return "group-created", nil
+		})
+		env.svc.UseFilingGroups(catalog, creator)
+		result, err := env.svc.InitializeFilingGroup(ctx, channel.Key)
+		if err != nil || result.Group == nil || result.Group.ID != "group-created" || !result.Created || calls != 1 {
+			t.Fatalf("创建结果不符合预期: %+v, %v, calls=%d", result, err, calls)
+		}
+	})
+
+	t.Run("创建超时先对账，找到唯一组后不重复创建", func(t *testing.T) {
+		env := newAchEnv(t)
+		channel, err := env.svc.Create(ctx, officialInput())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.svc.SetFilingSecret(ctx, 1, channel.Key, "ak", "sk"); err != nil {
+			t.Fatal(err)
+		}
+		_, err = env.svc.Update(ctx, ChannelUpdateInput{Key: channel.Key, Filing: &model.ChannelFiling{Enabled: true}, ActorID: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		listCalls := 0
+		catalog := filingGroupCatalogStub{
+			filingGroupReaderFunc: func(_ context.Context, target provider.FilingTarget) (provider.FilingGroup, error) {
+				return provider.FilingGroup{ID: target.GroupID, Name: "video-canvas-main", Type: "AIGC", Project: "default"}, nil
+			},
+			list: func(_ provider.FilingTarget, _ string, _ string) (provider.FilingGroupPage, error) {
+				listCalls++
+				if listCalls == 1 {
+					return provider.FilingGroupPage{}, nil
+				}
+				return provider.FilingGroupPage{Items: []provider.FilingGroup{{ID: "group-after-timeout", Name: "video-canvas-main", Type: "AIGC", Project: "default"}}}, nil
+			},
+		}
+		createCalls := 0
+		creator := filingGroupCreatorFunc(func(context.Context, provider.FilingTarget) (string, error) {
+			createCalls++
+			return "", &provider.FilingError{Action: "CreateAssetGroup", Code: "TransportFailure", Uncertain: true}
+		})
+		env.svc.UseFilingGroups(catalog, creator)
+		result, err := env.svc.InitializeFilingGroup(ctx, channel.Key)
+		if err != nil || result.Group == nil || result.Group.ID != "group-after-timeout" || createCalls != 1 || listCalls != 2 {
+			t.Fatalf("超时对账结果不符合预期: %+v, %v, create=%d list=%d", result, err, createCalls, listCalls)
+		}
+	})
+}
+
+func (stub filingGroupCatalogStub) ListAssetGroups(_ context.Context, target provider.FilingTarget, groupType, token string) (provider.FilingGroupPage, error) {
+	return stub.list(target, groupType, token)
+}
+
+func TestAIChannelService_ListFilingGroupsDraftOnly(t *testing.T) {
+	ctx := context.Background()
+	env := newAchEnv(t)
+	channel, err := env.svc.Create(ctx, officialInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.SetFilingSecret(ctx, 1, channel.Key, "saved-ak", "saved-sk"); err != nil {
+		t.Fatal(err)
+	}
+	audits := len(env.repo.Audits)
+	input := FilingGroupListInput{BaseURL: channel.BaseURL, ProjectName: " studio ", GroupType: "LivenessFace", NextToken: "next"}
+	for _, credentials := range []struct{ access, secret string }{{"", ""}, {"draft-ak", "draft-sk"}} {
+		input.AccessKey, input.SecretKey = credentials.access, credentials.secret
+		catalog := filingGroupCatalogStub{list: func(target provider.FilingTarget, groupType, token string) (provider.FilingGroupPage, error) {
+			access, secret := credentials.access, credentials.secret
+			if access == "" {
+				access, secret = "saved-ak", "saved-sk"
+			}
+			if target.ProjectName != "studio" || target.AccessKey != access || target.SecretKey != secret || groupType != "LivenessFace" || token != "next" {
+				t.Fatal("列表应使用当前表单的项目、分页和完整凭证")
+			}
+			return provider.FilingGroupPage{Items: []provider.FilingGroup{{ID: "group-1"}}, NextToken: "more"}, nil
+		}}
+		result, err := env.svc.ListFilingGroups(ctx, catalog, channel.Key, input)
+		if err != nil || result.NextToken != "more" || len(result.Items) != 1 {
+			t.Fatalf("分页结果不符合预期: %v, %v", result, err)
+		}
+	}
+	view, err := env.svc.Get(ctx, channel.Key)
+	if err != nil || view.Filing.GroupID != "" || len(env.repo.Audits) != audits {
+		t.Fatal("查询不能修改渠道或新增审计")
+	}
+	input.SecretKey = ""
+	_, err = env.svc.ListFilingGroups(ctx, filingGroupCatalogStub{}, channel.Key, input)
+	adminWantCode(t, err, errcode.ErrInvalidParams.Code)
+}
+
+func TestAIChannelService_ListFilingGroupsPermissionHint(t *testing.T) {
+	ctx := context.Background()
+	env := newAchEnv(t)
+	channel, err := env.svc.Create(ctx, officialInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := filingGroupCatalogStub{list: func(provider.FilingTarget, string, string) (provider.FilingGroupPage, error) {
+		return provider.FilingGroupPage{}, &provider.FilingError{HTTP: http.StatusForbidden, Code: "AccessDenied", RequestID: "ark-request"}
+	}}
+	result, err := env.svc.ListFilingGroups(ctx, catalog, channel.Key, FilingGroupListInput{
+		BaseURL: channel.BaseURL, GroupType: "AIGC", AccessKey: "draft-ak", SecretKey: "draft-sk",
+	})
+	if err != nil || result.Diagnostic == nil || result.Diagnostic.Code != "AccessDenied" || result.Diagnostic.RequestID != "ark-request" || !strings.Contains(result.Diagnostic.Message, "高级设置") {
+		t.Fatalf("查询权限不足时应提示手动配置: %v, %v", result, err)
+	}
+}
+
+func TestAIChannelService_TestFilingDraftOnly(t *testing.T) {
+	ctx := context.Background()
+	env := newAchEnv(t)
+	channel, err := env.svc.Create(ctx, officialInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	audits := len(env.repo.Audits)
+	input := FilingTestInput{BaseURL: channel.BaseURL, GroupID: " group ", ProjectName: " project ", AccessKey: "draft-ak", SecretKey: "draft-sk"}
+	reader := filingGroupReaderFunc(func(_ context.Context, target provider.FilingTarget) (provider.FilingGroup, error) {
+		if target.GroupID != "group" || target.ProjectName != "project" || target.AccessKey != "draft-ak" || target.SecretKey != "draft-sk" {
+			t.Fatal("查询应使用表单草稿参数")
+		}
+		return provider.FilingGroup{ID: target.GroupID, Type: "AIGC", Project: target.ProjectName, RequestID: "group-request"}, nil
+	})
+	result, err := env.svc.TestFiling(ctx, reader, channel.Key, input)
+	if err != nil || result.Group == nil || result.Group.RequestID != "group-request" {
+		t.Fatalf("素材组查询未返回诊断信息: %v, %v", result, err)
+	}
+	view, err := env.svc.Get(ctx, channel.Key)
+	if err != nil || view.Filing.GroupID != "" || view.Filing.AccessKeySet || view.Filing.SecretKeySet || len(env.repo.Audits) != audits {
+		t.Fatal("测试不能修改渠道、密钥或配置审计")
+	}
+	input.SecretKey = ""
+	if _, err := env.svc.TestFiling(ctx, reader, channel.Key, input); err == nil {
+		t.Fatal("应拒绝不完整的草稿密钥")
+	}
+}
+
+// 本文件测试渠道的虚拟人像库（方舟备案）配置：保存与校验、允许方舟与 BytePlus 同时启用、只写的 AK/SK，
 // 以及真人库取备案目标（FilingTarget）时的「配齐才算可用」。
 
 // officialInput 是方舟国内站官方地址的渠道，虚拟人像库只对这类渠道开放。
@@ -61,11 +296,13 @@ func TestAIChannelService_UpdateFiling(t *testing.T) {
 		}
 	})
 
-	t.Run("启用时素材组 ID 必填；关闭时不校验", func(t *testing.T) {
+	t.Run("启用时允许先保存待初始化；关闭时不校验", func(t *testing.T) {
 		e := newAchEnv(t)
 		_, _ = e.svc.Create(ctx, officialInput())
 		_, err := e.svc.Update(ctx, ChannelUpdateInput{Key: "main", Filing: filingOn("  "), ActorID: 5})
-		adminWantCode(t, err, errcode.ErrChannelInvalid.Code)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := e.svc.Update(ctx, ChannelUpdateInput{Key: "main", Filing: &model.ChannelFiling{}, ActorID: 5}); err != nil {
 			t.Fatal(err)
 		}
@@ -89,17 +326,19 @@ func TestAIChannelService_UpdateFiling(t *testing.T) {
 		adminWantCode(t, err, errcode.ErrChannelInvalid.Code)
 	})
 
-	t.Run("全平台只允许一个渠道启用", func(t *testing.T) {
+	t.Run("允许方舟与 BytePlus 同时启用", func(t *testing.T) {
 		e := newAchEnv(t)
 		_, _ = e.svc.Create(ctx, officialInput())
 		other := officialInput()
 		other.Key, other.Name = "second", "第二个"
+		other.BaseURL = "https://ark.ap-southeast.bytepluses.com/api/v3"
 		_, _ = e.svc.Create(ctx, other)
 		if _, err := e.svc.Update(ctx, ChannelUpdateInput{Key: "main", Filing: filingOn("g"), ActorID: 5}); err != nil {
 			t.Fatal(err)
 		}
-		_, err := e.svc.Update(ctx, ChannelUpdateInput{Key: "second", Filing: filingOn("g2"), ActorID: 5})
-		adminWantCode(t, err, errcode.ErrChannelInvalid.Code)
+		if _, err := e.svc.Update(ctx, ChannelUpdateInput{Key: "second", Filing: filingOn("g2"), ActorID: 5}); err != nil {
+			t.Fatal(err)
+		}
 		// 已启用的渠道自己再保存不受影响
 		if _, err := e.svc.Update(ctx, ChannelUpdateInput{Key: "main", Filing: filingOn("g3"), ActorID: 5}); err != nil {
 			t.Fatal(err)

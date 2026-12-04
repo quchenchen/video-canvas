@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 )
 
 // 本文件集中登记画布内容（payload_json）里引用原环境素材的位置。
@@ -134,6 +136,215 @@ func characterAssetIDs(data map[string]any) []string {
 
 // voiceModeAudio 是 character.voice.mode 表示音频音色的取值。
 const voiceModeAudio = "audio"
+
+// AudioReference 描述画布中一处当前音频素材引用。
+type AudioReference struct {
+	Type      string
+	NodeID    string
+	NodeName  string
+	EpisodeNo int
+	ShotNo    int
+}
+
+// AudioPromptReference 是短剧提示词中一次指向当前音频节点或角色音色的引用。
+type AudioPromptReference struct {
+	NodeID        string
+	NodeName      string
+	MentionedName string
+	ShotNo        int
+}
+
+var (
+	audioPromptMention = regexp.MustCompile(`@\[([^\]\n]*)\]\(([^)\s]+)\)`)
+	audioPromptShot    = regexp.MustCompile(`(?i)\[shot\s+([0-9]+)\]`)
+)
+
+// AudioPromptReferences 解析短剧 Prompt 中指向画布当前音频节点或角色音色的每次 @ 引用。
+// 只识别真实音频节点和 mode=audio 的角色卡，并按当前 outputs/activeOutputId 判断素材版本。
+func AudioPromptReferences(raw []byte, prompt, assetID string) ([]AudioPromptReference, error) {
+	p, err := decodePayload(raw)
+	if err != nil {
+		return nil, err
+	}
+	audioNodes := currentAudioNodes(p.Nodes, assetID)
+	refs := make([]AudioPromptReference, 0)
+	for _, mention := range audioPromptMention.FindAllStringSubmatchIndex(prompt, -1) {
+		nodeID := prompt[mention[4]:mention[5]]
+		node, ok := audioNodes[nodeID]
+		if !ok {
+			continue
+		}
+		refs = append(refs, AudioPromptReference{
+			NodeID: nodeID, NodeName: node.name, MentionedName: prompt[mention[2]:mention[3]],
+			ShotNo: audioPromptShotNumber(prompt[:mention[0]]),
+		})
+	}
+	return refs, nil
+}
+
+type audioPromptNode struct{ name string }
+
+func currentAudioNodes(nodes []map[string]any, assetID string) map[string]audioPromptNode {
+	out := make(map[string]audioPromptNode)
+	for _, node := range nodes {
+		data, _ := node["data"].(map[string]any)
+		nodeID, _ := node["id"].(string)
+		kind, _ := data["kind"].(string)
+		if nodeID == "" || data == nil {
+			continue
+		}
+		switch kind {
+		case "audio":
+			if currentNodeAssetID(data) == assetID {
+				out[nodeID] = audioPromptNode{name: nodeLabel(data)}
+			}
+		case "character":
+			character, _ := data["character"].(map[string]any)
+			voice, _ := character["voice"].(map[string]any)
+			id, ok := assetIDOf(voice["assetId"])
+			if voice["mode"] == voiceModeAudio && ok && id == assetID {
+				name, _ := character["name"].(string)
+				if name == "" {
+					name, _ = data["label"].(string)
+				}
+				out[nodeID] = audioPromptNode{name: name}
+			}
+		}
+	}
+	return out
+}
+
+func currentNodeAssetID(data map[string]any) string {
+	if output := keptOutput(data); output != nil {
+		if id, ok := assetIDOf(output["assetId"]); ok {
+			return id
+		}
+	}
+	id, _ := assetIDOf(data["assetId"])
+	return id
+}
+
+func audioPromptShotNumber(before string) int {
+	matches := audioPromptShot.FindAllStringSubmatch(before, -1)
+	if len(matches) == 0 {
+		return 0
+	}
+	shot, _ := strconv.Atoi(matches[len(matches)-1][1])
+	return shot
+}
+
+// AudioReferenceUses 找出画布当前数据里对指定音频素材的引用。
+// 只扫描角色音色、音频节点和剪辑时间线中的音频片段，不扫描生成任务快照或历史产物。
+func AudioReferenceUses(raw []byte, assetID string) ([]AudioReference, error) {
+	p, err := decodePayload(raw)
+	if err != nil {
+		return nil, err
+	}
+	var refs []AudioReference
+	for _, node := range p.Nodes {
+		data, _ := node["data"].(map[string]any)
+		if data == nil {
+			continue
+		}
+		nodeID, _ := node["id"].(string)
+		episode := dramaEpisode(data)
+		if ref := characterVoiceReference(data, assetID, nodeID, episode); ref != nil {
+			refs = append(refs, *ref)
+		}
+		if ref := audioNodeReference(data, assetID, nodeID, episode); ref != nil {
+			refs = append(refs, *ref)
+		}
+		refs = append(refs, audioParameterReferences(data, assetID, nodeID, episode)...)
+		refs = append(refs, timelineAudioReferences(data, assetID, nodeID, episode)...)
+	}
+	return refs, nil
+}
+
+func characterVoiceReference(data map[string]any, assetID, nodeID string, episode int) *AudioReference {
+	character, _ := data["character"].(map[string]any)
+	voice, _ := character["voice"].(map[string]any)
+	voiceID, ok := assetIDOf(voice["assetId"])
+	if voice["mode"] != voiceModeAudio || !ok || voiceID != assetID {
+		return nil
+	}
+	name, _ := character["name"].(string)
+	if name == "" {
+		name, _ = data["label"].(string)
+	}
+	return &AudioReference{Type: "character_voice", NodeID: nodeID, NodeName: name, EpisodeNo: episode}
+}
+
+func audioNodeReference(data map[string]any, assetID, nodeID string, episode int) *AudioReference {
+	kind, _ := data["kind"].(string)
+	nodeAssetID := currentNodeAssetID(data)
+	if kind != "audio" || nodeAssetID != assetID {
+		return nil
+	}
+	name, _ := data["label"].(string)
+	return &AudioReference{Type: "audio_node", NodeID: nodeID, NodeName: name, EpisodeNo: episode}
+}
+
+func audioParameterReferences(data map[string]any, assetID, nodeID string, episode int) []AudioReference {
+	params, _ := data["params"].(map[string]any)
+	values, _ := params["audios"].([]any)
+	var refs []AudioReference
+	for _, value := range values {
+		id, ok := assetIDOf(value)
+		if ok && id == assetID {
+			refs = append(refs, AudioReference{Type: "audio_parameter", NodeID: nodeID, NodeName: nodeLabel(data), EpisodeNo: episode})
+		}
+	}
+	return refs
+}
+
+func timelineAudioReferences(data map[string]any, assetID, nodeID string, episode int) []AudioReference {
+	timeline, _ := data["timeline"].(map[string]any)
+	tracks, _ := timeline["tracks"].([]any)
+	var refs []AudioReference
+	for _, rawTrack := range tracks {
+		track, _ := rawTrack.(map[string]any)
+		trackKind, _ := track["kind"].(string)
+		clips, _ := track["clips"].([]any)
+		for _, rawClip := range clips {
+			clip, _ := rawClip.(map[string]any)
+			host, _ := clip["host"].(map[string]any)
+			media, _ := host["media"].(string)
+			clipType, _ := clip["type"].(string)
+			if trackKind != "audio" && media != "audio" && clipType != "audio" {
+				continue
+			}
+			hostAssetID, ok := assetIDOf(host["assetId"])
+			if !ok || hostAssetID != assetID {
+				continue
+			}
+			refs = append(refs, AudioReference{Type: "timeline_audio", NodeID: nodeID, NodeName: nodeLabel(data), EpisodeNo: episode})
+		}
+	}
+	return refs
+}
+
+func nodeLabel(data map[string]any) string {
+	label, _ := data["label"].(string)
+	return label
+}
+
+func dramaEpisode(data map[string]any) int {
+	drama, _ := data["drama"].(map[string]any)
+	episodes, _ := drama["episodes"].([]any)
+	if len(episodes) != 1 {
+		return 0
+	}
+	switch n := episodes[0].(type) {
+	case json.Number:
+		var value int
+		_, _ = fmt.Sscan(n.String(), &value)
+		return value
+	case float64:
+		return int(n)
+	default:
+		return 0
+	}
+}
 
 // mediaParamKeys 是 data.params 里存素材 ID 数组的参数名。
 var mediaParamKeys = []string{"images", "videos", "audios"}

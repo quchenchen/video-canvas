@@ -1,6 +1,6 @@
-import type { FilingStatus as FilingStatusValue } from "@/api/virtual-human/type";
+import type { FilingPhase, FilingStatus as FilingStatusValue } from "@/api/virtual-human/type";
 import { cn } from "@/lib/utils";
-import { FILING_LABEL } from "@/utils/virtual-human/virtual-human";
+import { filingLabel } from "@/utils/virtual-human/virtual-human";
 
 /** 各状态的圆点颜色：备案中闪烁，提示还在等结果 */
 const DOT: Record<FilingStatusValue, string> = {
@@ -16,10 +16,12 @@ const DOT: Record<FilingStatusValue, string> = {
  */
 export function FilingStatus({
   status,
+  phase,
   cover,
   className,
 }: {
   status: FilingStatusValue;
+  phase?: FilingPhase;
   cover?: boolean;
   className?: string;
 }) {
@@ -36,7 +38,7 @@ export function FilingStatus({
       )}
     >
       <span aria-hidden className={cn("size-1.5 rounded-full", DOT[status])} />
-      {FILING_LABEL[status]}
+      {filingLabel(status, phase)}
     </span>
   );
 }

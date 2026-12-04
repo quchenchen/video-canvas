@@ -119,3 +119,14 @@ func TestDecodeOutput(t *testing.T) {
 		})
 	}
 }
+
+// 导入的单集剧本标题常带原著集号（如「第11集」），格式段要按 episode_numbers 填集号，不能因此删掉资产。
+func TestBreakdownFormatPromptUsesEpisodeNumbers(t *testing.T) {
+	prompt, err := Prompt("breakdown_format", map[string]any{"draft_md": "角色｜冯媛\n出现：第11集。", "episode_numbers": []int{1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompt, "不因此删掉资产") {
+		t.Fatal("格式提示词没有说明集号与 episode_numbers 不一致时怎么填")
+	}
+}

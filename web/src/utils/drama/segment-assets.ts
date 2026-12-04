@@ -1,6 +1,7 @@
 import type { CanvasGraphDto } from "@/api/canvas/type";
 import type { CanvasNodeData, NodeCharacter, NodeKind, NodeMediaType } from "@/types";
 import { normalizeLegacyCharacter } from "@/utils/characters/node-character";
+import { activeOutputIdOf, readOutputs } from "@/utils/canvas/outputs";
 
 import { assetEpisodesOf } from "./assets";
 
@@ -39,9 +40,17 @@ export type RefAsset = {
   voiceTaskId?: string;
   /** 声音任务状态，由读取资产的 hook 补齐 */
   voiceTaskStatus?: string;
+  /** 当前用户已无法读取角色音色素材，由可用性查询派生。 */
+  voiceUnavailable?: boolean;
+  /** 当前用户已无法读取音频节点素材，由可用性查询派生。 */
+  audioUnavailable?: boolean;
   /** 节点正在生成：这时 assetId 还指着上一版，不能当参考图 */
   generating: boolean;
 };
+
+export function hasInvalidVoice(asset: RefAsset | undefined): boolean {
+  return asset?.voiceUnavailable === true || asset?.character?.voice?.invalid === true;
+}
 
 const DRAMA_TYPES = new Set<string>(["character", "scene", "prop", "audio"]);
 
@@ -64,7 +73,10 @@ export function assetsFromGraph(nodes: CanvasGraphDto["nodes"] | null | undefine
     if (!type || data.kind === "director") continue;
     const name = data.drama?.name?.trim() || data.label;
     const look = data.drama?.look?.trim() ?? "";
-    const src = data.src && !data.src.startsWith("blob:") ? data.src : null;
+    const outputs = readOutputs(data);
+    const active = outputs.find((output) => output.id === activeOutputIdOf(data));
+    const source = active?.src ?? data.src;
+    const src = source && !source.startsWith("blob:") ? source : null;
     out.push({
       id: node.id,
       type,
@@ -75,8 +87,8 @@ export function assetsFromGraph(nodes: CanvasGraphDto["nodes"] | null | undefine
       episodes: assetEpisodesOf(data),
       kind: data.kind,
       src,
-      mediaType: data.mediaType,
-      assetId: data.assetId,
+      mediaType: active?.mediaType ?? data.mediaType,
+      assetId: active?.assetId ?? data.assetId,
       character: data.character,
       ...(data.voiceTaskId ? { voiceTaskId: data.voiceTaskId } : {}),
       generating: data.status === "running",

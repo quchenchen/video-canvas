@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
-import { Position, useReactFlow } from "@xyflow/react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Position, useNodesData, useReactFlow } from "@xyflow/react";
 import { Loader2 } from "lucide-react";
 
 import { NodeCard, type NodeCardHandle } from "@/components/canvas";
+import { useOptionalCanvasSession } from "@/components/canvas-workbench/canvas-session";
 import { BaseNodeContent } from "@/components/canvas/base-node";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -14,13 +15,15 @@ import {
 } from "@/components/storyboard/storyboard-dialog";
 import { NODE_META } from "@/constants/canvas";
 import { DEFAULT_NODE_ASPECT } from "@/utils/canvas/node-frame";
+import { canvasCollaborationDraftKey } from "@/utils/canvas/collaboration-session";
+import { getCurrentUserId } from "@/utils/storage/user-id";
 import { STORYBOARD_FRAME } from "@/utils/storyboard/card-frame";
 import { cn } from "@/lib/utils";
 import { useStoryboardSplitUi } from "@/hooks/use-storyboard-split";
 import { useStoryboardEditor } from "@/store/storyboard-editor";
 import type { CanvasNode, CanvasNodeData } from "@/types";
 import type { NodeStoryboard } from "@/types/storyboard";
-import { useSharedCanvas } from "@/utils/canvas/read-only";
+import { useCanvasReadOnly, useSharedCanvas } from "@/utils/canvas/read-only";
 import {
   addShot,
   emptyStoryboard,
@@ -105,10 +108,6 @@ function EditableStoryboardNode({
   const { updateNodeData } = useReactFlow<CanvasNode>();
   const KindIcon = NODE_META.get("storyboard")?.icon;
   const board = data.storyboard ?? emptyStoryboard();
-  const editorOpen = useStoryboardEditor((state) => state.nodeId === id);
-  const focusShotId = useStoryboardEditor((state) =>
-    state.nodeId === id ? state.focusShotId : null,
-  );
   const openEditor = () => useStoryboardEditor.getState().open(id);
   const multiSelected = useMultiSelected();
   const dragSelected = useDragSelected(id);
@@ -156,15 +155,42 @@ function EditableStoryboardNode({
         <StoryboardEmpty onAdd={addFirst} split={{ onSplit: triggerSplit, reason: splitReason }} />
       </StoryboardCardBody>
       <SplitOverwriteDialog id={id} />
-      <StoryboardDialog
-        id={id}
-        label={data.label}
-        board={board}
-        open={editorOpen}
-        focusShotId={focusShotId}
-        onOpenChange={(open) => (open ? openEditor() : useStoryboardEditor.getState().close())}
-      />
     </NodeCard>
+  );
+}
+
+export function StoryboardEditorHost() {
+  const collaboration = useOptionalCanvasSession()?.collaboration;
+  const id = useStoryboardEditor((state) => state.nodeId);
+  const focusShotId = useStoryboardEditor((state) => state.focusShotId);
+  const readOnly = useCanvasReadOnly();
+  const [empty] = useState(emptyStoryboard);
+  const nodes = useNodesData<CanvasNode>(id ? [id] : []);
+  const node = nodes[0];
+  const available = node?.data.kind === "storyboard" && !readOnly;
+  useEffect(() => {
+    const state = useStoryboardEditor.getState();
+    if (id && !available && state.nodeId === id) state.close();
+  }, [id, available]);
+  if (!id || node?.data.kind !== "storyboard" || readOnly) return null;
+  const account = getCurrentUserId();
+  const draftScope =
+    collaboration && account
+      ? `${canvasCollaborationDraftKey(account, collaboration.canvasId, collaboration.epoch)}:${JSON.stringify(["storyboard", id])}`
+      : undefined;
+  return (
+    <StoryboardDialog
+      key={draftScope ?? id}
+      id={id}
+      draftScope={draftScope}
+      label={node.data.label}
+      board={node.data.storyboard ?? empty}
+      open
+      focusShotId={focusShotId}
+      onOpenChange={(open) => {
+        if (!open) useStoryboardEditor.getState().close();
+      }}
+    />
   );
 }
 

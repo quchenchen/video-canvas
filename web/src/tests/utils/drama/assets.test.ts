@@ -100,6 +100,40 @@ describe("资产分类：节点 -> 类型", () => {
     expect(assetTypeOf(orphan)).toBe("scene");
   });
 
+  test("toAssetItems：按 activeOutputId 显示当前封面，同时保留节点历史", () => {
+    const [item] = toAssetItems([
+      node("scene", {
+        src: "https://cdn/old.png",
+        assetId: "old",
+        mediaType: "image",
+        outputs: [
+          {
+            id: "old",
+            src: "https://cdn/old.png",
+            mediaType: "image",
+            assetId: "old",
+            createdAt: 1,
+          },
+          {
+            id: "current",
+            src: "https://cdn/current.png",
+            mediaType: "image",
+            assetId: "current",
+            createdAt: 2,
+          },
+        ],
+        activeOutputId: "current",
+        drama: { type: "scene", name: "夜巷", episodes: [1] },
+      }),
+    ]);
+    expect(item.data).toMatchObject({
+      src: "https://cdn/current.png",
+      assetId: "current",
+      activeOutputId: "current",
+    });
+    expect(item.data.outputs?.map((output) => output.id)).toEqual(["old", "current"]);
+  });
+
   test("toAssetItems：跳过组与导演台，名字取 drama.name + look", () => {
     const items = toAssetItems([
       { id: "g", type: "group", position: { x: 0, y: 0 }, data: { label: "组" } } as FlowNode,

@@ -201,6 +201,7 @@ const (
 // AgentModelCall 是一次大模型对话调用的计费记录：Agent 每向模型发一次请求就有一条。
 // 调用结束后按实际用量扣费并写积分流水；流水里的 agent_call_id 指向它，保证同一次调用只扣一次。
 type AgentModelCall struct {
+	CanvasID       uint64     `gorm:"not null;default:0" json:"-"`
 	ID             uint64     `gorm:"primaryKey" json:"id"`                               // 调用 ID
 	RunID          uint64     `gorm:"not null;index" json:"run_id"`                       // 所属运行
 	UserID         uint64     `gorm:"not null;index" json:"user_id"`                      // 所属用户

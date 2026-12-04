@@ -92,6 +92,22 @@ func (r *meHRepo) TaskStats(context.Context, uint64) (*model.UserTaskStats, erro
 func (r *meHRepo) ActivityDays(context.Context, uint64, string, time.Time, time.Time) ([]model.ActivityDay, error) {
 	return []model.ActivityDay{{Date: "2026-10-08", Count: 2, Image: 2}}, nil
 }
+func (r *meHRepo) PeriodCounts(_ context.Context, userID uint64, _ []model.MePeriodBucket) (map[int]model.MePeriodCounts, error) {
+	return map[int]model.MePeriodCounts{0: {Credits: int64(userID) * 20}}, nil
+}
+func (r *meHRepo) PeriodUsageSnapshot(ctx context.Context, userID uint64, buckets []model.MePeriodBucket, from, to time.Time) (map[int]model.MePeriodCounts, *model.ProjectCreditUsage, error) {
+	counts, err := r.PeriodCounts(ctx, userID, buckets)
+	if err != nil {
+		return nil, nil, err
+	}
+	usage := &model.ProjectCreditUsage{}
+	for index, count := range counts {
+		if !buckets[index].Start.Before(from) && !buckets[index].End.After(to) {
+			usage.TotalCredits += count.Credits
+		}
+	}
+	return counts, usage, nil
+}
 func (r *meHRepo) ListLedgerPage(_ context.Context, f repository.LedgerPageFilter) ([]model.MeLedgerItem, error) {
 	if f.UserID != 1 {
 		return nil, nil
@@ -359,4 +375,40 @@ func TestMeHandler_StatsActivityLedger(t *testing.T) {
 	e.json(http.MethodGet, "/api/v1/me/credits/ledger?page_size=30", nil, e.token).want(t, 400, errcode.ErrInvalidParams.Code)
 	e.json(http.MethodGet, "/api/v1/me/credits/ledger?page=0", nil, e.token).want(t, 400, errcode.ErrInvalidParams.Code)
 	e.json(http.MethodGet, "/api/v1/me/credits/ledger?type=bogus", nil, e.token).want(t, 400, errcode.ErrInvalidParams.Code)
+}
+
+func TestMeHandler_PeriodUsage(t *testing.T) {
+	env := newMeHEnv(t)
+	const summaryURL = "/api/v1/me/period-summary?period=24h&tz=Asia/Shanghai"
+	env.json(http.MethodGet, summaryURL, nil, "").want(t, 401, errcode.ErrUnauthorized.Code)
+	res := env.json(http.MethodGet, summaryURL, nil, env.token)
+	res.want(t, 200, 0)
+	var summary model.MePeriodView
+	if err := json.Unmarshal(res.Data, &summary); err != nil || summary.TotalCredits != 20 || len(summary.Buckets) != 24 {
+		t.Fatal(res.Raw)
+	}
+	const usageURL = "/api/v1/me/period-usage?period=24h&tz=Asia/Shanghai"
+	env.json(http.MethodGet, usageURL, nil, env.token).want(t, 400, errcode.ErrInvalidParams.Code)
+	usage := usageURL + "&as_of=" + summary.AsOf.Format(time.RFC3339Nano)
+	for suffix := range map[string]bool{"": true, "&bucket=0": true} {
+		res = env.json(http.MethodGet, usage+suffix, nil, env.token)
+		res.want(t, 200, 0)
+		var detail struct {
+			model.ProjectCreditUsage
+			Summary model.MePeriodView `json:"summary"`
+		}
+		if err := json.Unmarshal(res.Data, &detail); err != nil || !detail.Summary.AsOf.Equal(summary.AsOf) || len(detail.Summary.Buckets) != 24 {
+			t.Fatal(res.Raw)
+		}
+		matched := detail.Summary.TotalCredits
+		if suffix != "" {
+			matched = detail.Summary.Buckets[0].Credits
+		}
+		if detail.TotalCredits != matched || detail.TotalCredits == 0 {
+			t.Fatal(res.Raw)
+		}
+	}
+	for _, suffix := range []string{"&bucket=-1", "&bucket=24", "&bucket=invalid"} {
+		env.json(http.MethodGet, usage+suffix, nil, env.token).want(t, 400, errcode.ErrInvalidParams.Code)
+	}
 }

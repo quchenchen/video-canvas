@@ -141,8 +141,8 @@ func (s *DramaService) promptAssets(ctx context.Context, run *dramaRun, vars map
 		out, formatCost, err = s.callDrama(ctx, run.job, &run.snapshot, "asset_prompts_format", "", map[string]any{"draft_md": draft, "assets": assets}, func(x any) error { return validatePromptCoverage(x.(drama.AssetPromptsOutput), assets) })
 		cost += formatCost
 	}
-	// 整组被截断：对半拆开分别写；单个资产还被截断就交给调用方失败
-	if outputTruncated(err) && len(assets) > 1 {
+	// 整组被截断或创作稿超字数：对半拆开分别写；单个资产还失败就交给调用方失败
+	if (outputTruncated(err) || outputTooLong(err)) && len(assets) > 1 {
 		half := len(assets) / 2
 		if err = s.promptAssets(ctx, run, vars, assets[:half]); err != nil {
 			return err

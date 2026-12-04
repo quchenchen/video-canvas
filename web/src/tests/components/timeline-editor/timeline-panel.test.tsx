@@ -92,6 +92,7 @@ const render = (timeline: EditorTimeline, over: Partial<TimelinePanelProps> = {}
       canUndo
       canRedo={false}
       onChange={noop}
+      onClipDraft={noop}
       onUndo={noop}
       onRedo={noop}
       onDropMedia={noop}

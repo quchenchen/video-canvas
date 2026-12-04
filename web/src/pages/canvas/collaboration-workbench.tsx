@@ -4,6 +4,7 @@ import {
   LogOut,
   MessageSquare,
   MousePointer2,
+  Sparkles,
   UserRoundX,
 } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -28,6 +29,7 @@ import {
   type useEditableCanvasShortcuts,
 } from "./editable-canvas-workbench";
 import { CollaborationDialogs } from "./collaboration-dialogs";
+import { CollaborationAgentSuggestions } from "./collaboration-agent-suggestions";
 import { CanvasMentionNotice } from "./collaboration-mentions";
 import { useCanvasSharingExtension } from "./canvas-sharing-extension";
 import { useCollaborationTaskAdapter } from "@/hooks/use-canvas-task-adapters";
@@ -57,6 +59,7 @@ export function CollaborationWorkbench({
   const { epoch } = connection.state;
   const { discardAccess } = connection;
   const [conflictsOpen, setConflictsOpen] = useState(false);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [showPresence, setShowPresence] = useState(true);
   const [commentNode, setCommentNode] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -188,6 +191,14 @@ export function CollaborationWorkbench({
         active: showPresence,
         onInvoke: () => setShowPresence((visible) => !visible),
       },
+      {
+        id: "agent-suggestions",
+        placement: "header",
+        capability: "open-agent",
+        label: "小镜协作建议",
+        icon: <Sparkles />,
+        onInvoke: () => setSuggestionsOpen(true),
+      },
       ...(session.state.conflictCount > 0 && session.state.saveStatus !== "conflict"
         ? [
             {
@@ -242,6 +253,15 @@ export function CollaborationWorkbench({
     ),
     dialogs: (
       <>
+        {hasCanvasCapability(session, "open-agent") && (
+          <CollaborationAgentSuggestions
+            canvasId={editor.canvasId}
+            epoch={epoch}
+            open={suggestionsOpen}
+            setOpen={setSuggestionsOpen}
+            onApply={() => void connection.retrySync()}
+          />
+        )}
         <CollaborationDialogs
           session={session}
           modeOpen={modeOpen}

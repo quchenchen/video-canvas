@@ -2,7 +2,18 @@ import { toast } from "sonner";
 
 import { buildIntentBody, planUpload, sendDirect } from "@/utils/asset/direct-upload";
 import service from "@/utils/requests/service";
-import type { AssetDto, BackendAssetDto, UploadIntent, UploadOptions } from "./type";
+import type {
+  AssetDto,
+  AssetReferenceDto,
+  AssetReferenceListDto,
+  BackendAssetDto,
+  BackendAssetReferenceDto,
+  BackendAssetReferenceListDto,
+  BackendAudioAvailabilityDto,
+  DeleteAssetOptions,
+  UploadIntent,
+  UploadOptions,
+} from "./type";
 
 /** 后端用 0 表示「没有这个维度」（比如图片没有时长），前端统一成 null */
 const positiveOrNull = (value: number | null | undefined) =>
@@ -19,11 +30,44 @@ export const mapAsset = (raw: BackendAssetDto): AssetDto => ({
   height: positiveOrNull(raw.height),
   durationMs: positiveOrNull(raw.duration_ms ?? raw.durationMs),
   fileName: raw.file_name ?? raw.fileName ?? null,
+  ...(raw.source !== undefined && raw.source !== null ? { source: raw.source } : {}),
   thumbnailUrl: raw.thumbnail_url ?? "",
   voiceAge: raw.voice_age ?? "",
   voiceGender: raw.voice_gender ?? "",
   voiceLang: raw.voice_lang ?? "",
 });
+
+const mapAssetReference = (raw: BackendAssetReferenceDto): AssetReferenceDto => {
+  const canvasTitle = raw.canvas_title ?? raw.canvasTitle ?? undefined;
+  const nodeId = raw.node_id ?? raw.nodeId ?? undefined;
+  const nodeName = raw.node_name ?? raw.nodeName ?? undefined;
+  const episodeNumber = raw.episode_number ?? raw.episodeNumber ?? undefined;
+  const shotNumber = raw.shot_number ?? raw.shotNumber ?? undefined;
+  const startTime = raw.start_time ?? raw.startTime ?? undefined;
+  const endTime = raw.end_time ?? raw.endTime ?? undefined;
+  const location =
+    raw.location?.trim() ||
+    [
+      canvasTitle,
+      episodeNumber ? `第 ${episodeNumber} 集` : undefined,
+      shotNumber ? `镜头 ${shotNumber}` : undefined,
+      startTime && endTime ? `${startTime}–${endTime}` : undefined,
+      nodeId ? `节点 ${nodeId}` : nodeName,
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join(" · ");
+  return {
+    type: raw.type?.trim() || raw.reference_type?.trim() || raw.referenceType?.trim() || "other",
+    title: raw.title?.trim() || nodeName?.trim() || "引用位置",
+    location,
+    ...(canvasTitle ? { canvasTitle } : {}),
+    ...(nodeId ? { nodeId } : {}),
+    ...(episodeNumber !== undefined ? { episodeNumber } : {}),
+    ...(shotNumber !== undefined ? { shotNumber } : {}),
+    ...(startTime ? { startTime } : {}),
+    ...(endTime ? { endTime } : {}),
+  };
+};
 
 /** 直传失败降级到中转时的提示；固定 id，同一时间只会出现一条 */
 const FALLBACK_TOAST_ID = "asset-direct-fallback";
@@ -108,3 +152,62 @@ export const uploadAsset = async (file: File, options: UploadOptions = {}): Prom
  */
 export const getAsset = async (id: string | number): Promise<AssetDto> =>
   mapAsset(await service.get<BackendAssetDto>(`/assets/${id}`, undefined, { silent: true }));
+
+/**
+ * 把后端资产引用查询响应映射成前端的快照结构。
+ * @param raw 后端资产引用查询响应；旧版本可能为空或缺少确认令牌
+ * @returns 引用位置与确认令牌
+ */
+export const mapAssetReferences = (
+  raw: BackendAssetReferenceListDto | null | undefined,
+): AssetReferenceListDto => ({
+  items: (raw?.items ?? []).map(mapAssetReference),
+  confirmationToken: raw?.confirmation_token ?? raw?.confirmationToken ?? "",
+});
+
+/**
+ * 查询资产被哪些角色卡、音频节点或镜头位置引用，并取得对应的删除确认令牌。
+ * @param id 素材 ID
+ * @returns 引用位置与确认令牌
+ */
+export const getAssetReferences = async (id: string): Promise<AssetReferenceListDto> =>
+  mapAssetReferences(await service.get<BackendAssetReferenceListDto>(`/assets/${id}/references`));
+
+/** 查询当前用户当前画布里引用的音色是否仍可读，返回不可用素材 ID。 */
+export const getUnavailableAudioAssetIds = async (ids: readonly string[]): Promise<Set<string>> => {
+  const unique = [...new Set(ids.filter((id) => /^[1-9]\d*$/.test(id)).map(Number))].filter(
+    Number.isSafeInteger,
+  );
+  const batches: number[][] = [];
+  for (let offset = 0; offset < unique.length; offset += 200) {
+    batches.push(unique.slice(offset, offset + 200));
+  }
+  const responses = await Promise.all(
+    batches.map((asset_ids) =>
+      service.post<BackendAudioAvailabilityDto>(
+        "/assets/audio-availability",
+        { asset_ids },
+        { silent: true },
+      ),
+    ),
+  );
+  return new Set(
+    responses.flatMap((response) =>
+      (response.unavailable_ids ?? response.unavailableIds ?? []).map(String),
+    ),
+  );
+};
+
+/**
+ * 永久删除一个资产；确认令牌由引用查询接口签发，没有引用时为空串。
+ * @param id 素材 ID
+ * @param options 删除确认令牌与全局错误提示选项
+ */
+export const deleteAsset = async (id: string, options: DeleteAssetOptions = {}): Promise<void> => {
+  await service.request<void>({
+    url: `/assets/${id}`,
+    method: "delete",
+    params: { confirmation_token: options.confirmationToken ?? "" },
+    ...(options.silent ? { silent: true } : {}),
+  });
+};

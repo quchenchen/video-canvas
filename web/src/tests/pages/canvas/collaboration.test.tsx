@@ -44,6 +44,141 @@ const graph = (): CanvasGraphDto => ({
 const passResponse = <T,>(data: unknown): T => data as T;
 
 describe("画布协作增量", () => {
+  test("同字段冲突后显示最新提示词草稿，后续打字合并到同一笔待提交", () => {
+    const initial = graph();
+    const session = new CanvasCollaborationSession(1, 8, initial);
+    session.stagePrompt("first", "本地", 8, "");
+    const first = session.next()!;
+    session.apply(
+      {
+        epoch: 1,
+        revision: 9,
+        changes: [{ kind: "node", id: "first", fields: { "data.prompt": "远端" } }],
+      },
+      "replay",
+    );
+    session.apply({
+      epoch: 1,
+      revision: 9,
+      opId: first.opId,
+      conflicts: [{ kind: "node", id: "first", field: "data.prompt", revision: 9, value: "远端" }],
+    });
+    session.stagePrompt("first", "本地继", 9, "本地");
+    session.stagePrompt("first", "本地继续编辑", 9, "本地继");
+    expect(session.promptValue("first")).toBe("本地继续编辑");
+    expect(session.next()).toBeNull();
+    expect(session.conflicts).toHaveLength(2);
+    expect(session.conflicts[0].batch.changes[0].fields?.["data.prompt"]).toBe("本地");
+    expect(session.reviewConflicts[0]?.draftValues?.first?.["data.prompt"]).toBe("本地继续编辑");
+    session.apply(
+      {
+        epoch: 1,
+        revision: 10,
+        changes: [{ kind: "node", id: "first", fields: { "data.prompt": "更新的远端" } }],
+      },
+      "replay",
+    );
+    expect(session.resolve(first.opId, true, 9)).toBe(false);
+    expect(session.reviewConflicts[0]?.conflict?.[0]?.value).toBe("更新的远端");
+    session.resolve(first.opId, true);
+    expect(session.next()?.changes[0].fields?.["data.prompt"]).toBe("本地继续编辑");
+  });
+
+  test("同一轮采样的提示词与独立节点操作可以分别提交", () => {
+    const initial = graph();
+    const session = new CanvasCollaborationSession(1, 8, initial);
+    const after = applyCollaborationChanges(initial, [
+      { kind: "node", id: "first", fields: { "data.prompt": "本地" } },
+      { kind: "node", id: "second", fields: { "data.label": "独立改名" } },
+    ]);
+    session.capture(initial, after);
+    const first = session.next()!;
+    expect(first.changes).toEqual([
+      { kind: "node", id: "first", fields: { "data.prompt": "本地" } },
+    ]);
+    session.apply({
+      epoch: 1,
+      revision: 8,
+      opId: first.opId,
+      conflicts: [{ kind: "node", id: "first", field: "data.prompt", revision: 8, value: "远端" }],
+    });
+    expect(session.next()?.changes).toEqual([
+      { kind: "node", id: "second", fields: { "data.label": "独立改名" } },
+    ]);
+    expect(session.hasPendingGenerationInputs("first")).toBe(true);
+    expect(session.hasPendingGenerationInputs("second")).toBe(false);
+  });
+
+  test.each(["unrelated", "same-record", "changed-back", "recreated", "snapshot"] as const)(
+    "按已比较的字段版本重试冲突草稿（%s）",
+    (update) => {
+      const initial = graph();
+      const session = new CanvasCollaborationSession(1, 8, initial);
+      const prompt = { kind: "node" as const, id: "first", fields: { "data.prompt": "远端" } };
+      session.stagePrompt("first", "本地", 8, "");
+      const submitted = session.next()!;
+      session.apply({ epoch: 1, revision: 9, changes: [prompt] }, "replay");
+      session.apply({
+        epoch: 1,
+        revision: 9,
+        opId: submitted.opId,
+        conflicts: [
+          { kind: "node", id: "first", field: "data.prompt", revision: 9, value: "远端" },
+        ],
+      });
+      const reviewed = session.reviewConflicts[0].reviewRevision;
+      if (update === "snapshot") {
+        session.replace(11, session.confirmed);
+      } else if (update === "changed-back") {
+        session.apply(
+          { epoch: 1, revision: 10, changes: [{ ...prompt, fields: { "data.prompt": "再改" } }] },
+          "replay",
+        );
+        session.apply({ epoch: 1, revision: 11, changes: [prompt] }, "replay");
+      } else if (update === "recreated") {
+        const original = session.confirmed.nodes[0];
+        session.apply(
+          { epoch: 1, revision: 10, changes: [{ kind: "node", id: "first", action: "delete" }] },
+          "replay",
+        );
+        session.apply(
+          {
+            epoch: 1,
+            revision: 11,
+            changes: [{ kind: "node", id: "first", action: "create", value: original }],
+          },
+          "replay",
+        );
+      } else {
+        session.apply(
+          {
+            epoch: 1,
+            revision: 10,
+            changes: [
+              {
+                kind: "node",
+                id: update === "unrelated" ? "second" : "first",
+                fields: { position: { x: 10, y: 20 } },
+              },
+            ],
+          },
+          "replay",
+        );
+      }
+      if (update === "unrelated" || update === "same-record") {
+        expect(session.resolve(submitted.opId, true, reviewed)).toBe(true);
+        expect(session.resolve(submitted.opId, true, reviewed)).toBe(false);
+        expect(session.next()).toMatchObject({
+          baseRevision: reviewed,
+          changes: [{ ...prompt, fields: { "data.prompt": "本地" } }],
+        });
+      } else {
+        expect(session.resolve(submitted.opId, true, reviewed)).toBe(false);
+        expect(session.reviewConflicts).toHaveLength(1);
+      }
+    },
+  );
+
   test("等待协作同步期间撤销资产库授权，停止入库请求", async () => {
     const dom = await installDom();
     const snapshot = {
@@ -198,6 +333,28 @@ describe("画布协作增量", () => {
     expect(session.optimistic.nodes[0]?.data.label).toBe("本地标题");
   });
 
+  test("采样大图时跳过未变位置的序列化，只提交实际修改", () => {
+    const before = graph();
+    const serializePosition = spyOn(JSON, "stringify");
+    try {
+      const after = {
+        ...before,
+        nodes: before.nodes.map((node, index) => ({
+          ...node,
+          position: { ...node.position },
+          data: { ...node.data, ...(index === 0 ? { label: "新标题" } : {}) },
+        })),
+      };
+      expect(diffCollaborationGraph(before, after)).toEqual([
+        { kind: "node", id: "first", fields: { "data.label": "新标题" } },
+      ]);
+      const positions = new Set([...before.nodes, ...after.nodes].map((node) => node.position));
+      expect(serializePosition.mock.calls.some(([value]) => positions.has(value))).toBe(false);
+    } finally {
+      serializePosition.mockRestore();
+    }
+  });
+
   test("大整数回放按相邻版本连续应用，忽略重复与其他代数的事件", () => {
     const initial = graph();
     const epoch = "9007199254740993";
@@ -291,6 +448,163 @@ describe("画布协作增量", () => {
     } finally {
       await view.unmount();
       get.mockRestore();
+      dom.restore();
+    }
+  });
+
+  test("写入回执挂起时仍然应用远端回放", async () => {
+    const dom = await installDom();
+    const initial = graph();
+    let current = initial;
+    const started = Promise.withResolvers<CollaborationBatch>();
+    const receipt = Promise.withResolvers<CollaborationResult>();
+    const post = spyOn(service, "post").mockImplementation((_path, body) => {
+      started.resolve(body as CollaborationBatch);
+      return receipt.promise as ReturnType<typeof service.post>;
+    });
+    const get = spyOn(service, "get").mockResolvedValue({
+      epoch: 1,
+      role: "owner",
+      revision: 9,
+      cursor: 9,
+      events: [
+        {
+          epoch: 1,
+          revision: 9,
+          changes: [{ kind: "node", id: "second", fields: { position: { x: 25, y: 30 } } }],
+        },
+      ],
+    });
+    const snapshot = {
+      epoch: 1,
+      role: "owner" as const,
+      canvas: {
+        id: "held-write",
+        title: "协作",
+        description: null,
+        version: 8,
+        graph: initial,
+        createdAt: "",
+        updatedAt: "",
+      },
+    };
+    let flush: ReturnType<typeof useCanvasCollaboration>["graph"]["flush"] | undefined;
+    function Workspace() {
+      const { graph: adapter } = useCanvasCollaboration(snapshot);
+      useEffect(() => {
+        flush = adapter.flush;
+      }, [adapter.flush]);
+      const { connect } = adapter;
+      useEffect(
+        () => connect({ read: () => current, render: (next) => (current = next) }),
+        [connect],
+      );
+      return null;
+    }
+    const view = await dom.mount(<Workspace />);
+    try {
+      current = applyCollaborationChanges(initial, [
+        { kind: "node", id: "first", fields: { "data.label": "本地" } },
+      ]);
+      const saving = flush!();
+      const batch = await started.promise;
+      await dom.act(async () => {
+        dispatchCanvasRoomMessage({
+          type: "canvas.collaboration",
+          channel: "canvas-collaboration:held-write",
+          data: { canvasId: "held-write", epoch: 1, revision: 9 },
+        });
+      });
+      expect(current.nodes[1].position).toEqual({ x: 25, y: 30 });
+      expect(current.nodes[0].data.label).toBe("本地");
+      await dom.act(async () => {
+        receipt.resolve({ epoch: 1, revision: 10, opId: batch.opId, changes: batch.changes });
+        expect(await saving).toBe(true);
+      });
+      expect(get).toHaveBeenCalledTimes(1);
+    } finally {
+      await view.unmount();
+      post.mockRestore();
+      get.mockRestore();
+      dom.restore();
+    }
+  });
+
+  test.each([false, true])("生成等待实际依赖（存在连线 %s）", async (dependent) => {
+    const dom = await installDom();
+    const initial = graph();
+    initial.nodes[0].data = { kind: "script", label: "上游正文", text: "原稿" };
+    if (dependent) initial.edges = [{ id: "incoming", source: "first", target: "second" }];
+    let current = initial;
+    const upstream = Promise.withResolvers<CollaborationBatch>();
+    const receipt = Promise.withResolvers<CollaborationResult>();
+    const commits: string[] = [];
+    const post = spyOn(service, "post").mockImplementation((_path, payload) => {
+      const batch = payload as CollaborationBatch;
+      commits.push(batch.changes[0].id);
+      if (batch.changes[0].id === "first") {
+        upstream.resolve(batch);
+        return receipt.promise as ReturnType<typeof service.post>;
+      }
+      return Promise.resolve({
+        epoch: 1,
+        revision: dependent ? 10 : 9,
+        opId: batch.opId,
+        changes: batch.changes,
+      });
+    });
+    const snapshot = {
+      epoch: 1,
+      role: "owner" as const,
+      canvas: {
+        id: "generation-wait",
+        title: "协作",
+        description: null,
+        version: 8,
+        graph: initial,
+        createdAt: "",
+        updatedAt: "",
+      },
+    };
+    let collaboration: ReturnType<typeof useCanvasCollaboration>;
+    function Workspace() {
+      const value = useCanvasCollaboration(snapshot);
+      useEffect(() => {
+        collaboration = value;
+      }, [value]);
+      const { connect } = value.graph;
+      useEffect(
+        () => connect({ read: () => current, render: (next) => (current = next) }),
+        [connect],
+      );
+      return null;
+    }
+    const view = await dom.mount(<Workspace />);
+    try {
+      await dom.act(async () => {
+        current = applyCollaborationChanges(initial, [
+          { kind: "node", id: "first", fields: { "data.text": "本地新稿" } },
+        ]);
+        const saving = collaboration.graph.flush();
+        const batch = await upstream.promise;
+        const generating = collaboration.confirmGeneration("second", "test", {
+          prompt: "确认输入",
+        });
+        await Bun.sleep(25);
+        const beforeReceipt = commits.slice();
+        receipt.resolve({
+          epoch: 1,
+          revision: dependent ? 9 : 10,
+          opId: batch.opId,
+          changes: batch.changes,
+        });
+        await saving;
+        expect(await generating).toBe(dependent ? 10 : 9);
+        expect(beforeReceipt).toEqual(dependent ? ["first"] : ["first", "second"]);
+      });
+    } finally {
+      await view.unmount();
+      post.mockRestore();
       dom.restore();
     }
   });
@@ -636,15 +950,25 @@ describe("画布协作增量", () => {
   });
 
   test.each([
-    ["提交未确认期间收到的版本通知在同一轮内补取", false, false],
-    ["生成使用输入确认的版本，即使同一轮补取了更晚的节点改动", true, false],
-    ["编辑成员连续应用无可见改动和后续节点补丁，无需快照", false, true],
-  ] as const)("%s", async (_label, generation, hiddenRevision) => {
+    ["提交未确认期间收到的版本通知在同一轮内补取", false, false, false, "ok"],
+    ["生成使用输入确认的版本，即使同一轮补取了更晚的节点位置", true, false, false, "ok"],
+    ["编辑成员连续应用无可见改动和后续节点补丁，无需快照", false, true, false, "ok"],
+    ["生成确认期间目标提示词发生变化时取消提交", true, false, true, "ok"],
+    ["生成确认回执丢失后用完全相同的批次重试", true, false, false, "lost"],
+    ["已提交的生成确认在较早的回放结束后继续追赶", true, false, false, "stale"],
+  ] as const)("%s", async (_label, generation, hiddenRevision, changedInput, receiptMode) => {
+    const lostReceipt = receiptMode === "lost";
+    const staleReplay = receiptMode === "stale";
     const dom = await installDom();
     const start = graph();
     let current = start;
+    const confirmationBatches: CollaborationBatch[] = [];
     const { promise: entered, resolve: startCommit } = Promise.withResolvers<CollaborationBatch>();
-    const { promise: receipt, resolve: accept } = Promise.withResolvers<CollaborationResult>();
+    const {
+      promise: receipt,
+      resolve: accept,
+      reject,
+    } = Promise.withResolvers<CollaborationResult>();
     const post = spyOn(service, "post").mockImplementation((_path, batch) => {
       const submitted = batch as CollaborationBatch;
       if (generation && !submitted.changes[0].fields?.["data.generationInput"]) {
@@ -655,26 +979,60 @@ describe("画布协作增量", () => {
           changes: submitted.changes,
         }) as ReturnType<typeof service.post>;
       }
+      if (generation) {
+        confirmationBatches.push(submitted);
+        if (confirmationBatches.length > 1) {
+          return Promise.resolve({
+            epoch: 1,
+            revision: localRevision,
+            opId: submitted.opId,
+            changes: submitted.changes,
+          }) as ReturnType<typeof service.post>;
+        }
+      }
       startCommit(submitted);
       return receipt as ReturnType<typeof service.post>;
     });
-    const localRevision = generation ? 10 : 9;
+    const localRevision = staleReplay ? 11 : generation ? 10 : 9;
     const remoteRevision = localRevision + (hiddenRevision ? 2 : 1);
     const role = hiddenRevision ? "editor" : "owner";
-    const get = spyOn(service, "get").mockResolvedValue({
-      epoch: 1,
-      role,
-      revision: remoteRevision,
-      cursor: remoteRevision,
-      events: [
-        ...(hiddenRevision ? [{ epoch: 1, revision: localRevision + 1 }] : []),
-        {
+    const earlierReplay = Promise.withResolvers<void>();
+    const finishEarlierReplay = Promise.withResolvers<void>();
+    const get = spyOn(service, "get").mockImplementation(
+      async <T,>(_path: string, params?: unknown) => {
+        const { opId, changes } = await entered;
+        const after = Number((params as { after: number }).after);
+        if (staleReplay && get.mock.calls.length === 1) {
+          earlierReplay.resolve();
+          await finishEarlierReplay.promise;
+          return passResponse<T>({ epoch: 1, role, revision: 9, cursor: 9, events: [] });
+        }
+        return passResponse<T>({
           epoch: 1,
+          role,
           revision: remoteRevision,
-          changes: [{ kind: "node", id: "first", fields: { position: { x: 14, y: 20 } } }],
-        },
-      ],
-    });
+          cursor: remoteRevision,
+          events: [
+            ...(staleReplay ? [{ epoch: 1, revision: 10, changes: [] }] : []),
+            { epoch: 1, revision: localRevision, opId, changes },
+            ...(hiddenRevision ? [{ epoch: 1, revision: localRevision + 1 }] : []),
+            {
+              epoch: 1,
+              revision: remoteRevision,
+              changes: [
+                {
+                  kind: "node",
+                  id: "first",
+                  fields: changedInput
+                    ? { position: { x: 14, y: 20 }, "data.prompt": "远端新稿" }
+                    : { position: { x: 14, y: 20 } },
+                },
+              ],
+            },
+          ].filter((event) => event.revision > after),
+        });
+      },
+    );
     let editor: ReturnType<typeof useCanvasCollaboration>["graph"] | undefined;
     let confirmGeneration:
       | ReturnType<typeof useCanvasCollaboration>["confirmGeneration"]
@@ -722,22 +1080,37 @@ describe("画布协作增量", () => {
           ? confirmGeneration?.("first", "test", { prompt: "确认的提示词" })
           : editor?.flush();
         const batch = await entered;
-        dispatchCanvasRoomMessage({
-          type: "canvas.collaboration",
-          channel: "canvas-collaboration:c1",
-          data: { canvasId: "c1", epoch: 1, revision: remoteRevision },
-        });
-        accept({
-          epoch: 1,
-          revision: localRevision,
-          opId: batch.opId,
-          changes: batch.changes,
-        });
-        expect(await flushed).toBe(generation ? 10 : true);
+        if (lostReceipt) reject(new Error("服务器已提交，但响应丢失"));
+        else {
+          dispatchCanvasRoomMessage({
+            type: "canvas.collaboration",
+            channel: "canvas-collaboration:c1",
+            data: {
+              canvasId: "c1",
+              epoch: 1,
+              revision: staleReplay ? undefined : remoteRevision,
+            },
+          });
+          if (staleReplay) await earlierReplay.promise;
+          accept({
+            epoch: 1,
+            revision: localRevision,
+            opId: batch.opId,
+            changes: batch.changes,
+          });
+          if (staleReplay) finishEarlierReplay.resolve();
+        }
+        expect(await flushed).toBe(changedInput ? null : generation ? localRevision : true);
       });
-      expect(get).toHaveBeenCalledTimes(1);
+      if (lostReceipt) {
+        expect(confirmationBatches).toHaveLength(2);
+        expect(confirmationBatches[0]?.opId).toBeTruthy();
+        expect(confirmationBatches[1]).toEqual(confirmationBatches[0]);
+      }
+      expect(get).toHaveBeenCalledTimes(staleReplay ? 2 : 1);
       expect(current.nodes[0].position).toEqual({ x: 14, y: 20 });
       expect(current.nodes[0].data.label).toBe("编辑中");
+      if (changedInput) expect(current.nodes[0].data.prompt).toBe("远端新稿");
     } finally {
       await view.unmount();
       post.mockRestore();
@@ -1017,8 +1390,15 @@ describe("画布协作增量", () => {
       const draft = { kind: "node" as const, id: "first", fields: { "data.label": "待恢复" } };
       stored.capture(initial, applyCollaborationChanges(initial, [draft]));
       const submitted = stored.next()!;
-      stored.confirmGeneration("first", "test", { prompt: "已失去权限的生成输入" });
       stored.store(key);
+      const persisted = JSON.parse(sessionStorage.getItem(key)!);
+      persisted.pending.push({
+        batch: stored.createGenerationBatch("first", "test", { prompt: "已失去权限的生成输入" }),
+        createdAt: Date.now(),
+        dependencies: [],
+        sent: false,
+      });
+      sessionStorage.setItem(key, JSON.stringify(persisted));
       const replay = Promise.withResolvers<unknown>();
       const get = spyOn(service, "get").mockReturnValue(replay.promise);
       const post = spyOn(service, "post").mockImplementation((_path, body) => {

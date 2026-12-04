@@ -20,6 +20,9 @@ export type NodeExtensions = {
   /** 协作编辑保留输入开始时的字段版本。 */
   beginTextEdit?: CanvasGraphAdapter["beginTextEdit"];
   beginSceneEdit?: CanvasGraphAdapter["beginSceneEdit"];
+  sceneEditing?: CanvasGraphAdapter["sceneEditing"];
+  openTextEditor?: (id: string, data: CanvasNodeData, editable: boolean) => void;
+  promptEditing?: CanvasGraphAdapter["promptEditing"];
   /**
    * 只读预览（另一标签页正拿着编辑锁）：功能区、生成面板、各种就地编辑一律不摆。
    * 节点由 xyflow 的 nodeTypes 渲染，页面没法把 props 逐个递进去，所以经这里下发。

@@ -105,7 +105,7 @@ func (r *AgentRepository) SettleModelCall(ctx context.Context, in SettleCallInpu
 			return tx.First(&out, in.CallID).Error // 已经结算过：原样返回，不再扣费
 		}
 		// 2. 锁账户并算实扣额；加锁让同一用户的并发结算排队，不丢更新
-		charged, err := chargeCredits(tx, in)
+		charged, err := chargeCredits(tx, in, &out)
 		if err != nil {
 			return err
 		}
@@ -128,7 +128,7 @@ func (r *AgentRepository) SettleModelCall(ctx context.Context, in SettleCallInpu
 }
 
 // chargeCredits 锁住账户，按可用积分封顶扣费并写成对流水，返回实扣额。
-func chargeCredits(tx *gorm.DB, in SettleCallInput) (int, error) {
+func chargeCredits(tx *gorm.DB, in SettleCallInput, call *model.AgentModelCall) (int, error) {
 	if in.Credits <= 0 {
 		return 0, nil
 	}
@@ -146,6 +146,9 @@ func chargeCredits(tx *gorm.DB, in SettleCallInput) (int, error) {
 	}
 	for _, typ := range []string{model.LedgerFreeze, model.LedgerSettle} {
 		row := &model.CreditLedger{UserID: in.UserID, AgentCallID: &in.CallID, Type: typ, Amount: charged}
+		if typ == model.LedgerSettle && call.CanvasID != 0 {
+			row.CanvasID, row.UsageKind, row.UsageModelKey = &call.CanvasID, model.KindText, call.ModelKey
+		}
 		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(row)
 		if res.Error != nil {
 			return 0, res.Error

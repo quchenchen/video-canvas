@@ -14,7 +14,7 @@ import (
 // 审批预估等内部 Detail 调用不表示模型看过详情，不能获得写入资格。
 func (s *AgentCanvasService) ReadDetail(ctx context.Context, run *model.AgentRun, ids []string) (*canvasgraph.DetailResult, error) {
 	// 1. 先完成读取和校验；任何节点不存在或超限时，不记录这次读取
-	detail, err := s.Detail(ctx, run, ids)
+	detail, revision, err := s.detailAtRevision(ctx, run, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -23,17 +23,17 @@ func (s *AgentCanvasService) ReadDetail(ctx context.Context, run *model.AgentRun
 	for _, n := range detail.Nodes {
 		readIDs = append(readIDs, n.ID)
 	}
-	if err := s.repo.RecordCanvasReads(ctx, canvasReadRows(run, readIDs)); err != nil {
+	if err := s.repo.RecordCanvasReads(ctx, canvasReadRows(run, readIDs, revision)); err != nil {
 		return nil, fmt.Errorf("记录画布节点已读失败：%w", err)
 	}
 	return detail, nil
 }
 
 // canvasReadRows 把节点 id 绑定到完整运行作用域，防止跨用户、画布、会话或运行复用已读资格。
-func canvasReadRows(run *model.AgentRun, ids []string) []model.AgentCanvasRead {
+func canvasReadRows(run *model.AgentRun, ids []string, revision uint64) []model.AgentCanvasRead {
 	rows := make([]model.AgentCanvasRead, 0, len(ids))
 	for _, id := range ids {
-		rows = append(rows, model.AgentCanvasRead{UserID: run.UserID, CanvasID: run.CanvasID, SessionID: run.SessionID, RunID: run.ID, NodeID: id})
+		rows = append(rows, model.AgentCanvasRead{UserID: run.UserID, CanvasID: run.CanvasID, SessionID: run.SessionID, RunID: run.ID, NodeID: id, ReadRevision: revision})
 	}
 	return rows
 }

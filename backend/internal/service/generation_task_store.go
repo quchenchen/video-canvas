@@ -202,15 +202,19 @@ func (s *GenerationTaskService) MarkPolled(ctx context.Context, t *model.Generat
 	return true, nil
 }
 
-// MarkFinalizing 把已成功的上游任务转入产物转存阶段。
-func (s *GenerationTaskService) MarkFinalizing(ctx context.Context, t *model.GenerationTask) (bool, error) {
-	updated, applied, err := s.transit(ctx, t.ID, []string{model.TaskQueued, model.TaskRunning}, map[string]any{
+// MarkFinalizing 把已成功的上游任务转入产物转存阶段；outputs 非空时一并写进 provider_result（见 provider.TaskStore）。
+func (s *GenerationTaskService) MarkFinalizing(ctx context.Context, t *model.GenerationTask, outputs json.RawMessage) (bool, error) {
+	fields := map[string]any{
 		"status":        model.TaskFinalizing,
 		"progress":      100,
 		"poll_attempts": 0,
 		"next_poll_at":  s.now(),
 		"lease_until":   nil,
-	}, true)
+	}
+	if len(outputs) > 0 {
+		fields["provider_result"] = datatypes.JSON(outputs)
+	}
+	updated, applied, err := s.transit(ctx, t.ID, []string{model.TaskQueued, model.TaskRunning}, fields, true)
 	if err != nil || !applied {
 		return false, err
 	}
@@ -544,7 +548,10 @@ func settleLedger(ctx context.Context, tx repository.GenerationTaskTx, t *model.
 	frozen, charge := t.Credits, chargeOf(t, target)
 	entries := []model.CreditLedger{}
 	if charge > 0 || target == model.TaskSucceeded {
-		entries = append(entries, model.CreditLedger{UserID: t.UserID, TaskID: model.TaskIDPtr(t.ID), Type: model.LedgerSettle, Amount: charge})
+		entries = append(entries, model.CreditLedger{
+			UserID: t.UserID, TaskID: model.TaskIDPtr(t.ID), Type: model.LedgerSettle, Amount: charge,
+			CanvasID: t.CanvasProjectID, UsageKind: t.Kind, UsageModelKey: t.ModelKey,
+		})
 	}
 	if refund := frozen - charge; refund > 0 || (target != model.TaskSucceeded && charge == 0) {
 		entries = append(entries, model.CreditLedger{UserID: t.UserID, TaskID: model.TaskIDPtr(t.ID), Type: model.LedgerRefund, Amount: refund})

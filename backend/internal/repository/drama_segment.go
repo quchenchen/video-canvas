@@ -155,6 +155,23 @@ func (r *DramaRepository) bumpSegmentVersion(ctx context.Context, userID, episod
 	return nil
 }
 
+// AudioSegmentReferences 返回本人未软删短剧当前片段中可能含音频节点引用的 Prompt / Adaptations。
+// 连接项目、分集、画布并逐表限制 user_id 与 deleted_at；任务快照和软删的父子记录都不参与。
+func (r *DramaRepository) AudioSegmentReferences(ctx context.Context, userID uint64) ([]model.DramaSegmentReferenceRow, error) {
+	rows := make([]model.DramaSegmentReferenceRow, 0)
+	err := r.db.WithContext(ctx).Table("drama_segments AS s").
+		Select("d.canvas_project_id AS canvas_id, c.title AS canvas_title, "+
+			"e.no AS episode_no, s.id AS segment_id, s.seq + 1 AS segment_no, s.prompt, s.adaptations").
+		Joins("JOIN drama_episodes e ON e.id = s.episode_id").
+		Joins("JOIN drama_projects d ON d.id = e.drama_id").
+		Joins("JOIN canvas_projects c ON c.id = d.canvas_project_id").
+		Where("s.user_id = ? AND e.user_id = ? AND d.user_id = ? AND c.user_id = ?", userID, userID, userID, userID).
+		Where("s.deleted_at IS NULL AND e.deleted_at IS NULL AND d.deleted_at IS NULL AND c.deleted_at IS NULL").
+		Where("(strpos(s.prompt, '@[') > 0 OR strpos(s.adaptations::text, '@[') > 0)").
+		Order("c.id ASC, e.no ASC, s.seq ASC, s.id ASC").Scan(&rows).Error
+	return rows, err
+}
+
 // sameChosenTask 比较可空采用ID，提示词、首帧等编辑不影响既有成片。
 func sameChosenTask(a, b *uint64) bool {
 	if a == nil || b == nil {

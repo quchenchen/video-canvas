@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 
-import type { ActivityDto } from "@/api/me/type";
+import type { ActivityDto, ActivityPeriod, ActivityPeriodDto } from "@/api/me/type";
 import { ActivityHeatmap } from "@/components/profile/activity-heatmap";
+
+import { installDom } from "../../helpers/dom";
 
 const DATA: ActivityDto = {
   tz: "Asia/Shanghai",
@@ -23,6 +25,76 @@ const html = (data: ActivityDto, year: number | null = null) =>
       <ActivityHeatmap data={data} year={year} />
     </MemoryRouter>,
   );
+
+const periodHtml = (period: ActivityPeriod, buckets: ActivityPeriodDto["buckets"]) =>
+  renderToStaticMarkup(
+    <MemoryRouter>
+      <ActivityHeatmap
+        data={{
+          tz: "Asia/Shanghai",
+          start: buckets[0].start,
+          end: buckets.at(-1)!.end,
+          as_of: buckets.at(-1)!.end,
+          years: [2026],
+          total_credits: buckets.reduce((sum, bucket) => sum + bucket.credits, 0),
+          buckets,
+        }}
+        period={period}
+        selectedBucket={0}
+        onSelect={() => undefined}
+      />
+    </MemoryRouter>,
+  );
+
+const emptyCounts = { count: 0, image: 0, video: 0, text: 0, audio: 0 };
+
+test("跨日刷新后键盘仍操作实际聚焦的格子", async () => {
+  const dom = await installDom();
+  const container = dom.win.document.createElement("div");
+  dom.win.document.body.append(container);
+  const root = dom.createRoot(container);
+  const selection: number[] = [];
+  const render = (day: string) => {
+    const midnight = `${day}T00:00:00+08:00`;
+    const nextHour = `${day}T01:00:00+08:00`;
+    const twoHours = `${day}T02:00:00+08:00`;
+    root.render(
+      <MemoryRouter>
+        <ActivityHeatmap
+          period="today"
+          data={{
+            tz: "Asia/Shanghai",
+            start: midnight,
+            end: twoHours,
+            as_of: twoHours,
+            years: [2026],
+            total_credits: 0,
+            buckets: [
+              { ...emptyCounts, start: midnight, end: nextHour, credits: 0 },
+              { ...emptyCounts, start: nextHour, end: twoHours, credits: 0 },
+            ],
+          }}
+          selectedBucket={null}
+          onSelect={(index) => selection.push(index)}
+        />
+      </MemoryRouter>,
+    );
+  };
+  try {
+    await dom.act(() => render("2026-10-09"));
+    const first = container.querySelector<SVGElement>('[role="gridcell"]')!;
+    await dom.act(() => first.focus());
+    await dom.act(() => render("2026-10-10"));
+    expect(dom.win.document.activeElement === first).toBe(true);
+    await dom.act(() => {
+      first.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(selection).toEqual([0]);
+  } finally {
+    await dom.act(() => root.unmount());
+    dom.restore();
+  }
+});
 
 describe("热力图组件", () => {
   test("是 ARIA grid，7 行，每格 aria-label 与 tooltip 文案一致", () => {
@@ -70,5 +142,54 @@ describe("热力图组件", () => {
   test("没有任何生成时提示去画布里试试", () => {
     const out = html({ ...DATA, total: 0, days: [] }).replace(/<[^>]+>/g, "");
     expect(out).toContain("还没有生成记录，去画布里试试");
+  });
+
+  test("小时热力图显示零次生成格子的已结算积分和选中状态", () => {
+    const start = "2026-10-09T00:00:00+08:00";
+    const end = "2026-10-09T01:00:00+08:00";
+    const out = periodHtml("today", [{ start, end, ...emptyCounts, credits: 470 }]);
+    expect(out).toContain('aria-rowcount="1"');
+    expect(out).toContain('aria-selected="true"');
+    expect(out).toContain("00:00 至 01:00 · 无生成，已结算 470 积分");
+    expect(out).not.toContain('aria-haspopup="dialog"');
+  });
+
+  test("近 30 天按本地日期渲染 31 格，首尾提示实际时间", () => {
+    const day = (index: number) =>
+      new Date(Date.UTC(2026, 10, 2 + index)).toISOString().slice(0, 10);
+    const buckets = Array.from({ length: 31 }, (_, index) => ({
+      ...emptyCounts,
+      start: `${day(index)}T${index === 0 ? "18:30" : "00:00"}:00+08:00`,
+      end: index === 30 ? `${day(index)}T18:30:00+08:00` : `${day(index + 1)}T00:00:00+08:00`,
+      credits: 10,
+    }));
+    const out = periodHtml("30d", buckets);
+    expect(out).toContain('aria-rowcount="7"');
+    expect(out.match(/role="gridcell"/g)).toHaveLength(31);
+    expect(out).toContain("2026年11月2日 18:30 至 24:00");
+    expect(out).toContain("2026年12月2日 00:00 至 18:30");
+  });
+
+  test("回拨日重复小时显示各自的 UTC 偏移与积分", () => {
+    const first = "2026-11-01T01:00:00-04:00";
+    const second = "2026-11-01T01:00:00-05:00";
+    const out = periodHtml("today", [
+      { ...emptyCounts, start: first, end: second, credits: 10 },
+      { ...emptyCounts, start: second, end: "2026-11-01T02:00:00-05:00", credits: 20 },
+    ]);
+    expect(out).toContain("01:00 (-04:00) 至 01:00 (-05:00) · 无生成，已结算 10 积分");
+    expect(out).toContain("01:00 (-05:00) 至 02:00 (-05:00) · 无生成，已结算 20 积分");
+  });
+
+  test("近 30 天首格在午夜后第一分钟仍显示实际起点", () => {
+    const out = periodHtml("30d", [
+      {
+        ...emptyCounts,
+        start: "2026-11-02T00:00:30+08:00",
+        end: "2026-11-03T00:00:00+08:00",
+        credits: 10,
+      },
+    ]);
+    expect(out).toContain("2026年11月2日 00:00:30 至 24:00");
   });
 });

@@ -142,6 +142,34 @@ func (h *MeHandler) Activity(c *gin.Context) {
 	response.OK(c, v)
 }
 
+// PeriodSummary 返回登录用户所选周期的活跃度与结算积分。
+func (h *MeHandler) PeriodSummary(c *gin.Context) {
+	var req model.MePeriodReq
+	if !BindQuery(c, &req) {
+		return
+	}
+	view, err := h.svc.PeriodSummary(c.Request.Context(), currentUserID(c), &req)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, view)
+}
+
+// PeriodUsage 返回登录用户所选周期或时间桶的积分明细。
+func (h *MeHandler) PeriodUsage(c *gin.Context) {
+	var req model.MePeriodUsageReq
+	if !BindQuery(c, &req) {
+		return
+	}
+	view, err := h.svc.PeriodUsage(c.Request.Context(), currentUserID(c), &req)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, view)
+}
+
 // Ledger 返回积分流水（GET /me/credits/ledger?type=&page=&page_size=）。
 func (h *MeHandler) Ledger(c *gin.Context) {
 	var req model.MeLedgerReq

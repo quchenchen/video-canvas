@@ -95,6 +95,9 @@ export function CanvasWorkbench({
       <CanvasActionButton key={action.id} action={action} side="bottom" />
     ));
   const utilityActions = renderActions("utility");
+  const { mode, role, ended, creatingCanvas } = session.state;
+  const collaborationRole =
+    mode === "collaboration-editor" && (role === "owner" || role === "editor") ? role : undefined;
   const resolvedShortcuts: CanvasShortcutDialogState | undefined = shortcuts
     ? { ...shortcuts, scope: canEdit ? "editor" : "viewer", canGenerate }
     : undefined;
@@ -102,11 +105,11 @@ export function CanvasWorkbench({
     <div className="contents" data-canvas-workbench={session.state.mode}>
       <div
         data-slot="canvas-workbench-top"
-        className="pointer-events-none absolute inset-x-3 top-3 z-10 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2"
+        className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-wrap items-start gap-2"
       >
         <ChromeZone
           position="top-left"
-          className="@container pointer-events-none static w-full min-w-0"
+          className="@container pointer-events-none static min-w-0 flex-[1_1_8rem]"
         >
           <CanvasHeader
             {...header}
@@ -116,9 +119,19 @@ export function CanvasWorkbench({
             {renderActions("header")}
           </CanvasHeader>
         </ChromeZone>
-        <ChromeZone position="top-right" className="static">
+        <ChromeZone
+          position="top-right"
+          className="static ml-auto min-w-0 max-w-full flex-wrap justify-end"
+        >
           <CanvasAccountToolbar
             showCredits={canGenerate}
+            usageCanvasId={
+              !ended && !creatingCanvas && (role === "owner" || collaborationRole)
+                ? (session.collaboration?.canvasId ?? editor?.canvasId)
+                : undefined
+            }
+            usageRoom={session.collaboration?.canvasId}
+            usageCollaborationRole={collaborationRole}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenShortcuts={onOpenShortcuts}
           />

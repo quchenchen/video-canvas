@@ -42,17 +42,61 @@ func (Asset) TableName() string { return "assets" }
 
 // AssetView 返回给前端的素材信息，URL 由存储实现生成（可能是带过期时间的签名地址）。
 type AssetView struct {
-	ID           uint64 `json:"id"`            // 素材 ID
-	Kind         string `json:"kind"`          // image / video / audio
-	URL          string `json:"url"`           // 访问地址
-	MimeType     string `json:"mime_type"`     // MIME 类型
-	ByteSize     int64  `json:"byte_size"`     // 文件大小（字节）
-	Width        int    `json:"width"`         // 宽度（像素）
-	Height       int    `json:"height"`        // 高度（像素）
-	DurationMs   int64  `json:"duration_ms"`   // 时长（毫秒）
-	FileName     string `json:"file_name"`     // 原始文件名
-	ThumbnailURL string `json:"thumbnail_url"` // 缩略图地址；官方音色有，普通素材为空
-	VoiceAge     string `json:"voice_age"`     // 公开音色的年龄段：child / teen / young / middle / older
-	VoiceGender  string `json:"voice_gender"`  // 公开音色的性别：male / female
-	VoiceLang    string `json:"voice_lang"`    // 公开音色的语言：zh / en
+	ID           uint64 `json:"id"`               // 素材 ID
+	Kind         string `json:"kind"`             // image / video / audio
+	Source       string `json:"source,omitempty"` // upload / generated / official
+	URL          string `json:"url"`              // 访问地址
+	MimeType     string `json:"mime_type"`        // MIME 类型
+	ByteSize     int64  `json:"byte_size"`        // 文件大小（字节）
+	Width        int    `json:"width"`            // 宽度（像素）
+	Height       int    `json:"height"`           // 高度（像素）
+	DurationMs   int64  `json:"duration_ms"`      // 时长（毫秒）
+	FileName     string `json:"file_name"`        // 原始文件名
+	ThumbnailURL string `json:"thumbnail_url"`    // 缩略图地址；官方音色有，普通素材为空
+	VoiceAge     string `json:"voice_age"`        // 公开音色的年龄段：child / teen / young / middle / older
+	VoiceGender  string `json:"voice_gender"`     // 公开音色的性别：male / female
+	VoiceLang    string `json:"voice_lang"`       // 公开音色的语言：zh / en
+}
+
+// AssetReferenceListView 是素材当前被画布和短剧片段使用的全部位置。
+type AssetReferenceListView struct {
+	Items             []AssetReferenceView `json:"items"`
+	ConfirmationToken string               `json:"confirmation_token"`
+}
+
+// AssetReferenceView 描述一处当前画布数据或短剧片段中的音频素材引用。
+type AssetReferenceView struct {
+	AssetID      uint64 `json:"asset_id"`
+	Type         string `json:"type"` // character_voice / audio_node / audio_parameter / timeline_audio / drama_segment_audio
+	CanvasID     string `json:"canvas_id"`
+	CanvasTitle  string `json:"canvas_title"`
+	NodeID       string `json:"node_id"`
+	NodeName     string `json:"node_name"`
+	EpisodeNo    int    `json:"episode_no,omitempty"`
+	SegmentID    string `json:"segment_id,omitempty"`
+	SegmentNo    int    `json:"segment_no,omitempty"`
+	ShotNo       int    `json:"shot_no,omitempty"`
+	PromptSource string `json:"prompt_source,omitempty"` // segment_prompt / segment_adaptation
+	PromptFormat string `json:"prompt_format,omitempty"` // h3 / generic
+}
+
+// DramaSegmentReferenceRow 是本人短剧当前片段与适配稿的引用扫描输入，不包含生成任务快照。
+type DramaSegmentReferenceRow struct {
+	CanvasID    uint64
+	CanvasTitle string
+	EpisodeNo   int
+	SegmentID   uint64
+	SegmentNo   int
+	Prompt      string
+	Adaptations []byte
+}
+
+// AssetAudioAvailabilityReq 批量查询当前用户能否读取的音色。
+type AssetAudioAvailabilityReq struct {
+	AssetIDs []uint64 `json:"asset_ids" binding:"omitempty,max=200,dive,min=1" label:"素材 ID 列表"`
+}
+
+// AssetAudioAvailabilityView 只返回不可用的素材 ID，不透露素材是否存在或归属。
+type AssetAudioAvailabilityView struct {
+	UnavailableIDs []uint64 `json:"unavailable_ids"`
 }

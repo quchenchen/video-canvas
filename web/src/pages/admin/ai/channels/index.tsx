@@ -14,6 +14,7 @@ import {
   EmptyStateTitle,
 } from "@/components/admin-ui/empty-state";
 import { Notice } from "@/components/admin-ui/notice";
+import { PageHeader, PageHeaderActions, PageHeaderTitle } from "@/components/admin-ui/page-header";
 import { ReasonTooltip } from "@/components/admin-ui/reason-tooltip";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,6 +35,7 @@ import { useAdminOnboarding } from "../../onboarding/context";
 import { channelGuide } from "../../onboarding/steps";
 import { useAdminCatalogOptions } from "../../use-admin";
 import { ChannelHeader } from "./channel-header";
+import { FilingBatchDiagnostics } from "./filing-batch-diagnostics";
 import { SUPER_ONLY, ChannelList } from "./channel-list";
 import { openChannelDialog } from "./channel-dialog";
 import { openPullModelsDialog } from "./pull-models-dialog";
@@ -272,7 +274,12 @@ export default function ChannelsPage() {
 
   return (
     <DataPage>
-      <h1 className="sr-only">模型渠道</h1>
+      <PageHeader className="shrink-0 items-center">
+        <PageHeaderTitle>模型渠道</PageHeaderTitle>
+        <PageHeaderActions>
+          <FilingBatchDiagnostics channels={channels} />
+        </PageHeaderActions>
+      </PageHeader>
       <div className="grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[250px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
         <ChannelList
           channels={channels}

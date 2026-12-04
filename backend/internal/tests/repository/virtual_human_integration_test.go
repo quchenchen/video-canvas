@@ -3,7 +3,9 @@ package repository_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/datatypes"
 
@@ -11,10 +13,40 @@ import (
 	"video-canvas/internal/repository"
 )
 
+func TestVirtualHumanRepo_FilingRevisionProtectsPendingSubmission(t *testing.T) {
+	db := isolatedDB(t, &model.VirtualHuman{}, &model.VirtualHumanImage{}, &model.VirtualHumanImageFiling{})
+	repo := repository.NewVirtualHumanRepository(db)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	human := &model.VirtualHuman{UserID: 1, Name: "测试"}
+	image := &model.VirtualHumanImage{
+		UserID: 1, AssetID: 11, ChannelKey: "ark", Status: model.FilingFailed,
+		FilingWork: model.FilingWork{FilingDetails: model.FilingDetails{FilingPhase: model.FilingSubmissionFailed, FilingRequestID: "old-request"}},
+	}
+	if err := repo.CreateHumanWithImage(ctx, human, image); err != nil {
+		t.Fatal(err)
+	}
+	stale := *image
+	image.FilingPhase, image.Status, image.FilingNextAt, image.FilingRequestID = model.FilingQueued, model.FilingPending, &now, ""
+	if saved, err := repo.SaveFiling(ctx, image, true); err != nil || !saved {
+		t.Fatalf("重新提交应保存任务: %v, %v", saved, err)
+	}
+	if saved, err := repo.SaveFiling(ctx, &stale, false); err != nil || saved {
+		t.Fatalf("旧版本不应覆盖待提交任务: %v, %v", saved, err)
+	}
+	if err := repo.DeleteHuman(ctx, 1, human.ID, []model.VirtualHumanImage{stale}); !errors.Is(err, repository.ErrFilingChanged) {
+		t.Fatalf("删除不得丢弃刚重新排队的任务: %v", err)
+	}
+	due, err := repo.DueFilings(ctx, now.Add(time.Second), 1)
+	if err != nil || len(due) != 1 || due[0].FilingRevision != 1 || !strings.Contains(string(due[0].FilingHistory), "old-request") {
+		t.Fatalf("应保留待提交任务和上次诊断: %+v, %v", due, err)
+	}
+}
+
 // 本文件测试真人库仓储：图片的唯一约束、真人删除连带图片，以及按素材找出用到它的角色卡画布（jsonpath 粗筛）。
 
 func TestVirtualHumanRepo_CreateDeleteAndDuplicate(t *testing.T) {
-	db := isolatedDB(t, &model.VirtualHuman{}, &model.VirtualHumanImage{})
+	db := isolatedDB(t, &model.VirtualHuman{}, &model.VirtualHumanImage{}, &model.VirtualHumanImageFiling{})
 	repo := repository.NewVirtualHumanRepository(db)
 	ctx := context.Background()
 
@@ -55,10 +87,13 @@ func TestVirtualHumanRepo_CreateDeleteAndDuplicate(t *testing.T) {
 	}
 
 	// 删除真人连带删掉它的图片
-	if err := repo.DeleteHuman(ctx, 2, h.ID); !errors.Is(err, repository.ErrNotFound) {
+	if err := repo.DeleteHuman(ctx, 2, h.ID, nil); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("删别人的真人应返回 ErrNotFound，得到 %v", err)
 	}
-	if err := repo.DeleteHuman(ctx, 1, h.ID); err != nil {
+	if err := repo.DeleteHuman(ctx, 1, h.ID, []model.VirtualHumanImage{*img}); !errors.Is(err, repository.ErrFilingChanged) {
+		t.Fatalf("存在新增图片时删除应整体回滚，得到 %v", err)
+	}
+	if err := repo.DeleteHuman(ctx, 1, h.ID, []model.VirtualHumanImage{*img, *second}); err != nil {
 		t.Fatalf("DeleteHuman 失败：%v", err)
 	}
 	if imgs, _ := repo.ListImages(ctx, 1); len(imgs) != 0 {

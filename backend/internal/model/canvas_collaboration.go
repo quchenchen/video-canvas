@@ -16,11 +16,12 @@ const (
 
 // CanvasCollaborationBatch 描述同一事务内确认的可重试编辑。
 type CanvasCollaborationBatch struct {
-	OpID                string                      `json:"opId"`
-	Epoch               uint64                      `json:"epoch"`
-	BaseRevision        uint64                      `json:"baseRevision"`
-	RequireBaseRevision bool                        `json:"requireBaseRevision,omitempty"`
-	Changes             []CanvasCollaborationChange `json:"changes"`
+	OpID                  string                      `json:"opId"`
+	Epoch                 uint64                      `json:"epoch"`
+	BaseRevision          uint64                      `json:"baseRevision"`
+	RequireBaseRevision   bool                        `json:"requireBaseRevision,omitempty"`
+	GuardGenerationInputs bool                        `json:"guardGenerationInputs,omitempty"`
+	Changes               []CanvasCollaborationChange `json:"changes"`
 }
 
 // CanvasCollaborationChange 描述一个记录上成组提交的字段。
@@ -76,10 +77,10 @@ func (CanvasCollaborationReceipt) TableName() string { return "canvas_collaborat
 // CanvasCollaborationEvent 保存一个已确认版本的可回放编辑。
 type CanvasCollaborationEvent struct {
 	Canvas      CanvasProject  `gorm:"foreignKey:CanvasID;references:ID;constraint:OnDelete:CASCADE"`
-	CanvasID    uint64         `gorm:"primaryKey;autoIncrement:false"`
+	CanvasID    uint64         `gorm:"primaryKey;autoIncrement:false;index:idx_canvas_collab_events_redo,priority:1,where:undo->>'direction' = 'redo'"`
 	Revision    uint64         `gorm:"primaryKey;autoIncrement:false"`
-	Epoch       uint64         `gorm:"not null"`
-	ActorID     uint64         `gorm:"not null"`
+	Epoch       uint64         `gorm:"not null;index:idx_canvas_collab_events_redo,priority:2"`
+	ActorID     uint64         `gorm:"not null;index:idx_canvas_collab_events_redo,priority:3"`
 	Source      string         `gorm:"size:16;not null;default:''"`
 	OpID        string         `gorm:"size:64;not null"`
 	Changes     datatypes.JSON `gorm:"type:jsonb;not null"`
