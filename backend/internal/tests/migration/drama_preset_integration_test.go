@@ -44,7 +44,7 @@ func TestDramaPresetMigrationSeedsOriginalsAndDoesNotOverwriteEdits(t *testing.T
 		t.Fatal(err)
 	}
 	runReal(t, db)
-	script, err := fs.ReadFile(migrations.FS, "0080_drama_prompt_language.sql")
+	script, err := fs.ReadFile(migrations.FS, "0096_drama_prompt_language.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

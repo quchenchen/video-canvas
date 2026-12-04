@@ -4,7 +4,7 @@
 -- 属既有设计（TestEnglishPromptKeepsProtocol 守着），这里不动。
 -- 只改三处内容性中文：英文项目最终交给视频模型的提示词里夹整句中文，与成片语言不一致。
 --
--- 与 0081 同款结构整段覆盖（测试按 $drama_body$ 抓最终取值），不用 replace 链。
+-- 与 0097 同款结构整段覆盖（测试按 $drama_body$ 抓最终取值），不用 replace 链。
 
 WITH seed(step, name, description, body) AS (
     VALUES
