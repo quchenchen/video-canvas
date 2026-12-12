@@ -44,6 +44,7 @@ import type { PreviewItem } from "@/utils/canvas/preview-items";
 import {
   applyHumanImages,
   applyPickedAssets,
+  clearVoice,
   emptyCharacter,
   MAX_EXTRAS,
   MAX_NAME,
@@ -270,6 +271,18 @@ export function CharacterDetailDialog({
     const voice = character.voice;
     if (!voice || voiceInvalid || !uploadedVoice) return;
     setDeleteVoiceTarget({ assetId: voice.assetId, name: voice.name?.trim() || "音色" });
+  };
+  /**
+   * 取消音色：从音色库选的、AI 生成的声音只解绑，素材留在原处（不属于这个角色，不能删）。
+   * 上传的音色仍走 openVoiceDelete，连素材一起删。
+   */
+  const unbindVoice = () => {
+    const current = getNode(id)?.data;
+    if (!current?.character) return;
+    const next = clearVoice(current.character);
+    if (next === current.character) return;
+    updateNodeData(id, { character: next });
+    toast.success("已取消音色");
   };
   const applyHuman = (images: AssetDto[]) => {
     const current = getNode(id)?.data;
@@ -597,13 +610,13 @@ export function CharacterDetailDialog({
                         </p>
                       )}
                     </div>
-                    {character.voice && !voiceInvalid && uploadedVoice && (
+                    {character.voice && !voiceInvalid && (
                       <Button
                         variant="ghost"
                         size="icon-xs"
-                        aria-label="删除音色"
-                        title="删除音色"
-                        onClick={openVoiceDelete}
+                        aria-label={uploadedVoice ? "删除音色" : "取消音色"}
+                        title={uploadedVoice ? "删除音色（连同素材一起删除）" : "取消音色"}
+                        onClick={uploadedVoice ? openVoiceDelete : unbindVoice}
                       >
                         <Trash2 />
                       </Button>
