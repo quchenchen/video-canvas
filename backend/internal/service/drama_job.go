@@ -454,7 +454,8 @@ func dramaQuote(p *model.DramaProject, step string, eps []model.DramaEpisode, sn
 		// 每集两次：创作段与格式段
 		requests = 2 * max(1, len(eps))
 	case "asset_prompts":
-		requests = 2
+		// 场景与角色/道具两组各两次（创作段与格式段）
+		requests = 4
 	case "analyze":
 		chars = min(40000, min(max(p.SourceChars, utf8.RuneCountInString(p.SourceText)), dramaContextLimit(snap))) + 2048
 	case "plan":
@@ -472,8 +473,8 @@ func dramaQuote(p *model.DramaProject, step string, eps []model.DramaEpisode, sn
 			for _, u := range batch {
 				size += u.Chars
 			}
-			// 每批两次拆解（创作段与格式段），再为这批新资产写两次提示词
-			total += 4 * modelcfg.Quote(snap.Model.Pricing, snap.Model.Capabilities, modelcfg.Spec{PromptChars: size, Params: map[string]any{}})
+			// 每批两次拆解（创作段与格式段），再为这批新资产写提示词（场景与角色/道具两组各两次）
+			total += 6 * modelcfg.Quote(snap.Model.Pricing, snap.Model.Capabilities, modelcfg.Spec{PromptChars: size, Params: map[string]any{}})
 		}
 		return total
 	case "storyboard":

@@ -33,6 +33,10 @@ func jobConfig(j *model.DramaJob) dramaJobConfig {
 // promptFor 返回一次调用所属环节的设置：任务主环节用 Prompt，顺带调用的环节用 Extra，
 // 修复前入队的拆解任务没有 Extra，顺带环节退回内置。
 func (c dramaJobConfig) promptFor(jobStep, step string) model.DramaPromptSetting {
+	if step == "asset_prompts_format" {
+		// 场景模板与资产提示词共用格式段，始终走内置格式段，不读项目里选中的创作正文
+		return model.DramaPromptSetting{Source: "builtin", Label: "内置"}
+	}
 	group := dramaStepGroup(step)
 	if group == dramaStepGroup(jobStep) {
 		return c.Prompt
@@ -43,10 +47,11 @@ func (c dramaJobConfig) promptFor(jobStep, step string) model.DramaPromptSetting
 	return model.DramaPromptSetting{Source: "builtin", Label: "内置"}
 }
 
-// dramaExtraGroups 列出任务除主环节外还会调用的提示词环节。
+// dramaExtraGroups 列出任务除主环节外还会调用的提示词环节：拆解顺带写资产提示词（角色道具走 asset_prompts，场景走 scene_views）；
+// 单独的资产提示词任务同样可能需要写场景模板。
 func dramaExtraGroups(step string) []string {
-	if step == "breakdown" {
-		return []string{"asset_prompts"}
+	if step == "breakdown" || step == "asset_prompts" {
+		return []string{"asset_prompts", "scene_views"}
 	}
 	return nil
 }

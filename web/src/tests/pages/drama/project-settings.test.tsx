@@ -83,6 +83,7 @@ const settings = (patch: Partial<PromptSettings> = {}): PromptSettings => ({
   scripts: { source: "builtin", label: "内置" },
   assets: { source: "skill", skill: "cross", label: "技能 · 跨集连续性", missing: true },
   asset_prompts: { source: "mine", id: "1f", label: "我的 · 古风资产" },
+  scene_views: { source: "builtin", label: "内置" },
   video: { source: "builtin", label: "内置" },
   board: { source: "builtin", label: "内置" },
   ...patch,
@@ -109,6 +110,7 @@ const library: PromptLibrary = {
         updatedAt: "t",
       },
     ],
+    scene_views: [],
     video: [],
     board: [
       {
@@ -126,6 +128,7 @@ const library: PromptLibrary = {
     scripts: [],
     assets: [{ name: "cross", title: "跨集连续性", description: "d" }],
     asset_prompts: [],
+    scene_views: [],
     video: [{ name: "tone", title: "镜头语气", description: "d" }],
     board: [],
   },
@@ -198,6 +201,7 @@ describe("项目设置：纯逻辑", () => {
       scripts: { source: "builtin" },
       assets: { source: "skill", skill: "cross" },
       asset_prompts: { source: "mine", id: "1f" },
+      scene_views: { source: "builtin" },
       video: { source: "builtin" },
       board: { source: "builtin" },
     });

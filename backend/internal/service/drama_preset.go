@@ -110,7 +110,7 @@ func (s *DramaService) PromptTemplates(ctx context.Context) ([]DramaPromptTempla
 
 // DramaPromptStepLabel 返回用户可见的分类名称。
 func DramaPromptStepLabel(step string) string {
-	return map[string]string{"plan": "分集规划", "scripts": "分集剧本", "assets": "资产拆解", "asset_prompts": "资产图提示词", "video": "视频提示词", "board": "故事板提示词"}[step]
+	return map[string]string{"plan": "分集规划", "scripts": "分集剧本", "assets": "资产拆解", "asset_prompts": "资产图提示词", "scene_views": "场景模板", "video": "视频提示词", "board": "故事板提示词"}[step]
 }
 
 // presetRows 未注入目录时维持旧服务行为。

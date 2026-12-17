@@ -63,8 +63,24 @@ const library: PromptLibrary = {
   templateStatus: "ready",
   refreshPresets: () => {},
   templates: [],
-  mine: { plan: [], scripts: [], assets: [], asset_prompts: [], video: [], board: [] },
-  skills: { plan: [], scripts: [], assets: [], asset_prompts: [], video: [], board: [] },
+  mine: {
+    plan: [],
+    scripts: [],
+    assets: [],
+    asset_prompts: [],
+    scene_views: [],
+    video: [],
+    board: [],
+  },
+  skills: {
+    plan: [],
+    scripts: [],
+    assets: [],
+    asset_prompts: [],
+    scene_views: [],
+    video: [],
+    board: [],
+  },
   save: async () => {
     throw new Error("not used");
   },

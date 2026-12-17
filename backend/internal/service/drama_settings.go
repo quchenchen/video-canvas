@@ -48,8 +48,8 @@ type DramaSkills interface {
 	DramaSkill(context.Context, string, string) (*model.DramaPromptSetting, error)
 }
 
-// DramaPromptSteps 是用户可配置提示词的六个环节，顺序即界面顺序。
-var DramaPromptSteps = []string{"plan", "scripts", "assets", "asset_prompts", "video", "board"}
+// DramaPromptSteps 是用户可配置提示词的七个环节，顺序即界面顺序。
+var DramaPromptSteps = []string{"plan", "scripts", "assets", "asset_prompts", "scene_views", "video", "board"}
 
 // boardShotsPlaceholder 是故事板模板里放逐镜画面的占位符，自定义模板必须保留它。
 const boardShotsPlaceholder = "{{画面}}"
@@ -87,6 +87,8 @@ func DramaPromptPages(step string) []string {
 		return []string{"breakdown"}
 	case "asset_prompts":
 		return []string{"asset_prompts"}
+	case "scene_views":
+		return []string{"scene_views"}
 	case "video":
 		return []string{"storyboard"}
 	case "board":
@@ -274,8 +276,8 @@ func (s *DramaService) snapshotPrompt(ctx context.Context, userID uint64, step s
 		setting.Source, setting.ID = "mine", choice.ID
 		setting.Label = "我的 · " + row.Name
 	case "skill":
-		// 故事板是前端拼图片提示词的模板，没有「技能」这种来源
-		if step == "board" {
+		// 故事板是前端拼图片提示词的模板，没有「技能」这种来源；场景模板也不挂技能
+		if step == "board" || step == "scene_views" {
 			return nil, errcode.ErrInvalidParams
 		}
 		if s.skills == nil {
@@ -330,6 +332,8 @@ func dramaStepGroup(step string) string {
 		return "assets"
 	case "asset_prompts":
 		return "asset_prompts"
+	case "scene_views":
+		return "scene_views"
 	case "storyboard", "storyboard_format":
 		return "video"
 	case "breakdown_format":

@@ -275,7 +275,7 @@ export function PromptRows({
                         : "默认正文加载失败 · 重试"}
                     </Pick>
                   )}
-                  {key !== "board" && (
+                  {key !== "board" && key !== "scene_views" && (
                     <>
                       <GroupLabel>技能</GroupLabel>
                       {skills.length === 0 ? (

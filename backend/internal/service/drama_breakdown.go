@@ -125,16 +125,53 @@ func promptDeferrable(err error) bool {
 	return errors.As(err, &call)
 }
 
-// promptAssets 为一组资产写提示词并写入画布。整组被安全过滤时对半拆开重试，最后单个仍被过滤的资产记进检查点，
-// 不让一个资产拖垮其余；正常情况一组只调用一次模型。
+// promptAssets 为一组资产写提示词并写入画布：场景走场景模板（scene_views），角色与道具走资产提示词（asset_prompts）。
+// 两组各自完成创作、格式整理与截断/安全过滤时的对半拆分，仍按节点编号写回画布。
 func (s *DramaService) promptAssets(ctx context.Context, run *dramaRun, vars map[string]any, assets []DramaCanvasAsset) error {
+	for _, group := range splitPromptAssets(assets) {
+		if err := s.promptAssetGroup(ctx, run, vars, group.step, group.assets); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// promptAssetGroup 是分流后的一组资产：同一个创作环节、同一份模板。
+type promptAssetGroup struct {
+	step   string
+	assets []DramaCanvasAsset
+}
+
+// splitPromptAssets 按资产类型分组：场景资产单独走场景模板，其余走资产图提示词；保持空组不调用模型。
+func splitPromptAssets(assets []DramaCanvasAsset) []promptAssetGroup {
+	scenes, others := []DramaCanvasAsset{}, []DramaCanvasAsset{}
+	for _, asset := range assets {
+		if asset.Asset.Type == "scene" {
+			scenes = append(scenes, asset)
+		} else {
+			others = append(others, asset)
+		}
+	}
+	groups := make([]promptAssetGroup, 0, 2)
+	if len(scenes) > 0 {
+		groups = append(groups, promptAssetGroup{step: "scene_views", assets: scenes})
+	}
+	if len(others) > 0 {
+		groups = append(groups, promptAssetGroup{step: "asset_prompts", assets: others})
+	}
+	return groups
+}
+
+// promptAssetGroup 用指定环节为一组同类型资产写提示词并写入画布。整组被安全过滤时对半拆开重试，
+// 最后单个仍被过滤的资产记进检查点，不让一个资产拖垮其余；正常情况一组只调用一次模型。
+func (s *DramaService) promptAssetGroup(ctx context.Context, run *dramaRun, vars map[string]any, step string, assets []DramaCanvasAsset) error {
 	if len(assets) == 0 {
 		return nil
 	}
 	v := maps.Clone(vars)
 	v["assets"] = assets
 	// 创作段写画面描述，格式段按节点编号整理成提示词条目；安全过滤可能发生在任一段
-	draft, cost, err := s.callDrama(ctx, run.job, &run.snapshot, "asset_prompts", "", v, nil)
+	draft, cost, err := s.callDrama(ctx, run.job, &run.snapshot, step, "", v, nil)
 	var out any
 	if err == nil {
 		var formatCost int
@@ -144,20 +181,20 @@ func (s *DramaService) promptAssets(ctx context.Context, run *dramaRun, vars map
 	// 整组被截断或创作稿超字数：对半拆开分别写；单个资产还失败就交给调用方失败
 	if (outputTruncated(err) || outputTooLong(err)) && len(assets) > 1 {
 		half := len(assets) / 2
-		if err = s.promptAssets(ctx, run, vars, assets[:half]); err != nil {
+		if err = s.promptAssetGroup(ctx, run, vars, step, assets[:half]); err != nil {
 			return err
 		}
-		return s.promptAssets(ctx, run, vars, assets[half:])
+		return s.promptAssetGroup(ctx, run, vars, step, assets[half:])
 	}
 	if contentFiltered(err) {
 		if len(assets) == 1 {
 			return s.canvas.ApplyPrompts(ctx, run.job.UserID, run.project.CanvasID, run.job.ID, run.job.Step, nil, assets, 0)
 		}
 		half := len(assets) / 2
-		if err = s.promptAssets(ctx, run, vars, assets[:half]); err != nil {
+		if err = s.promptAssetGroup(ctx, run, vars, step, assets[:half]); err != nil {
 			return err
 		}
-		return s.promptAssets(ctx, run, vars, assets[half:])
+		return s.promptAssetGroup(ctx, run, vars, step, assets[half:])
 	}
 	if err != nil {
 		return err

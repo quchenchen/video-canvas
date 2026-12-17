@@ -59,6 +59,7 @@ const makeLibrary = (items: MyPrompt[] = []) => {
       scripts: items.filter((i) => i.step === "scripts"),
       assets: [],
       asset_prompts: [],
+      scene_views: items.filter((i) => i.step === "scene_views"),
       video: items.filter((i) => i.step === "video"),
       board: items.filter((i) => i.step === "board"),
     },
@@ -67,6 +68,7 @@ const makeLibrary = (items: MyPrompt[] = []) => {
       scripts: [],
       assets: [{ name: "cross", title: "跨集连续性", description: "保持角色一致" }],
       asset_prompts: [],
+      scene_views: [],
       video: [],
       board: [],
     },
@@ -292,7 +294,7 @@ describe("四行提示词下拉", () => {
       (b.textContent ?? "").includes(text),
     ) as HTMLButtonElement | undefined;
 
-  test("六行：分集规划 / 分集剧本 / 资产拆解 / 资产图提示词 / 视频提示词 / 故事板提示词，默认都是「内置」", async () => {
+  test("七行：分集规划 / 分集剧本 / 资产拆解 / 资产图提示词 / 场景模板 / 视频提示词 / 故事板提示词，默认都是「内置」", async () => {
     const { m } = await mount([]);
     const names = [...m.container.querySelectorAll('[data-slot="prompt-rows"] > div > span')].map(
       (el) => el.textContent,
@@ -302,11 +304,44 @@ describe("四行提示词下拉", () => {
       "分集剧本",
       "资产拆解",
       "资产图提示词",
+      "场景模板",
       "视频提示词",
       "故事板提示词",
     ]);
+    expect(rowChip(m.container, "场景模板").textContent).toBe("内置");
     expect(rowChip(m.container, "故事板提示词").textContent).toBe("内置");
     expect(rowChip(m.container, "视频提示词").textContent).toBe("内置");
+    await m.unmount();
+  });
+
+  test("场景模板行不挂技能分组，胶囊显示短预设名不再挤掉视频提示词", async () => {
+    const { m } = await mount([], {
+      value: {
+        ...builtinPrompts(),
+        scene_views: { source: "preset", id: "s1", revision: 1 },
+        video: { source: "preset", id: "v1", revision: 1 },
+      },
+      presets: {
+        scene_views: {
+          step: "scene_views",
+          default_id: "s1",
+          items: [
+            { id: "s1", revision: 1, name: "五格全景基准", description: "默认" },
+            { id: "s2", revision: 2, name: "单张全景基准", description: "单张" },
+          ],
+        },
+        video: {
+          step: "video",
+          default_id: "v1",
+          items: [{ id: "v1", revision: 1, name: "标准版", description: "原内置" }],
+        },
+      },
+    });
+    expect(rowChip(m.container, "场景模板").textContent).toBe("五格全景基准 · 默认");
+    expect(rowChip(m.container, "视频提示词").textContent).toBe("标准版 · 默认");
+    await dom.click(rowChip(m.container, "场景模板"));
+    await dom.flush();
+    expect(dom.win.document.body.textContent ?? "").not.toContain("暂无适用技能");
     await m.unmount();
   });
 

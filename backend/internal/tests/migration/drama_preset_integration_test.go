@@ -23,16 +23,23 @@ func TestDramaPresetMigrationSeedsOriginalsAndDoesNotOverwriteEdits(t *testing.T
 	// 模拟 0048 之前的老库：预设表还不存在。因此排除 0048（建表与播种），
 	// 也排除所有依赖这张表的后续迁移（0079 更新默认正文）——它们在这里跑会因缺表失败，
 	// 或被记成"已执行"而在后面真正的升级里被跳过。
-	if err := migration.Run(ctx, db, migration.Options{FS: migrationsExcept(t, "0048_", "0079_"), Logger: testLogger()}); err != nil {
+	if err := migration.Run(ctx, db, migration.Options{FS: migrationsExcept(t, "0048_", "0079_", "0097_"), Logger: testLogger()}); err != nil {
 		t.Fatal(err)
 	}
 	runReal(t, db)
 	svc := service.NewDramaService(service.DramaDeps{Presets: repository.NewDramaPromptPresetRepository(db)})
 	groups, err := svc.PromptPresetCatalog(ctx, true)
-	if err != nil || len(groups) != 6 {
+	if err != nil || len(groups) != len(service.DramaPromptSteps) {
 		t.Fatalf("groups=%+v err=%v", groups, err)
 	}
 	for _, group := range groups {
+		if group.Step == "scene_views" {
+			// 场景模板播下两份预设（五格全景基准 / 单张全景基准），默认指向五格
+			if len(group.Items) != 2 || group.DefaultID != group.Items[0].ID || group.Items[0].Name != "五格全景基准" || group.Items[0].Status != "enabled" || group.Items[0].Body == "" {
+				t.Fatalf("场景模板应恰有两条启用预设且默认为五格全景基准：%+v", group)
+			}
+			continue
+		}
 		if len(group.Items) != 1 || group.DefaultID != group.Items[0].ID || group.Items[0].Status != "enabled" || group.Items[0].Body != drama.PromptBody(service.DramaPromptPages(group.Step)[0]) {
 			t.Fatalf("默认模板不等于升级前正文：%s", group.Step)
 		}
@@ -75,7 +82,7 @@ func TestDramaPresetConcurrentDefaultAndDisable(t *testing.T) {
 	}
 	assertPresetRace(t, svc, presetID, item.Revision)
 	groups, err := svc.PromptPresetCatalog(ctx, false)
-	if err != nil || len(groups) != 6 || groups[0].DefaultID == "" || groups[0].Items[0].ID != groups[0].DefaultID || groups[0].Items[0].Body != "" {
+	if err != nil || len(groups) != len(service.DramaPromptSteps) || groups[0].DefaultID == "" || groups[0].Items[0].ID != groups[0].DefaultID || groups[0].Items[0].Body != "" {
 		t.Fatalf("目录不变量或普通目录暴露正文：%v %v", groups, err)
 	}
 	var audits int64
