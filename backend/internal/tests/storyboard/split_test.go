@@ -66,6 +66,42 @@ func TestSplitPromptCarriesScriptAndEnums(t *testing.T) {
 	}
 }
 
+// TestSplitMethodCoversEveryCameraMove 内置方法正文的运镜表必须逐个列出每个运镜。
+// 上一条测试靠 Schema 里的 enum 就能通过，正文漏掉某个运镜也发现不了；全文搜索也不行，
+// 「一边推一边摇」这种句子会误命中；子串匹配也不行，「摇镜」含「摇」。所以只查表格的运镜那一列，
+// 去掉括号注释后按顿号切分，要求精确相等。
+func TestSplitMethodCoversEveryCameraMove(t *testing.T) {
+	method := storyboard.SplitStep().Builtin
+	listed := map[string]bool{}
+	for _, line := range strings.Split(method, "\n") {
+		// 表格行形如「| 场景 | 运镜 | 落点 |」，跳过表头与分隔行
+		if !strings.HasPrefix(line, "|") || strings.Contains(line, "---") {
+			continue
+		}
+		cells := strings.Split(strings.Trim(line, "|"), "|")
+		if len(cells) != 3 {
+			continue
+		}
+		// 运镜列可能是「推、跟（同向接力）」「升（俯拍）、降」这类并列写法
+		cell := cells[1]
+		if i := strings.Index(cell, "（"); i >= 0 {
+			if j := strings.Index(cell, "）"); j > i {
+				cell = cell[:i] + "、" + cell[j+len("）"):]
+			}
+		}
+		for _, move := range strings.Split(cell, "、") {
+			if name := strings.TrimSpace(move); name != "" {
+				listed[name] = true
+			}
+		}
+	}
+	for _, move := range storyboard.CameraMoves {
+		if !listed[move] {
+			t.Errorf("运镜表里没有 %q", move)
+		}
+	}
+}
+
 // TestSplitDecodesShots 合格输出解码成镜头，字段原样。
 func TestSplitDecodesShots(t *testing.T) {
 	res, err := run(t, &fakeCaller{outputs: []string{validOutput}}, "剧本")
