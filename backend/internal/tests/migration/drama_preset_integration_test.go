@@ -24,7 +24,7 @@ func TestDramaPresetMigrationSeedsOriginalsAndDoesNotOverwriteEdits(t *testing.T
 	// 模拟 0048 之前的老库：预设表还不存在。因此排除 0048（建表与播种），
 	// 也排除所有依赖这张表的后续迁移（0079 更新默认正文）——它们在这里跑会因缺表失败，
 	// 或被记成"已执行"而在后面真正的升级里被跳过。
-	if err := migration.Run(ctx, db, migration.Options{FS: migrationsExcept(t, "0048_", "0079_", "0097_"), Logger: testLogger()}); err != nil {
+	if err := migration.Run(ctx, db, migration.Options{FS: migrationsExcept(t, "0048_", "0079_", "0098_"), Logger: testLogger()}); err != nil {
 		t.Fatal(err)
 	}
 	runReal(t, db)
@@ -127,7 +127,7 @@ func TestDramaSceneViewsSeedPreservesAdminChanges(t *testing.T) {
 	if err := db.Exec("UPDATE drama_prompt_presets SET body = '后台改写',revision=9 WHERE step='scene_views'").Error; err != nil {
 		t.Fatal(err)
 	}
-	script, err := fs.ReadFile(migrations.FS, "0097_drama_scene_views_prompts.sql")
+	script, err := fs.ReadFile(migrations.FS, "0098_drama_scene_views_prompts.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
