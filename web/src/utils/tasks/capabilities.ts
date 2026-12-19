@@ -493,6 +493,18 @@ export function toAssetNumber(value: unknown): number | null {
   return null;
 }
 
+/** 连线和组装任务共用同一条精度规则。空节点可先连线，产物就绪后再校验。 */
+export function unsafeReferenceId(value: unknown): boolean {
+  const id = toAssetNumber(value);
+  return id !== null && !Number.isSafeInteger(id);
+}
+
+/** 对用户指出需要更换哪类素材。 */
+export function referenceIdHint(kind: RefKind): string {
+  const label = REF_KEYS.find((ref) => ref.kind === kind)?.label ?? "参考素材";
+  return `${label}编号超出可用范围，请移除或更换素材`;
+}
+
 /** 有没有图片引用：上游连着已经出图的图片节点，或手动添加过参考图；还没出图的上游不算 */
 export function hasImageRefs(
   params: Record<string, unknown>,
@@ -784,8 +796,8 @@ export function buildTaskInput(
       .map((item) => toAssetNumber(item.assetId))
       .filter((id): id is number => id !== null);
     /** 大整数转成数字后可能指向另一份素材，必须阻止整次提交。 */
-    if (ids.some((id) => !Number.isSafeInteger(id))) {
-      errors[ref.key] = `${ref.label}编号超出可用范围，请移除或更换素材`;
+    if (ids.some(unsafeReferenceId)) {
+      errors[ref.key] = referenceIdHint(ref.kind);
       continue;
     }
     const all = [...new Set(ids)];
