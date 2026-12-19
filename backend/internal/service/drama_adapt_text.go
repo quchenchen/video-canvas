@@ -52,12 +52,12 @@ func (s *DramaService) AdaptSegment(ctx context.Context, p *model.DramaProject, 
 		res, err := s.streamText(tryCtx, snap, prompt, func(c context.Context) error { return c.Err() })
 		if err != nil {
 			// 上游返回了错误就带出原文；网络断开、超时这类不把内部错误透给前端，用统一文案。原始错误留给日志（运行收尾行）
-			msg := "文本模型没有返回结果，请稍后重试"
+			failure := errcode.ErrDramaAdaptFailed.WithText("errors.drama.adaptNoResult", "转写失败：文本模型没有返回结果，请稍后重试", nil)
 			if up := upstreamText(err); up != "" {
-				msg = up
+				failure = errcode.ErrDramaAdaptFailed.WithText("errors.drama.adaptUpstream", "转写失败：{{reason}}", map[string]any{"reason": up})
 			}
 			cause := &dramaCallFailure{err: err}
-			return "", 0, "", withCause(errcode.ErrDramaAdaptFailed.WithMsg("转写失败："+msg), cause, dramaErrorType(cause))
+			return "", 0, "", withCause(failure, cause, dramaErrorType(cause))
 		}
 		decoded, err := drama.DecodeOutput("adapt", []byte(res.Text))
 		if err == nil {
