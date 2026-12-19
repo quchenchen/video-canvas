@@ -66,38 +66,48 @@ func TestSplitPromptCarriesScriptAndEnums(t *testing.T) {
 	}
 }
 
-// TestSplitMethodCoversEveryCameraMove 内置方法正文的运镜表必须逐个列出每个运镜。
-// 上一条测试靠 Schema 里的 enum 就能通过，正文漏掉某个运镜也发现不了；全文搜索也不行，
-// 「一边推一边摇」这种句子会误命中；子串匹配也不行，「摇镜」含「摇」。所以只查表格的运镜那一列，
-// 去掉括号注释后按顿号切分，要求精确相等。
+// 每个运镜枚举都要配有单独的选择理由和可见落点，不能依赖协议中的枚举表凑数。
 func TestSplitMethodCoversEveryCameraMove(t *testing.T) {
-	method := storyboard.SplitStep().Builtin
-	listed := map[string]bool{}
-	for _, line := range strings.Split(method, "\n") {
-		// 表格行形如「| 场景 | 运镜 | 落点 |」，跳过表头与分隔行
+	listed := map[string]int{}
+	for _, line := range strings.Split(storyboard.SplitStep().Builtin, "\n") {
 		if !strings.HasPrefix(line, "|") || strings.Contains(line, "---") {
 			continue
 		}
 		cells := strings.Split(strings.Trim(line, "|"), "|")
-		if len(cells) != 3 {
+		if len(cells) != 3 || strings.TrimSpace(cells[1]) == "运镜" {
 			continue
 		}
-		// 运镜列可能是「推、跟（同向接力）」「升（俯拍）、降」这类并列写法
-		cell := cells[1]
-		if i := strings.Index(cell, "（"); i >= 0 {
-			if j := strings.Index(cell, "）"); j > i {
-				cell = cell[:i] + "、" + cell[j+len("）"):]
-			}
+		if strings.TrimSpace(cells[0]) == "" || strings.TrimSpace(cells[2]) == "" {
+			t.Errorf("运镜缺少选择理由或可见落点：%s", line)
 		}
-		for _, move := range strings.Split(cell, "、") {
-			if name := strings.TrimSpace(move); name != "" {
-				listed[name] = true
-			}
-		}
+		listed[strings.TrimSpace(cells[1])]++
 	}
 	for _, move := range storyboard.CameraMoves {
-		if !listed[move] {
-			t.Errorf("运镜表里没有 %q", move)
+		if listed[move] != 1 {
+			t.Errorf("运镜表应单独说明 %q 一次，实际 %d 次", move, listed[move])
+		}
+		delete(listed, move)
+	}
+	if len(listed) > 0 {
+		t.Errorf("运镜表中含有协议外取值：%v", listed)
+	}
+}
+
+// 调用模型收到的完整拆镜提示词应允许连续动作和固定镜头，避开机械配额和错误的光学说明。
+func TestSplitPromptCameraContinuity(t *testing.T) {
+	c := &fakeCaller{outputs: []string{validOutput}}
+	if _, err := run(t, c, "林晚开门，望向桌上的信。"); err != nil {
+		t.Fatal(err)
+	}
+	prompt := c.prompts[0]
+	for _, want := range []string{"主运动", "轴线", "视线", "动作方向", "透视", "落点", "固定", "场地", "时长"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("拆镜提示词缺少 %q", want)
+		}
+	}
+	for _, bad := range []string{"准备、发力、结果各一镜", "相邻镜头的景别要有变化", "整段只给一镜", "缓绕半圈", "绕到反打位", "往右甩，下一镜主体从右边进来", "背景被压平", "两件事（一边推一边摇）就拆成两镜", "故事板"} {
+		if strings.Contains(prompt, bad) {
+			t.Errorf("拆镜提示词不应要求 %q", bad)
 		}
 	}
 }
