@@ -413,7 +413,11 @@ func (s *DramaService) resolveDramaSettingsPatch(ctx context.Context, userID, id
 	if project.Revision != req.Revision {
 		return nil, errcode.ErrCanvasConflict
 	}
-	changed, err := s.snapshotPrompts(ctx, userID, project.SourceKind, req.Prompts, false, projectLanguage(project))
+	lang := projectLanguage(project)
+	if req.Language != nil {
+		lang = requestedLanguage(*req.Language)
+	}
+	changed, err := s.snapshotPrompts(ctx, userID, project.SourceKind, req.Prompts, false, lang)
 	if err != nil {
 		return nil, err
 	}
