@@ -783,6 +783,11 @@ export function buildTaskInput(
     ]
       .map((item) => toAssetNumber(item.assetId))
       .filter((id): id is number => id !== null);
+    /** 大整数转成数字后可能指向另一份素材，必须阻止整次提交。 */
+    if (ids.some((id) => !Number.isSafeInteger(id))) {
+      errors[ref.key] = `${ref.label}编号超出可用范围，请移除或更换素材`;
+      continue;
+    }
     const all = [...new Set(ids)];
     const max = caps.refs[ref.kind].max;
     if (all.length > max) errors[ref.key] ??= `${ref.label}最多 ${max} 个，请移除多余的`;

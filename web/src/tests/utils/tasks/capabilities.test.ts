@@ -254,6 +254,30 @@ describe("buildTaskInput", () => {
     expect(over.errors.images).toContain("最多 2 个");
   });
 
+  test("参考编号超出安全整数范围时拦截手动和连线素材，不提交取整后的编号", () => {
+    const built = buildTaskInput(
+      video(),
+      { prompt: "x", op: "omni", images: ["7", "9007199254740993"] },
+      { ...emptyB(), audios: [link({ sourceKind: "audio", assetId: "9007199254740992" })] },
+    );
+    expect(built.errors.images).toContain("参考图片编号");
+    expect(built.errors.audios).toContain("参考音频编号");
+    expect(built.input.images).toBeUndefined();
+    expect(built.input.audios).toBeUndefined();
+  });
+
+  test("最大安全编号仍按数字提交，当前方式不收的参考不拦截", () => {
+    const built = buildTaskInput(video(), {
+      prompt: "x",
+      op: "i2v",
+      images: ["9007199254740991", 7],
+      audios: ["9007199254740993"],
+    });
+    expect(built.errors).toEqual({});
+    expect(built.input.images).toEqual([Number.MAX_SAFE_INTEGER, 7]);
+    expect(built.input.audios).toBeUndefined();
+  });
+
   test("文生方式忽略已有的素材；还没出图的上游提交时跳过，不点名报错", () => {
     expect(buildTaskInput(video(), { prompt: "x", images: ["1"] }).input.images).toBeUndefined();
     const pending = link({ edgeId: "a", assetId: undefined, sourceLabel: "图片 1" });
