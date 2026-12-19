@@ -151,7 +151,9 @@ vc generate video --model <模型> --prompt "..." --canvas <画布> --node <节�
 
 - 复杂参数用 `--input '<json>'`、`--input @file.json` 或 `--input -`（读标准输入）。
 
-**产物由服务端写回节点**：任务进入终态后，服务端把产物写进节点并推 `canvas.patch`，
+**临时任务不回填画布**。省略 `--canvas` 和 `--node` 时，用 `vc task get <任务号>` 查看结果，或用 `vc task wait <任务号>` 等待完成。
+
+**同时指定 `--canvas` 和 `--node` 时**，生成成功后服务端把产物写进节点并推 `canvas.patch`，
 已打开的编辑器直接合并。所以提交成功后节点会自己长出结果，**不需要**也用不着 `canvas node set`
 去改 `src` / `assetId` / `outputs`（CLI 也不提供这些字段）。刚提交完节点还是空的，是任务还没跑完，
 用 `task get` 看状态，**不要重投**——重投会再冻结一次积分。

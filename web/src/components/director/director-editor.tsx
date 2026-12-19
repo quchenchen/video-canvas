@@ -32,7 +32,7 @@ import {
   fitPanels,
   panelMax,
 } from "@/utils/director/layout";
-import { UNSUPPORTED_EXPORT_MESSAGE, canExportVideo } from "@/utils/director/export-engine";
+import { unsupportedExportMessage, canExportVideo } from "@/utils/director/export-engine";
 import { disposeThumbRenderer } from "@/utils/director/asset-thumbs";
 import { figureModelStatus, loadFigureModels } from "@/utils/director/figure";
 
@@ -242,7 +242,7 @@ export default function DirectorEditor() {
   const exportBlocked = !scene.cameras.length
     ? "没有机位，先添加一台机位"
     : exportSupported === false
-      ? UNSUPPORTED_EXPORT_MESSAGE
+      ? unsupportedExportMessage()
       : null;
 
   return (

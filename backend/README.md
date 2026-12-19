@@ -192,8 +192,8 @@ docker compose logs agent plugin-runner | grep '<编号>'
 | POST                | /api/v1/generation-tasks/:id/cancel                   | 软取消，退回冻结积分                                                                                                                                                                                                                                                                                                                                                               |
 | GET                 | /api/v1/credits                                       | 积分余额 `{balance, frozen, available}`（新用户初始积分取后台注册设置，缺省 50）                                                                                                                                                                                                                                                                                                   |
 | GET                 | /api/v1/announcements                                 | 首页公告（需登录）→ `{items:[{id, title, ends_at, version}]}`：只返回启用且在生效时间内（`starts_at <= now < ends_at`，空 = 不限）的公告，按 `sort`、`id` 升序，最多 5 条；`version` 是 `updated_at` 毫秒（启停、排序不改它），前端按 `id+version` 记「已关闭」；带 `Cache-Control: private, max-age=60` |
-| GET                 | /api/v1/me                                            | 个人资料 `{id, username, nickname, email, role, avatar_url, created_at, email_verified_at}`；`avatar_url = /files/<avatar_key>`，没有头像为空串 |
-| PATCH               | /api/v1/me                                            | 改昵称 `{nickname}`：去首尾空白后 0..32 字符、不含控制字符 / 换行，否则 10001；空串表示清空 |
+| GET                 | /api/v1/me                                            | 个人资料 `{id, username, nickname, email, role, avatar_url, created_at, email_verified_at, locale}`；`locale` 是界面语言 `zh-CN` / `en-US`，空串表示没选过；`avatar_url = /files/<avatar_key>`，没有头像为空串 |
+| PATCH               | /api/v1/me                                            | 改昵称和界面语言 `{nickname?, locale?}`，至少传一个，只更新传了的字段：昵称去首尾空白后 0..32 字符、不含控制字符 / 换行，空串表示清空；`locale` 只能是 `""`、`zh-CN`、`en-US`（空串表示清除），否则 10001 |
 | POST                | /api/v1/me/avatar                                     | 上传头像（multipart `file`，≤2MB）：内容嗅探只允许 png/jpeg/webp/gif（否则 55005），超 2MB 或尺寸 >2048 返回 55006；key 为 `avatars/<uid>/<16 位随机>.<ext>`，不入 assets 表，尽力删除旧头像 |
 | DELETE              | /api/v1/me/avatar                                     | 移除头像，尽力删除旧文件 |
 | PUT                 | /api/v1/me/password                                   | 改密码 `{old_password, new_password}` → 与登录同构的 `{token, expire_at, role}`；15 分钟内输错 5 次锁 15 分钟（55004 / 429）；55001 当前密码错误（Msg 带剩余次数）/ 55002 与当前相同 / 55003 过于常见或等于用户名；成功后 token_version+1、断开全部 WS |
@@ -243,7 +243,7 @@ docker compose logs agent plugin-runner | grep '<编号>'
 | GET/PUT             | /api/v1/dramas/:id/episodes/:no/timeline               | 成片粗剪多轨时间线。GET 返回对账后的 `{tracks, removed_segment_ids, imports, revision, changes, invalid_clip_ids, assets}`，`revision=0` 为默认时间线（字幕 / 叠加 / 主轨按片段铺好 / 配音 / BGM 五条轨，轨 ID 固定 `text1 overlay1 main voice1 music1`）；轨 `{id, kind: main\|overlay\|audio\|text, role?: voice\|music\|sfx, name, muted, hidden, locked, clips}`，片段时长 = `out_ms - in_ms`，附属轨带 `start_ms`，另有 `volume` / `fade_in_ms` / `fade_out_ms`、叠加的 `x y scale opacity`、字幕的 `text style pos size`；对账只作用于主轨，素材可含音频。PUT `{revision, tracks, removed_segment_ids, imports}` 带乐观锁整份保存（冲突 67046、内容不合法 67047 并写明「轨道名 第 N 段」，每类轨数量、同轨不重叠、总长 ≤ 30 分钟等见 `internal/drama/timeline_validate.go`），成功后成片显示过期。「合成整集」本轮只按主轨裁剪拼接（附属轨合成下一步做），任一条轨有失效段拒绝（67048） |
 | POST                | /api/v1/drama-segments/:sid/generate                   | `{model_id,input}` → **202** `{task: TaskView}`；复用生成任务模型校验、积分与 `Idempotency-Key`，固定 `kind=video`、`canvas_id=短剧画布`、`node_id=seg:{十六进制片段id}`；首条成功结果自动采用，最新 take 优先推导 `running/error/done/idle`；编辑与 take 状态变更推 `drama.segment` `{drama_id,episode_no,segment}`，生成任务原有 `task.updated` 继续推送 |
 | GET                 | /files/*                                              | 素材稳定地址，不鉴权（靠 key 不可猜测）：素材在本地存储则直接返回文件（支持 Range），在对象存储则现签名并 302 跳转                                                                                                                                                                                                                                                                 |
-| GET                 | /files/*?v=thumb\|poster                              | 素材缩略图 / 视频封面：素材所在存储有已发布的图片处理服务时 302 到厂商的处理地址；没有时缩略图回退原图、封面 404；种类不匹配（图片请求 poster、视频请求 thumb、音频）404                                                                                                                                                                                                           |
+| GET                 | /files/*?v=thumb\|poster                              | 素材缩略图 / 视频封面：素材所在存储有已发布的图片处理服务时 302 到厂商的处理地址；没有时读后端在素材入库后异步预生成的 512px JPEG（写在素材所属存储的 `_variants/v1/` 下，本地存储直出、对象存储 302 签名地址），还没生成好或生成失败时缩略图回退原图、封面 404；种类不匹配（图片请求 poster、视频请求 thumb、音频）404                                                                                                                                                                                                           |
 
 ### AI 管理接口（admin / super_admin）
 
@@ -322,6 +322,12 @@ docker compose logs agent plugin-runner | grep '<编号>'
 ```
 
 `code` 为 0 表示成功，错误码定义在 `internal/pkg/errcode`。
+
+错误的 `msg` 按请求头 `Accept-Language` 返回：`zh*` 是中文，其他能识别的语言一律英文，**不带这个头时是中文**（CLI、脚本行为不变）。中文写在代码里，英文翻译在 `internal/pkg/i18n/locales/en-US.json`：
+
+- 预定义错误码在 `errcode.go` 里用 `def` 定义，翻译 key 自动是 `errors.<code>`，新增错误码时要同时加英文，否则 `internal/tests/pkg/errcode` 会失败；
+- 换具体文案用 `WithText("key", "中文 {{参数}}", map[string]any{...})`，key 要在 en-US.json 里有翻译，占位要和中文一致，否则 `internal/tests/arch` 会失败；
+- `WithMsg` 和运行时 `errcode.New` 的文案原样输出、不翻译。已迁移的文件（清单在 `internal/tests/arch/i18n_test.go`）不能再用 `WithMsg` 写中文。
 
 ### 短剧预设接口（admin / super_admin）
 
