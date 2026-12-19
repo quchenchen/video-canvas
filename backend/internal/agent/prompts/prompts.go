@@ -11,7 +11,7 @@ import (
 var base string
 
 // Version 是系统提示词的版本号，写在 system.md 开头的注释里；改提示词时同步改它，排查问题时能对上是哪一版。
-const Version = 40
+const Version = 41
 
 // modeAddendum 是各任务模式追加的说明。全能创作不追加。
 var modeAddendum = map[string]string{
@@ -42,7 +42,15 @@ type SkillItem struct {
 // 目录只在管理员启停技能、切版本时变化，所以不会频繁打破 prompt cache。没有技能时与 System(mode) 完全一致。
 // 说明是管理员写的文本，压成一行并标明是数据，防止它借换行伪装成提示词的其他章节。
 func SystemWithSkills(mode string, items []SkillItem) string {
+	return SystemWithSkillsLocale(mode, items, "zh-CN")
+}
+
+// SystemWithSkillsLocale 返回按请求语言约束 Agent 回复的提示词。
+func SystemWithSkillsLocale(mode string, items []SkillItem, locale string) string {
 	base := System(mode)
+	if locale == "en-US" {
+		base = strings.Replace(base, "回复用中文，简洁；", "Reply concisely in English. Keep user-created content, administrator-provided content, model names, and upstream text unchanged. ", 1)
+	}
 	if len(items) == 0 {
 		return base
 	}

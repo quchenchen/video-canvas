@@ -1,4 +1,4 @@
-<!-- PR 标题请沿用提交信息格式：feat(canvas): 支持节点分组。详见 CONTRIBUTING.md -->
+<!-- PR 标题请沿用提交信息格式：feat(canvas): 支持节点分组。详见 CONTRIBUTING.zh-CN.md -->
 
 ## 为什么改
 

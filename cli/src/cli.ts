@@ -89,10 +89,13 @@ import {
   whoami,
 } from "./commands/index.ts";
 import { credentialsPath, loadCredentials } from "./config.ts";
+import { cliText } from "./locale.ts";
+import { ENGLISH_USAGE } from "./usage-en.ts";
 import type { Args, Ctx, Flags } from "./types.ts";
 import { fetchLatestVersion, isNewer, upgradeHint } from "./update.ts";
 
-const USAGE = `video-canvas-cli（beta）— 连镜命令行
+const USAGE = cliText(
+  `video-canvas-cli（beta）— 连镜命令行
 
 用法：
   video-canvas-cli <命令> [参数]
@@ -192,7 +195,7 @@ const USAGE = `video-canvas-cli（beta）— 连镜命令行
   model show <模型key>                            看这个模型的参数（--param 能填什么）与参考素材上限
   credits                                         余额 / 冻结 / 可用积分
 
-生成（提交后产物由服务端写回节点，无需打开画布）
+生成（同时指定 --canvas 和 --node 才会写回节点。两者都省略时为临时任务，结果不回填画布）
   generate image|video|audio|text --model <模型key> [--canvas <画布编号> --node <节点id>]
             [--prompt 提示词] [--param 名=值]... [--input '<json>'|@文件|-]
             [--ref-image 素材id]... [--ref-video 素材id]... [--ref-audio 素材id]...
@@ -234,6 +237,7 @@ const USAGE = `video-canvas-cli（beta）— 连镜命令行
   trace compare --by harness_key [--since 30d]
 
 全局选项
+  VC_LOCALE=en-US  使用英文界面和 API 提示（默认中文）
   --json          输出一行 JSON（{ok,data} / {ok:false,error}），供脚本与 Agent 解析
   --base URL      API 地址（也可用环境变量 VC_API_BASE）；登录态只属于登录时的站点，换站点要重新 login
                   非 https 的远程地址会警告，令牌会明文传输
@@ -244,7 +248,9 @@ const USAGE = `video-canvas-cli（beta）— 连镜命令行
 
 当前是 beta 渠道：命令与参数尽量稳定，但输出格式和提示语仍可能调整。
 升级提示写在 stderr；非交互终端与 --json 场景不会打扰脚本。
-login 的授权地址始终写在 stderr，--json 时也一样——stdout 只留最后一行 JSON。`;
+login 的授权地址始终写在 stderr，--json 时也一样——stdout 只留最后一行 JSON。`,
+  ENGLISH_USAGE,
+);
 
 /** 画布子命令。 */
 async function runCanvas(ctx: Ctx, positional: string[], flags: Flags): Promise<void> {

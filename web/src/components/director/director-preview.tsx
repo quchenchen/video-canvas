@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Columns2, PictureInPicture2, Plus, Video } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
 import { useDirectorStore } from "@/store/director";
@@ -22,6 +23,7 @@ const SPLIT_PADDING = 16;
  * 两种摆法是同一棵元素树、只换样式，所以切换时渲染器不重建。
  */
 export function DirectorPreview() {
+  const { t } = useTranslation("director");
   const hostRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const shotRef = useRef<ReturnType<typeof createShotRenderer> | null>(null);
@@ -36,7 +38,7 @@ export function DirectorPreview() {
   const fov = useDirectorStore((state) =>
     active ? Math.round((state.poseOf(active.id) as CameraPose | undefined)?.fov ?? active.fov) : 0,
   );
-  const t = useDirectorStore((state) => state.t);
+  const time = useDirectorStore((state) => state.t);
 
   const hasActive = !!active;
   const ratio = active ? ASPECT_RATIO[active.aspect] : 16 / 9;
@@ -123,7 +125,7 @@ export function DirectorPreview() {
         ))}
         <button
           type="button"
-          title={canAddCamera ? "新建机位" : limitMessage("camera")}
+          title={canAddCamera ? t("preview.newCamera") : limitMessage("camera")}
           disabled={!canAddCamera}
           onClick={() => useDirectorStore.getState().addObject("camera")}
           className="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 disabled:opacity-40"
@@ -132,8 +134,8 @@ export function DirectorPreview() {
         </button>
         <button
           type="button"
-          title={split ? "收成浮窗" : "左右分栏"}
-          aria-label={split ? "收成浮窗" : "左右分栏"}
+          title={split ? t("preview.float") : t("preview.split")}
+          aria-label={split ? t("preview.float") : t("preview.split")}
           onClick={() => useDirectorStore.getState().toggleSplit()}
           className="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2"
         >
@@ -145,7 +147,7 @@ export function DirectorPreview() {
           <div className="text-muted-foreground flex gap-1.5 px-2 py-1.5 text-[11px] tabular-nums">
             <span className="bg-muted rounded px-1.5">FOV {fov}°</span>
             <span className="bg-muted rounded px-1.5">{active.aspect}</span>
-            <span className="bg-muted rounded px-1.5">{t.toFixed(2)}s</span>
+            <span className="bg-muted rounded px-1.5">{time.toFixed(2)}s</span>
           </div>
           <div ref={bodyRef} className={cn(split && "grid min-h-0 flex-1 place-items-center")}>
             <div ref={hostRef} className="bg-black" style={{ width, height }} />
@@ -158,7 +160,7 @@ export function DirectorPreview() {
             split ? "flex-1 justify-center" : "w-[296px]",
           )}
         >
-          还没有机位
+          {t("preview.noCameras")}
           <button
             type="button"
             disabled={!canAddCamera}
@@ -166,7 +168,7 @@ export function DirectorPreview() {
             className="bg-muted text-foreground hover:bg-muted/70 inline-flex h-7 items-center gap-1 rounded-md px-2.5"
           >
             <Plus className="size-3.5" />
-            添加一台机位
+            {t("preview.addCamera")}
           </button>
         </div>
       )}
