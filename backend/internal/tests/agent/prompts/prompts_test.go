@@ -293,6 +293,20 @@ func TestPrompts_ShowCardRule(t *testing.T) {
 	}
 }
 
+func TestReplyLanguage(t *testing.T) {
+	for name, prompt := range map[string]string{
+		"canvas": prompts.SystemWithSkillsLocale("all", nil, "en-US"),
+		"admin":  prompts.AdminLocale(nil, "en-US"),
+	} {
+		if !strings.Contains(prompt, "Reply concisely in English") || strings.Contains(prompt, "回复用中文") {
+			t.Errorf("%s: English prompt must contain only the English reply instruction", name)
+		}
+	}
+	if !strings.Contains(prompts.SystemWithSkills("all", nil), "回复用中文") {
+		t.Fatal("default canvas prompt must retain the Chinese reply instruction")
+	}
+}
+
 // 小镜直接写分镜表时也要区分运镜枚举和画面描述，承接相邻镜头。
 func TestSystem_StoryboardCameraContinuity(t *testing.T) {
 	for _, term := range []string{"主运动", "固定", "落点", "轴线", "视线", "动作方向"} {
