@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"strings"
 	"sync"
 	"testing"
 
@@ -34,9 +35,9 @@ func TestDramaPresetMigrationSeedsOriginalsAndDoesNotOverwriteEdits(t *testing.T
 	}
 	for _, group := range groups {
 		if group.Step == "scene_views" {
-			// 场景模板播下两份预设（五格全景基准 / 单张全景基准），默认指向五格
-			if len(group.Items) != 2 || group.DefaultID != group.Items[0].ID || group.Items[0].Name != "五格全景基准" || group.Items[0].Status != "enabled" || group.Items[0].Body == "" {
-				t.Fatalf("场景模板应恰有两条启用预设且默认为五格全景基准：%+v", group)
+			// 分组指针供个人模板起稿使用，不决定项目是否启用。
+			if len(group.Items) != 2 || group.DefaultID != group.Items[0].ID || group.Items[0].Name != "五格全景基准" || group.Items[0].Status != "enabled" || group.Items[0].Body != drama.PromptBody("scene_views") || group.Items[1].Name != "单张全景基准" || strings.Contains(group.Items[0].Description, "默认") || !strings.Contains(group.Items[1].Body, "室外") {
+				t.Fatalf("场景模板的起稿正文、名称或说明与内置约定不符")
 			}
 			continue
 		}
@@ -117,5 +118,24 @@ func assertPresetRace(t *testing.T, svc *service.DramaService, presetID uint64, 
 	}
 	if success != 1 {
 		t.Fatalf("并发写必须只成功一个，实际 %d", success)
+	}
+}
+
+func TestDramaSceneViewsSeedPreservesAdminChanges(t *testing.T) {
+	db := isolatedDB(t)
+	runReal(t, db)
+	if err := db.Exec("UPDATE drama_prompt_presets SET body = '后台改写',revision=9 WHERE step='scene_views'").Error; err != nil {
+		t.Fatal(err)
+	}
+	script, err := fs.ReadFile(migrations.FS, "0097_drama_scene_views_prompts.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Exec(string(script)).Error; err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err = db.Model(&model.DramaPromptPreset{}).Where("step='scene_views' AND body='后台改写' AND revision=9").Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("重放不应覆盖运营正文或修订号，保留 %d 条，err=%v", count, err)
 	}
 }

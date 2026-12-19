@@ -56,8 +56,13 @@ export const pickPreset = ({ id, revision }: PromptPreset): PromptChoice => ({
   revision,
 });
 
+/** 场景组默认项只用于起草个人模板，不自动选入项目。 */
+export const projectDefaultPresetId = (group?: PromptPresetGroup) =>
+  group?.step === "scene_views" ? undefined : group?.default_id;
+
 export function defaultPromptChoice(group?: PromptPresetGroup): PromptChoice {
-  const item = group?.items.find(({ id }) => id === group.default_id);
+  const defaultId = projectDefaultPresetId(group);
+  const item = group?.items.find(({ id }) => id === defaultId);
   return item ? pickPreset(item) : { source: "builtin" };
 }
 

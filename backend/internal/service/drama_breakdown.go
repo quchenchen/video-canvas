@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -125,9 +126,11 @@ func promptDeferrable(err error) bool {
 	return errors.As(err, &call)
 }
 
-// promptAssets 为一组资产写提示词并写入画布：场景走场景模板（scene_views），角色与道具走资产提示词（asset_prompts）。
-// 两组各自完成创作、格式整理与截断/安全过滤时的对半拆分，仍按节点编号写回画布。
+// promptAssets 按任务入队时的选择处理。默认保留同一批次和原始顺序，只有独立场景模板需要分组。
 func (s *DramaService) promptAssets(ctx context.Context, run *dramaRun, vars map[string]any, assets []DramaCanvasAsset) error {
+	if !separateScenePrompt(jobConfig(run.job).Extra) {
+		return s.promptAssetGroup(ctx, run, vars, "asset_prompts", assets)
+	}
 	for _, group := range splitPromptAssets(assets) {
 		if err := s.promptAssetGroup(ctx, run, vars, group.step, group.assets); err != nil {
 			return err
@@ -162,7 +165,7 @@ func splitPromptAssets(assets []DramaCanvasAsset) []promptAssetGroup {
 	return groups
 }
 
-// promptAssetGroup 用指定环节为一组同类型资产写提示词并写入画布。整组被安全过滤时对半拆开重试，
+// promptAssetGroup 用指定环节为同组资产写提示词并写入画布。整组被安全过滤时对半拆开重试，
 // 最后单个仍被过滤的资产记进检查点，不让一个资产拖垮其余；正常情况一组只调用一次模型。
 func (s *DramaService) promptAssetGroup(ctx context.Context, run *dramaRun, vars map[string]any, step string, assets []DramaCanvasAsset) error {
 	if len(assets) == 0 {
@@ -170,6 +173,10 @@ func (s *DramaService) promptAssetGroup(ctx context.Context, run *dramaRun, vars
 	}
 	v := maps.Clone(vars)
 	v["assets"] = assets
+	if step == "scene_views" {
+		scene := dramaImageParams(run.project).Scene
+		v["ratio"] = cmp.Or(scene["aspect_ratio"], scene["ratio"], run.project.Ratio)
+	}
 	// 创作段写画面描述，格式段按节点编号整理成提示词条目；安全过滤可能发生在任一段
 	draft, cost, err := s.callDrama(ctx, run.job, &run.snapshot, step, "", v, nil)
 	var out any

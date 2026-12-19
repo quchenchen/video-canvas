@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"video-canvas/internal/drama"
@@ -47,24 +48,34 @@ func (c dramaJobConfig) promptFor(jobStep, step string) model.DramaPromptSetting
 	return model.DramaPromptSetting{Source: "builtin", Label: "内置"}
 }
 
-// dramaExtraGroups 列出任务除主环节外还会调用的提示词环节：拆解顺带写资产提示词（角色道具走 asset_prompts，场景走 scene_views）；
-// 单独的资产提示词任务同样可能需要写场景模板。
-func dramaExtraGroups(step string) []string {
-	if step == "breakdown" || step == "asset_prompts" {
-		return []string{"asset_prompts", "scene_views"}
+// separateScenePrompt 只在明确选用独立场景正文时分组。旧项目和旧任务没有这项，仍按原顺序整批处理。
+func separateScenePrompt(settings map[string]model.DramaPromptSetting) bool {
+	scene := settings["scene_views"]
+	return (scene.Source == "preset" || scene.Source == "mine") && strings.TrimSpace(scene.Bodies["scene_views"]) != ""
+}
+
+// dramaExtraGroups 拆解需要额外冻结资产图提示词。独立生成和拆解都只冻结已选用的场景模板。
+func dramaExtraGroups(step string, settings map[string]model.DramaPromptSetting) []string {
+	var groups []string
+	if step == "breakdown" {
+		groups = append(groups, "asset_prompts")
 	}
-	return nil
+	if (step == "breakdown" || step == "asset_prompts") && separateScenePrompt(settings) {
+		groups = append(groups, "scene_views")
+	}
+	return groups
 }
 
 // snapshotDramaJob 在项目锁内取画布名单，固定正文与批次完整原文。
 func (s *DramaService) snapshotDramaJob(ctx context.Context, tx repository.DramaTx, p *model.DramaProject, j *model.DramaJob, snap *provider.Snapshot) error {
-	setting, ok := promptSettings(p)[dramaStepGroup(j.Step)]
+	settings := promptSettings(p)
+	setting, ok := settings[dramaStepGroup(j.Step)]
 	if !ok {
 		setting = model.DramaPromptSetting{Source: "builtin", Label: "内置", Bodies: map[string]string{j.Step: drama.PromptBody(j.Step)}}
 	}
 	cfg := dramaJobConfig{Snapshot: *snap, Prompt: setting, KnownCast: []drama.CastEntry{}}
-	for _, group := range dramaExtraGroups(j.Step) {
-		if extra, ok := promptSettings(p)[group]; ok {
+	for _, group := range dramaExtraGroups(j.Step, settings) {
+		if extra, ok := settings[group]; ok {
 			if cfg.Extra == nil {
 				cfg.Extra = map[string]model.DramaPromptSetting{}
 			}

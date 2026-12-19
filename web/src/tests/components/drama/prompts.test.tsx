@@ -259,17 +259,19 @@ describe("故事板提示词编辑器", () => {
   });
 });
 
-describe("四行提示词下拉", () => {
+describe("提示词下拉", () => {
   const mount = async (
     items: MyPrompt[],
     over: {
       kind?: "script" | "novel" | null;
       value?: Record<PromptStep, PromptChoice>;
       presets?: PromptLibrary["presets"];
+      presetStatus?: PromptLibrary["presetStatus"];
     } = {},
   ) => {
     const lib = makeLibrary(items);
     if (over.presets) lib.library.presets = over.presets;
+    if (over.presetStatus) lib.library.presetStatus = over.presetStatus;
     const calls = {
       change: [] as [PromptStep, PromptChoice][],
       edit: [] as [PromptStep, MyPrompt | null][],
@@ -294,7 +296,7 @@ describe("四行提示词下拉", () => {
       (b.textContent ?? "").includes(text),
     ) as HTMLButtonElement | undefined;
 
-  test("七行：分集规划 / 分集剧本 / 资产拆解 / 资产图提示词 / 场景模板 / 视频提示词 / 故事板提示词，默认都是「内置」", async () => {
+  test("七行提示词中，场景模板默认跟随资产图提示词", async () => {
     const { m } = await mount([]);
     const names = [...m.container.querySelectorAll('[data-slot="prompt-rows"] > div > span')].map(
       (el) => el.textContent,
@@ -308,14 +310,14 @@ describe("四行提示词下拉", () => {
       "视频提示词",
       "故事板提示词",
     ]);
-    expect(rowChip(m.container, "场景模板").textContent).toBe("内置");
+    expect(rowChip(m.container, "场景模板").textContent).toBe("跟随资产图提示词 · 默认");
     expect(rowChip(m.container, "故事板提示词").textContent).toBe("内置");
     expect(rowChip(m.container, "视频提示词").textContent).toBe("内置");
     await m.unmount();
   });
 
-  test("场景模板行不挂技能分组，胶囊显示短预设名不再挤掉视频提示词", async () => {
-    const { m } = await mount([], {
+  test("场景预设不标为项目默认，不挂技能，可切回跟随资产图提示词", async () => {
+    const { m, change } = await mount([], {
       value: {
         ...builtinPrompts(),
         scene_views: { source: "preset", id: "s1", revision: 1 },
@@ -326,7 +328,7 @@ describe("四行提示词下拉", () => {
           step: "scene_views",
           default_id: "s1",
           items: [
-            { id: "s1", revision: 1, name: "五格全景基准", description: "默认" },
+            { id: "s1", revision: 1, name: "五格全景基准", description: "默认：主视图与辅助视图" },
             { id: "s2", revision: 2, name: "单张全景基准", description: "单张" },
           ],
         },
@@ -337,12 +339,57 @@ describe("四行提示词下拉", () => {
         },
       },
     });
-    expect(rowChip(m.container, "场景模板").textContent).toBe("五格全景基准 · 默认");
+    expect(rowChip(m.container, "场景模板").textContent).toBe("五格全景基准");
     expect(rowChip(m.container, "视频提示词").textContent).toBe("标准版 · 默认");
     await dom.click(rowChip(m.container, "场景模板"));
     await dom.flush();
     expect(dom.win.document.body.textContent ?? "").not.toContain("暂无适用技能");
+    expect(popupButton("主视图与辅助视图")?.textContent).toBe("五格全景基准主视图与辅助视图");
+    await dom.click(popupButton("跟随资产图提示词 · 默认"));
+    expect(change).toEqual([["scene_views", { source: "builtin" }]]);
     await m.unmount();
+  });
+
+  test.each(["loading", "error"] as const)(
+    "目录 %s 时仍可以切回跟随资产图提示词",
+    async (presetStatus) => {
+      const { m, change } = await mount([], {
+        value: {
+          ...builtinPrompts(),
+          scene_views: { source: "preset", id: "previous", revision: 1 },
+        },
+        presetStatus,
+      });
+      try {
+        await dom.click(rowChip(m.container, "场景模板"));
+        await dom.click(popupButton("跟随资产图提示词 · 默认"));
+        expect(change).toEqual([["scene_views", { source: "builtin" }]]);
+      } finally {
+        await m.unmount();
+      }
+    },
+  );
+
+  test("删除正选用的个人场景模板后，恢复跟随资产图提示词", async () => {
+    const item = mineItem({ step: "scene_views", name: "手绘场景" });
+    const { m, change, removed } = await mount([item], {
+      value: { ...builtinPrompts(), scene_views: { source: "mine", id: item.id } },
+      presets: {
+        scene_views: {
+          step: "scene_views",
+          default_id: "s1",
+          items: [{ id: "s1", revision: 1, name: "五格全景基准", description: "" }],
+        },
+      },
+    });
+    try {
+      await dom.click(rowChip(m.container, "场景模板"));
+      await dom.click(dom.win.document.body.querySelector('[aria-label="删除 手绘场景"]'));
+      expect(removed).toEqual([item.id]);
+      expect(change).toEqual([["scene_views", { source: "builtin" }]]);
+    } finally {
+      await m.unmount();
+    }
   });
 
   test("剧本型输入：分集规划、分集剧本都置灰并写原因", async () => {

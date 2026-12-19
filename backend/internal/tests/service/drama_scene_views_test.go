@@ -9,6 +9,7 @@ import (
 	"video-canvas/internal/drama"
 	"video-canvas/internal/llmgateway"
 	"video-canvas/internal/model"
+	"video-canvas/internal/pkg/idcodec"
 )
 
 // scene_views 的创作段标题与 asset_prompts 不同，用标题区分这次调用走的是哪一套模板。
@@ -44,6 +45,7 @@ func runSceneBreakdown(t *testing.T, assets []drama.Asset, settings string) []st
 	t.Helper()
 	r := newDramaMemory()
 	r.project.Ratio = "9:16"
+	r.project.ImageParams = []byte(`{"scene":{"aspect_ratio":"1:1"}}`)
 	if settings != "" {
 		r.project.PromptSettings = []byte(settings)
 	}
@@ -77,14 +79,35 @@ func creativePrompts(prompts []string) (scene, asset []string) {
 	return scene, asset
 }
 
-// 场景资产单独走 scene_views，角色与道具走 asset_prompts；两组各自带自己的节点，不互相带入。
+func scenePreset(t *testing.T) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]model.DramaPromptSetting{"scene_views": {Source: "preset", ID: 5, Version: 1, Bodies: map[string]string{"scene_views": drama.PromptBody("scene_views")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// 选用独立模板后，场景资产单独走 scene_views，角色与道具走 asset_prompts；两组各自带自己的节点，不互相带入。
 func TestDramaBreakdownRoutesAssetPromptsByType(t *testing.T) {
 	character := drama.Asset{Type: "character", Name: "苏晚", Aliases: []string{}, Episodes: []int{1}, Description: "女主"}
 	prop := drama.Asset{Type: "prop", Name: "钥匙", Aliases: []string{}, Episodes: []int{1}, Description: "铜钥匙"}
 	scene := drama.Asset{Type: "scene", Name: "村口", Aliases: []string{}, Episodes: []int{1}, Description: sceneAssetDescription}
 
+	t.Run("默认沿用原资产图提示词并保留顺序", func(t *testing.T) {
+		prompts := runSceneBreakdown(t, []drama.Asset{character, scene, prop}, "")
+		scenes, assets := creativePrompts(prompts)
+		if len(scenes) != 0 || len(assets) != 1 || !strings.Contains(assets[0], "场景：空间格局图") {
+			t.Fatalf("默认应共用一套资产图提示词：scene=%d asset=%d", len(scenes), len(assets))
+		}
+		first, second, third := strings.Index(assets[0], characterNodeID), strings.Index(assets[0], sceneNodeID), strings.Index(assets[0], propNodeID)
+		if first < 0 || first >= second || second >= third || len(prompts) != 4 {
+			t.Fatalf("同批资产顺序或调用次数不符：%d %d %d，调用 %d 次", first, second, third, len(prompts))
+		}
+	})
+
 	t.Run("只有角色道具时不调用场景模板", func(t *testing.T) {
-		scenePrompts, assetPrompts := creativePrompts(runSceneBreakdown(t, []drama.Asset{character, prop}, ""))
+		scenePrompts, assetPrompts := creativePrompts(runSceneBreakdown(t, []drama.Asset{character, prop}, scenePreset(t)))
 		if len(scenePrompts) != 0 || len(assetPrompts) != 1 {
 			t.Fatalf("只应走资产图提示词：scene=%d asset=%d", len(scenePrompts), len(assetPrompts))
 		}
@@ -94,7 +117,7 @@ func TestDramaBreakdownRoutesAssetPromptsByType(t *testing.T) {
 	})
 
 	t.Run("只有场景时只走场景模板", func(t *testing.T) {
-		scenePrompts, assetPrompts := creativePrompts(runSceneBreakdown(t, []drama.Asset{scene}, ""))
+		scenePrompts, assetPrompts := creativePrompts(runSceneBreakdown(t, []drama.Asset{scene}, scenePreset(t)))
 		if len(scenePrompts) != 1 || len(assetPrompts) != 0 {
 			t.Fatalf("只应走场景模板：scene=%d asset=%d", len(scenePrompts), len(assetPrompts))
 		}
@@ -107,7 +130,7 @@ func TestDramaBreakdownRoutesAssetPromptsByType(t *testing.T) {
 	})
 
 	t.Run("混合资产分两组各自写回", func(t *testing.T) {
-		prompts := runSceneBreakdown(t, []drama.Asset{character, prop, scene}, "")
+		prompts := runSceneBreakdown(t, []drama.Asset{character, prop, scene}, scenePreset(t))
 		scenePrompts, assetPrompts := creativePrompts(prompts)
 		if len(scenePrompts) != 1 || len(assetPrompts) != 1 {
 			t.Fatalf("场景与角色道具应各调用一次：scene=%d asset=%d", len(scenePrompts), len(assetPrompts))
@@ -117,6 +140,9 @@ func TestDramaBreakdownRoutesAssetPromptsByType(t *testing.T) {
 		}
 		if strings.Contains(assetPrompts[0], sceneNodeID) || !strings.Contains(assetPrompts[0], characterNodeID) || !strings.Contains(assetPrompts[0], propNodeID) {
 			t.Fatalf("资产图提示词不应带入场景节点：%s", assetPrompts[0])
+		}
+		if !strings.Contains(scenePrompts[0], `"ratio":"1:1"`) || !strings.Contains(assetPrompts[0], `"ratio":"9:16"`) {
+			t.Fatal("独立场景模板应优先使用场景图片画幅，其他资产仍按原画幅")
 		}
 		// 两组分别调用格式段整理，格式段输入只含各自节点
 		formatCalls := 0
@@ -147,7 +173,7 @@ func TestDramaBreakdownUsesSceneViewsSetting(t *testing.T) {
 	if len(scenePrompts) != 1 || len(assetPrompts) != 1 {
 		t.Fatalf("场景与角色应各调用一次：scene=%d asset=%d", len(scenePrompts), len(assetPrompts))
 	}
-	if !strings.Contains(scenePrompts[0], customSceneMarker) || strings.Contains(scenePrompts[0], customAssetMarker) || strings.Contains(scenePrompts[0], "空间地图（正交俯视") {
+	if !strings.Contains(scenePrompts[0], customSceneMarker) || strings.Contains(scenePrompts[0], customAssetMarker) || strings.Contains(scenePrompts[0], "多视图") || strings.Contains(scenePrompts[0], "不写编号") {
 		t.Fatalf("场景调用应使用场景模板的自定义正文：%s", scenePrompts[0])
 	}
 	if !strings.Contains(assetPrompts[0], customAssetMarker) || strings.Contains(assetPrompts[0], customSceneMarker) {
@@ -155,16 +181,100 @@ func TestDramaBreakdownUsesSceneViewsSetting(t *testing.T) {
 	}
 }
 
-// 旧项目的提示词快照里没有 scene_views 时按内置场景模板兜底，不因为多了一个环节就失败。
-func TestDramaBreakdownSceneViewsFallsBackToBuiltinForLegacySettings(t *testing.T) {
+// 旧项目与显式恢复默认的项目均复用既有资产图正文，历史 builtin 正文也不得被误激活。
+func TestDramaSceneViewsFollowAssetSetting(t *testing.T) {
 	scene := drama.Asset{Type: "scene", Name: "村口", Aliases: []string{}, Episodes: []int{1}, Description: sceneAssetDescription}
-	settings := `{"asset_prompts":{"source":"mine","id":3,"label":"我的 · 构图","bodies":{"asset_prompts":"旧项目资产模板"}}}`
-	prompts := runSceneBreakdown(t, []drama.Asset{scene}, settings)
-	scenePrompts, assetPrompts := creativePrompts(prompts)
-	if len(scenePrompts) != 1 || len(assetPrompts) != 0 {
-		t.Fatalf("旧项目场景也应走内置场景模板：scene=%d asset=%d", len(scenePrompts), len(assetPrompts))
+	for _, extra := range []string{"", `,"scene_views":{"source":"builtin","bodies":{"scene_views":"旧版五格"}}`, `,"scene_views":{"source":"mine","bodies":{}}`} {
+		settings := `{"asset_prompts":{"source":"mine","id":3,"label":"我的 · 构图","bodies":{"asset_prompts":"旧项目资产模板"}}` + extra + "}"
+		scenes, assets := creativePrompts(runSceneBreakdown(t, []drama.Asset{scene}, settings))
+		if len(scenes) != 0 || len(assets) != 1 || !strings.Contains(assets[0], "旧项目资产模板") {
+			t.Errorf("应沿用原有资产图模板：额外设置 %q，scene=%d asset=%d", extra, len(scenes), len(assets))
+		}
 	}
-	if !strings.Contains(scenePrompts[0], sceneViewsHeading) || strings.Contains(scenePrompts[0], "旧项目资产模板") {
-		t.Fatalf("旧项目缺 scene_views 快照时应回落内置场景模板：%s", scenePrompts[0])
+}
+
+func TestDramaSceneViewsProjectDefaultAndReset(t *testing.T) {
+	ctx := context.Background()
+	r := newDramaMemory()
+	store := defaultPresetSnapshotStore()
+	svc, registry := dramaTestService(r, &dramaTextStreamer{}, nil, store)
+	dramaModelRegistry(registry, nil)
+	if err := createWithModels(r, svc, "", model.DramaImageModels{}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		view, err := svc.Get(ctx, 7, r.project.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		setting := view.PromptSettings["scene_views"]
+		if setting.Source != want || (want == "builtin" && (setting.ID != 0 || setting.Label != "跟随资产图提示词")) || view.PromptSettings["asset_prompts"].Source != "preset" {
+			t.Errorf("场景选择应为 %s 且不影响资产图预设，实际 %+v", want, setting)
+		}
+	}
+	check("builtin")
+	update := func(choice model.DramaPromptChoice) {
+		t.Helper()
+		if _, err := svc.Update(ctx, 7, r.project.ID, &model.UpdateDramaReq{Revision: r.project.Revision, Prompts: map[string]model.DramaPromptChoice{"scene_views": choice}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row := store.rows[4]
+	update(model.DramaPromptChoice{Source: "preset", ID: idcodec.ID(row.ID), Revision: row.Revision})
+	check("preset")
+	store.rows = nil // 即使目录暂缺也能恢复跟随。
+	update(model.DramaPromptChoice{Source: "builtin"})
+	check("builtin")
+}
+
+func TestDramaSceneViewsQuoteAndQueuedChoice(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, settings, changed string
+		calls                   int
+	}{
+		{"默认", "", scenePreset(t), 2},
+		{"独立场景", scenePreset(t), "", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newDramaMemory()
+			r.project.Ratio = "9:16"
+			r.project.PromptSettings = []byte(tc.settings)
+			dramaAddEpisode(r, 1, "第1集正文")
+			_, respond := sceneFakeModel([]drama.Asset{
+				{Type: "scene", Name: "村口", Aliases: []string{}, Episodes: []int{1}, Description: sceneAssetDescription},
+				{Type: "prop", Name: "钥匙", Aliases: []string{}, Episodes: []int{1}, Description: "铜钥匙"},
+			})
+			e := &dramaTextStreamer{respond: respond}
+			s, _ := dramaTestService(r, e, &dramaPipelineCanvas{mem: r})
+			for _, step := range []string{"breakdown", "asset_prompts"} {
+				r.project.PromptSettings = []byte(tc.settings)
+				req := &model.DramaJobReq{Step: step, Episodes: []int{1}}
+				calls := tc.calls
+				if step == "breakdown" {
+					calls += 2
+				}
+				quote, err := s.Estimate(ctx, 7, 1, req)
+				if err != nil || quote != 5*calls {
+					t.Fatalf("%s 估价=%d，期望 %d，err=%v", step, quote, 5*calls, err)
+				}
+				j, err := s.CreateJob(ctx, 7, 1, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r.credit.Frozen != quote {
+					t.Fatalf("冻结积分=%d，估价=%d", r.credit.Frozen, quote)
+				}
+				r.project.PromptSettings = []byte(tc.changed)
+				before := len(e.prompts)
+				if err = s.HandleDrama(ctx, 7, 1, uint64(j.ID)); err != nil {
+					t.Fatal(err)
+				}
+				if len(e.prompts)-before != calls || r.jobs[len(r.jobs)-1].Status != "succeeded" {
+					t.Fatalf("%s 必须按入队时选择执行，实际调用 %d 次，期望 %d", step, len(e.prompts)-before, calls)
+				}
+			}
+		})
 	}
 }

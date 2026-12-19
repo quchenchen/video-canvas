@@ -219,7 +219,7 @@ func (s *DramaService) snapshotPrompts(ctx context.Context, userID uint64, kind 
 			}
 			continue
 		}
-		if preset, ok := defaults[step]; ok && (choice.Source == "" || choice.Source == "builtin") {
+		if preset, ok := defaults[step]; ok && usePresetDefault(step, choice) {
 			out[step] = presetSetting(preset)
 			continue
 		}
@@ -237,6 +237,11 @@ func promptStepUnused(kind, step string) bool {
 	return kind == "script" && (step == "plan" || step == "scripts")
 }
 
+// usePresetDefault 场景组默认项只供新建个人模板起稿。项目未主动选用时，场景沿用资产图提示词。
+func usePresetDefault(step string, choice model.DramaPromptChoice) bool {
+	return step != "scene_views" && (choice.Source == "" || choice.Source == "builtin")
+}
+
 // requestedPresetDefaults 仅在提交真的需要默认项时查询目录。
 func (s *DramaService) requestedPresetDefaults(ctx context.Context, kind string, choices map[string]model.DramaPromptChoice, full bool) (map[string]model.DramaPromptPreset, error) {
 	if s.presets == nil {
@@ -244,7 +249,7 @@ func (s *DramaService) requestedPresetDefaults(ctx context.Context, kind string,
 	}
 	for _, step := range DramaPromptSteps {
 		choice, present := choices[step]
-		if (full || present) && !promptStepUnused(kind, step) && (choice.Source == "" || choice.Source == "builtin") {
+		if (full || present) && !promptStepUnused(kind, step) && usePresetDefault(step, choice) {
 			return s.presetDefaults(ctx)
 		}
 	}
@@ -293,6 +298,10 @@ func (s *DramaService) snapshotPrompt(ctx context.Context, userID uint64, step s
 // legacyDramaPrompt 保留升级前的恢复方案，不经过运营目录。
 func legacyDramaPrompt(step string) model.DramaPromptSetting {
 	setting := model.DramaPromptSetting{Source: "builtin", Label: "内置", Bodies: map[string]string{}}
+	if step == "scene_views" {
+		setting.Label = "跟随资产图提示词"
+		return setting
+	}
 	for _, page := range DramaPromptPages(step) {
 		setting.Bodies[page] = drama.PromptBody(page)
 	}
@@ -359,8 +368,8 @@ func (s *DramaService) promptViews(ctx context.Context, p *model.DramaProject) (
 	available := s.projectPresetAvailability(ctx, out)
 	for _, step := range DramaPromptSteps {
 		setting, ok := out[step]
-		if !ok {
-			setting = model.DramaPromptSetting{Source: "builtin", Label: "内置"}
+		if !ok || step == "scene_views" && (setting.Source == "" || setting.Source == "builtin") {
+			setting = legacyDramaPrompt(step)
 		}
 		saved := setting
 		setting.Bodies = nil

@@ -45,7 +45,7 @@ import { PROMPT_STEPS } from "@/utils/drama/prompts";
 import { PresetEditor, type PresetEdit } from "./preset-editor";
 
 const statuses = { enabled: "已启用", disabled: "已停用", archived: "已归档" } as const;
-const actions = { enable: "启用", disable: "停用", archive: "归档", default: "设为默认" } as const;
+const actions = { enable: "启用", disable: "停用", archive: "归档" } as const;
 
 const statusOptions = [["", "全部状态"], ...Object.entries(statuses)] as const;
 const headClass = "text-muted-foreground px-3 text-xs";
@@ -54,6 +54,7 @@ const columnCount = 5;
 function PresetTable({
   rows,
   defaultId,
+  defaultLabel,
   loading,
   onEdit,
   onAction,
@@ -61,6 +62,8 @@ function PresetTable({
 }: {
   rows: AdminPreset[];
   defaultId: string | undefined;
+  /** 场景组仅用于起草个人模板，其他组用于新项目的预选。 */
+  defaultLabel: string;
   loading: boolean;
   onEdit: (edit: PresetEdit) => void;
   onAction: (row: AdminPreset, action: PresetAction) => void;
@@ -99,7 +102,7 @@ function PresetTable({
                 <TableCell className="h-14 min-w-32 px-3 py-3 whitespace-normal font-medium">
                   <div className="flex max-w-64 flex-wrap items-center gap-1.5">
                     <span className="min-w-0 wrap-anywhere">{row.name}</span>
-                    {isDefault && <Tag tone="info">默认</Tag>}
+                    {isDefault && <Tag tone="info">{defaultLabel}</Tag>}
                   </div>
                 </TableCell>
                 <TableCell className="text-muted-foreground min-w-32 max-w-72 px-3 py-3 text-xs wrap-anywhere whitespace-normal">
@@ -132,7 +135,7 @@ function PresetTable({
                       <RowMoreMenu label={`${row.name}的更多操作`}>
                         {enabled && (
                           <DropdownMenuItem onClick={() => onAction(row, "default")}>
-                            设为默认
+                            设为{defaultLabel}
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuItem
@@ -184,6 +187,7 @@ export default function DramaPresetsPage() {
 
   const loading = result?.request !== request;
   const group = result?.groups?.find((item) => item.step === step);
+  const defaultLabel = step === "scene_views" ? "默认底稿" : "默认";
   const rows =
     !loading && group?.default_id
       ? group.items.filter((item) => !filter || item.status === filter)
@@ -203,15 +207,18 @@ export default function DramaPresetsPage() {
   const onAction = (row: AdminPreset, action: PresetAction) => {
     if (!group) return;
     const current = group.items.find((item) => item.id === group.default_id);
+    const actionLabel = action === "default" ? `设为${defaultLabel}` : actions[action];
     void confirm({
-      title: `${actions[action]}「${row.name}」`,
+      title: `${actionLabel}「${row.name}」`,
       description:
         action === "default"
-          ? `默认项：${current?.name ?? "—"} → ${row.name}。新项目将预选它，已建项目不变。`
+          ? step === "scene_views"
+            ? `新建个人场景模板时将预填「${row.name}」的正文。项目默认跟随资产图提示词，已建项目不变。`
+            : `默认项：${current?.name ?? "—"} → ${row.name}。新项目将预选它，已建项目不变。`
           : action === "enable"
             ? "启用后，创作者可以选用这条提示词。"
             : "创作者不能再新选这条提示词，已建项目仍可沿用其快照。",
-      confirmLabel: actions[action],
+      confirmLabel: actionLabel,
       destructive: action === "archive",
       onConfirm: async () => {
         try {
@@ -222,7 +229,7 @@ export default function DramaPresetsPage() {
             action === "default" ? group.revision : row.revision,
           );
           reload();
-          toast.success(`已${actions[action]}`);
+          toast.success(`已${actionLabel}`);
         } catch (cause) {
           reload();
           throw cause;
@@ -285,6 +292,7 @@ export default function DramaPresetsPage() {
           <PresetTable
             rows={rows}
             defaultId={group?.default_id}
+            defaultLabel={defaultLabel}
             loading={loading}
             onEdit={setEdit}
             onAction={onAction}
