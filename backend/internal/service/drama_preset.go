@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -83,11 +85,33 @@ func presetGroupView(step, language string, rows []model.DramaPromptPresetRow, a
 	return group
 }
 
+// presetBody 仅在展示或新选预设时，把 0048 播下且从未编辑的中文标准版映射到当前内置正文。
+// 按环节精确匹配原文摘要，避免同名或管理员另存的模板被替换。不回写库，不重新解释已冻结的快照。
+func presetBody(row model.DramaPromptPreset) string {
+	if row.Language != drama.LanguageZH || row.Status != model.DramaPresetEnabled || row.Revision != 1 || row.UpdatedBy != 0 {
+		return row.Body
+	}
+	var originalSHA256 string
+	switch row.Step {
+	case "scripts":
+		originalSHA256 = "512812f1593f7af84a820934bbd636ba6e9328bb2a1e1d287cfd8f5bb4013eae"
+	case "video":
+		originalSHA256 = "7062af3bf568defdeaa30d63882c03320f6ce9d7e18aefb9f9ff37701c780556"
+	default:
+		return row.Body
+	}
+	sum := sha256.Sum256([]byte(row.Body))
+	if hex.EncodeToString(sum[:]) == originalSHA256 {
+		return drama.PromptBody(DramaPromptPages(row.Step)[0])
+	}
+	return row.Body
+}
+
 // presetView 有意把管理字段与用户目录隔开。
 func presetView(row model.DramaPromptPreset, admin bool) model.DramaPromptPresetView {
 	item := model.DramaPromptPresetView{ID: idcodec.Encode(row.ID), Language: row.Language, Name: row.Name, Description: row.Description, Revision: row.Revision}
 	if admin {
-		item.Body, item.Status, item.UpdatedAt = row.Body, row.Status, &row.UpdatedAt
+		item.Body, item.Status, item.UpdatedAt = presetBody(row), row.Status, &row.UpdatedAt
 		if row.UpdatedBy > 0 {
 			item.UpdatedBy = idcodec.Encode(row.UpdatedBy)
 		}
@@ -96,7 +120,7 @@ func presetView(row model.DramaPromptPreset, admin bool) model.DramaPromptPreset
 }
 
 // PromptTemplates 给个人编辑器提供当前默认正文；旧测试或停用目录时沿用代码内置。
-// lang 是项目成片语言：英文项目拿到的是英文默认正文，中文项目与改动前逐字一致。
+// lang 是项目成片语言。只读取对应语言的默认项，中文原始种子与后台目录保持一致。
 func (s *DramaService) PromptTemplates(ctx context.Context, lang string) ([]DramaPromptTemplateView, error) {
 	lang = drama.NormalizeLanguage(lang)
 	defaults, err := s.presetDefaults(ctx, lang)
@@ -108,7 +132,7 @@ func (s *DramaService) PromptTemplates(ctx context.Context, lang string) ([]Dram
 		key := DramaPromptPages(step)[0]
 		body := drama.PromptBodyLang(key, lang)
 		if preset, ok := defaults[step]; ok {
-			body = preset.Body
+			body = presetBody(preset)
 		}
 		items = append(items, DramaPromptTemplateView{Step: step, Pages: []DramaPromptPageView{{Key: key, Label: DramaPromptStepLabel(step), Body: body}}})
 	}
