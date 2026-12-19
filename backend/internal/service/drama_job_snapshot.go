@@ -63,7 +63,7 @@ func (s *DramaService) snapshotDramaJob(ctx context.Context, tx repository.Drama
 	// 预设与个人正文都带语言：只能选与成片语言一致的那一份。
 	// 旧快照没有语言字段，按中文处理——改动前它们只可能是中文正文。
 	if setting.Source != "" && setting.Source != "builtin" && drama.NormalizeLanguage(setting.Language) != lang {
-		return errcode.ErrDramaCustomPrompt.WithMsg("所选提示词与成片语言不一致，请在项目设置里改成同一语言的提示词")
+		return errcode.ErrDramaCustomPrompt.WithText("errors.drama.promptLanguageMismatch", "所选提示词与成片语言不一致，请在项目设置里改成同一语言的提示词", nil)
 	}
 	cfg := dramaJobConfig{Snapshot: *snap, Prompt: setting, KnownCast: []drama.CastEntry{}, Language: lang}
 	for _, group := range dramaExtraGroups(j.Step) {

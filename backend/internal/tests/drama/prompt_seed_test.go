@@ -32,7 +32,7 @@ var (
 // 一份在 0070 迁移（后台可编辑的初始值）。改了 MD 不改迁移，库里的「标准版」就是旧的，
 // 运营以为自己在改最新版提示词；反过来也一样。只在测试里能挡住这种漂移。
 func TestEnglishPresetsSeededFromBuiltin(t *testing.T) {
-	raw, err := fs.ReadFile(migrations.FS, "0098_drama_prompt_language.sql")
+	raw, err := fs.ReadFile(migrations.FS, "0099_drama_prompt_language.sql")
 	if err != nil {
 		t.Fatalf("读取迁移失败：%v", err)
 	}

@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 
@@ -18,7 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useRetained } from "@/hooks/use-retained";
 import { checkBoardTemplate } from "@/utils/drama/placeholders";
-import { PROMPT_BODY_MAX, promptStepName } from "@/utils/drama/prompts";
+import { PROMPT_BODY_MAX } from "@/utils/drama/prompts";
 
 export type PresetEdit = { row?: AdminPreset; copy?: boolean; originalBody?: string };
 
@@ -74,13 +75,18 @@ function PresetEditorForm({
   saving: boolean;
   setSaving: (saving: boolean) => void;
 }) {
+  const { t } = useTranslation("admin");
   const [name, setName] = useState(edit.copy ? "" : (edit.row?.name ?? ""));
   const [description, setDescription] = useState(edit.row?.description ?? "");
   const [body, setBody] = useState(edit.originalBody ?? edit.row?.body ?? "");
   const [error, setError] = useState<string>();
   const updating = edit.row && !edit.copy ? edit.row : null;
-  const title = edit.copy ? "复制提示词" : updating ? "编辑提示词" : "新建提示词";
-  // 已有条目以自身语言为准；新建 / 复制归到当前 tab
+  const title = edit.copy
+    ? t("screens.copyPrompt")
+    : updating
+      ? t("screens.editPrompt")
+      : t("screens.createPrompt");
+  /** 编辑时使用原条目的语言，新建和复制时采用当前选择的语言。 */
   const targetLanguage = updating?.language ?? language;
   const submit = async () => {
     if (saving || !name.trim() || !body.trim()) return;
@@ -100,7 +106,7 @@ function PresetEditorForm({
         revision: updating?.revision,
       });
     } catch (cause) {
-      setError(dramaErrorMessage(cause, "保存失败，请稍后重试"));
+      setError(dramaErrorMessage(cause, t("screens.saveFailed")));
     } finally {
       setSaving(false);
     }
@@ -116,19 +122,20 @@ function PresetEditorForm({
     >
       <DialogHeader className="shrink-0 px-6 pt-6 pr-14 pb-4">
         <DialogTitle>
-          {title} · {promptStepName(step)} · {targetLanguage === "en" ? "English" : "中文"}
+          {title} · {t(`screens.${step === "video" ? "videoPrompt" : step}`)} ·{" "}
+          {targetLanguage === "en" ? "English" : "中文"}
         </DialogTitle>
         <DialogDescription>
           {updating?.status === "enabled"
-            ? "保存后，新选择将使用新版；已建项目仍沿用原正文。"
+            ? t("screens.presetActiveHint")
             : updating
-              ? "只编辑可替换的正文，不改变生成协议。"
-              : "新模板保存为停用状态，启用后创作者才可选择。"}
+              ? t("screens.presetEditHint")
+              : t("screens.presetCreateHint")}
         </DialogDescription>
       </DialogHeader>
       <div className="grid min-h-0 gap-4 overflow-y-auto px-6 pb-4">
         <label className="grid gap-1.5">
-          模板名称
+          {t("screens.template")}
           <Input
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -139,7 +146,7 @@ function PresetEditorForm({
           />
         </label>
         <label className="grid gap-1.5">
-          用途说明
+          {t("screens.purposeDescription")}
           <Input
             value={description}
             onChange={(event) => setDescription(event.target.value)}
@@ -148,7 +155,7 @@ function PresetEditorForm({
           />
         </label>
         <label className="grid gap-1.5">
-          提示词正文
+          {t("screens.promptBody")}
           <Textarea
             value={body}
             onChange={(event) => setBody(event.target.value)}
@@ -161,7 +168,10 @@ function PresetEditorForm({
         </label>
         {step === "board" && (
           <p className="text-muted-foreground text-xs">
-            必须保留 {"{{画面}}"}；可用 {"{{格数}}、{{列数}}、{{行数}}、{{比例}}"}。
+            {t("screens.boardTokens", {
+              required: "{{画面}}",
+              optional: "{{格数}}、{{列数}}、{{行数}}、{{比例}}",
+            })}
           </p>
         )}
         {error && (
@@ -172,10 +182,11 @@ function PresetEditorForm({
       </div>
       <DialogFooter className="m-0 shrink-0">
         <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
-          取消
+          {t("screens.cancel")}
         </Button>
         <Button type="submit" disabled={saving || !name.trim() || !body.trim()}>
-          {saving && <Loader2 className="animate-spin" />}保存
+          {saving && <Loader2 className="animate-spin" />}
+          {t("screens.save")}
         </Button>
       </DialogFooter>
     </form>

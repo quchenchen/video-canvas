@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -146,6 +147,7 @@ export function ProjectSettingsBody({
   const [value, setValue] = useState<StartPrompts>(() => settingsToPrompts(drama.promptSettings));
   const [imageModels, setImageModels] = useState<DramaImageModels>(() => drama.imageModels);
   const [textModel, setTextModel] = useState(drama.textModel);
+  const { t } = useTranslation("home");
   const [language, setLanguage] = useState(drama.language);
   const [editor, setEditor] = useState<{ step: PromptStep; item: MyPrompt | null } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -247,14 +249,14 @@ export function ProjectSettingsBody({
       </DialogHeader>
       <div className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto px-2 py-4">
         <ProjectStyleSummary />
-        <Section label="成片语言">
+        <Section label={t("dramaWorkspace.productionLanguage")}>
           <div className="grid gap-2 px-3">
             {languageLocked ? (
               <div
                 className="text-muted-foreground text-[13px]"
-                title="已经有剧本，改语言会让已有文案和资源名中英夹生；要换语言请新建项目"
+                title={t("dramaWorkspace.productionLanguageHint")}
               >
-                {languageName(language)}（已开写，不能再改）
+                {t("dramaWorkspace.productionLanguageLocked", { language: languageName(language) })}
               </div>
             ) : (
               <>

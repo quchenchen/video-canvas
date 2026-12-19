@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Loader2 } from "lucide-react";
 
@@ -290,6 +291,7 @@ export function StartBody({
   onSubmit: (input: CreateDramaInput) => Promise<void>;
 }) {
   const { genres, styles } = useDramaStyles();
+  const { t } = useTranslation("home");
   const [form, setForm] = useState<StartForm>(() => initialForm(pre));
   const [secondsDraft, setSecondsDraft] = useState(() => form.seconds);
   const [editor, setEditor] = useState<{ step: PromptStep; item: MyPrompt | null } | null>(null);
@@ -558,7 +560,7 @@ export function StartBody({
             </div>
           </Field>
 
-          <Field label="成片语言">
+          <Field label={t("dramaWorkspace.productionLanguage")}>
             <div className="flex flex-wrap items-center gap-2">
               <ChipPopover
                 variant="field"

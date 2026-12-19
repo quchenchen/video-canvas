@@ -21,9 +21,9 @@ func TestDramaPresetMigrationSeedsOriginalsAndDoesNotOverwriteEdits(t *testing.T
 	db := isolatedDB(t)
 	ctx := context.Background()
 	// 模拟 0048 之前的老库：预设表还不存在。因此排除 0048（建表与播种），
-	// 也排除所有依赖这张表的后续迁移（0079 更新默认正文、0098 提示词语言维度）——它们在这里跑会因缺表失败，
+	// 也排除所有依赖这张表的后续迁移（0079 更新默认正文、0099 提示词语言维度）——它们在这里跑会因缺表失败，
 	// 或被记成"已执行"而在后面真正的升级里被跳过。
-	if err := migration.Run(ctx, db, migration.Options{FS: migrationsExcept(t, "0048_", "0079_", "0097_", "0098_"), Logger: testLogger()}); err != nil {
+	if err := migration.Run(ctx, db, migration.Options{FS: migrationsExcept(t, "0048_", "0079_", "0098_", "0099_"), Logger: testLogger()}); err != nil {
 		t.Fatal(err)
 	}
 	runReal(t, db)
@@ -45,7 +45,7 @@ func TestDramaPresetMigrationSeedsOriginalsAndDoesNotOverwriteEdits(t *testing.T
 		t.Fatal(err)
 	}
 	runReal(t, db)
-	script, err := fs.ReadFile(migrations.FS, "0098_drama_prompt_language.sql")
+	script, err := fs.ReadFile(migrations.FS, "0099_drama_prompt_language.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func assertPresetRace(t *testing.T, svc *service.DramaService, presetID uint64, 
 // 先用老库写入真实的运营数据，再升级语言维度。升级后才改模板，无法发现启动时的覆盖。
 func TestDramaLanguageUpgradePreservesPresetsAndSnapshots(t *testing.T) {
 	db := isolatedDB(t)
-	before := migrationsExcept(t, "0097_", "0098_")
+	before := migrationsExcept(t, "0098_", "0099_")
 	if err := migration.Run(context.Background(), db, migration.Options{FS: before, Logger: testLogger()}); err != nil {
 		t.Fatal(err)
 	}

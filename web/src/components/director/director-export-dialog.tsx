@@ -21,7 +21,7 @@ import {
   type ExportResolution,
 } from "@/utils/director/export";
 import {
-  UNSUPPORTED_EXPORT_MESSAGE,
+  unsupportedExportMessage,
   canExportVideo,
   createExportEngine,
 } from "@/utils/director/export-engine";
@@ -175,7 +175,7 @@ export function DirectorExportDialog({
   const locked = running || phase === "done";
   const blocked =
     supported === false
-      ? UNSUPPORTED_EXPORT_MESSAGE
+      ? unsupportedExportMessage()
       : chosen.length === 0
         ? "至少选一台机位"
         : null;
@@ -303,7 +303,7 @@ export function DirectorExportDialog({
 
         <p className="text-muted-foreground mt-3 text-[11px] tabular-nums">
           {supported === false
-            ? UNSUPPORTED_EXPORT_MESSAGE
+            ? unsupportedExportMessage()
             : running
               ? "导出中，请保持页面在前台"
               : `预计约 ${estimateMb.toFixed(1)}MB（粗估）· 逐帧离线渲染，不依赖实时播放`}

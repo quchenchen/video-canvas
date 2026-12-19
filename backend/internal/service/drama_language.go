@@ -34,7 +34,7 @@ func checkLanguageChange(ctx context.Context, tx repository.DramaTx, p *model.Dr
 	}
 	for _, ep := range eps {
 		if strings.TrimSpace(ep.ScriptMD) != "" {
-			return errcode.ErrInvalidParams.WithMsg("已经有剧本，不能改完成片语言；请新建一个项目再选语言")
+			return errcode.ErrInvalidParams.WithText("errors.drama.scriptLanguageLocked", "已有剧本，无法更改成片语言。请新建项目再选语言", nil)
 		}
 	}
 	return nil

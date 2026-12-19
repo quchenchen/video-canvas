@@ -2,10 +2,14 @@ package service_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"video-canvas/internal/drama"
 	"video-canvas/internal/model"
+	"video-canvas/internal/pkg/errcode"
+	"video-canvas/internal/pkg/i18n"
 	"video-canvas/internal/pkg/idcodec"
 )
 
@@ -36,6 +40,14 @@ func TestDramaLanguagePatchUsesFinalLanguage(t *testing.T) {
 			got, err := svc.Update(context.Background(), 7, mem.project.ID, patch)
 			if lang != target {
 				dramaCheckCode(t, err, 67031)
+				var biz *errcode.Error
+				if !errors.As(err, &biz) {
+					t.Fatal(err)
+				}
+				message := i18n.T(i18n.EnUS, biz.Key, biz.Msg, biz.Params)
+				if !strings.Contains(message, row.Name) || !strings.Contains(message, "Chinese") || !strings.Contains(message, "English") {
+					t.Fatalf("英文错误提示应保留模板名并说明两种语言，实际为 %q", message)
+				}
 				if mem.project.Revision != before || mem.project.Language != drama.LanguageZH {
 					t.Fatal("语言不匹配时不应修改项目")
 				}

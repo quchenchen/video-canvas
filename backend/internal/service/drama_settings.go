@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -68,14 +67,14 @@ var boardPlaceholderRE = regexp.MustCompile(`\{\{([^{}]*)\}\}`)
 func checkBoardTemplate(body string) error {
 	for _, m := range boardPlaceholderRE.FindAllStringSubmatch(body, -1) {
 		if !slices.Contains(boardPlaceholders, m[1]) {
-			return errcode.ErrDramaPromptInvalid.WithMsg("不认识的占位符 " + m[0])
+			return errcode.ErrDramaPromptInvalid.WithText("errors.drama.unknownPlaceholder", "不认识的占位符 {{placeholder}}", map[string]any{"placeholder": m[0]})
 		}
 	}
 	if rest := boardPlaceholderRE.ReplaceAllString(body, ""); strings.Contains(rest, "{{") || strings.Contains(rest, "}}") {
-		return errcode.ErrDramaPromptInvalid.WithMsg("占位符没写完整，花括号要成对写成 {{名字}}")
+		return errcode.ErrDramaPromptInvalid.WithText("errors.drama.incompletePlaceholder", "占位符没写完整，花括号要成对写成 {{name}}", nil)
 	}
 	if !strings.Contains(body, boardShotsPlaceholder) {
-		return errcode.ErrDramaPromptInvalid.WithMsg("故事板提示词必须保留 " + boardShotsPlaceholder)
+		return errcode.ErrDramaPromptInvalid.WithText("errors.drama.requiredBoardPlaceholder", "故事板提示词必须保留 {{placeholder}}", map[string]any{"placeholder": boardShotsPlaceholder})
 	}
 	return nil
 }
@@ -130,7 +129,7 @@ func (s *DramaService) SavePrompt(ctx context.Context, userID, id uint64, req *m
 			return nil, promptError(err)
 		}
 		if req.Revision < 1 {
-			return nil, errcode.ErrInvalidParams.WithMsg("更新提示词必须提供 revision")
+			return nil, errcode.ErrInvalidParams.WithText("errors.drama.promptRevisionRequired", "更新提示词必须提供 revision", nil)
 		}
 		row.Revision = req.Revision
 		row.CreatedAt = old.CreatedAt
@@ -285,10 +284,7 @@ func (s *DramaService) snapshotPrompt(ctx context.Context, userID uint64, step s
 				zap.String("prompt_language", row.Language),
 				zap.String("project_language", lang),
 			)
-			return nil, errcode.ErrDramaPromptNotFound.WithMsg(fmt.Sprintf(
-				"%s：选中的「我的 · %s」是%s提示词，成片语言是%s，请换成%s的提示词",
-				DramaPromptStepLabel(step), row.Name, dramaLanguageName(row.Language), dramaLanguageName(lang), dramaLanguageName(lang),
-			))
+			return nil, promptLanguageMismatch(errcode.ErrDramaPromptNotFound, row.Name, lang)
 		}
 		for page, body := range promptView(*row).Bodies {
 			setting.Bodies[page] = body
@@ -328,14 +324,14 @@ func presetSetting(row model.DramaPromptPreset) model.DramaPromptSetting {
 // snapshotPreset 校验分类、可选状态和修订号，过期时绝不替换用户的选择。
 func (s *DramaService) snapshotPreset(ctx context.Context, step string, choice model.DramaPromptChoice, lang string) (*model.DramaPromptSetting, error) {
 	if s.presets == nil || choice.ID == 0 || choice.Revision < 1 {
-		return nil, errcode.ErrDramaPresetChanged.WithMsg(DramaPromptStepLabel(step) + "：提示词已移除或更新，请刷新后重新选择")
+		return nil, errcode.ErrDramaPresetChanged.WithText("errors.drama.promptPresetChanged", "{{step}}：提示词已移除或更新，请刷新后重新选择", map[string]any{"step": DramaPromptStepLabel(step)})
 	}
 	row, err := s.presets.Preset(ctx, uint64(choice.ID))
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return nil, err
 	}
 	if err != nil || row.Step != step || row.Status != model.DramaPresetEnabled || row.Revision != choice.Revision || strings.TrimSpace(row.Body) == "" {
-		return nil, errcode.ErrDramaPresetChanged.WithMsg(DramaPromptStepLabel(step) + "：提示词已移除或更新，请刷新后重新选择")
+		return nil, errcode.ErrDramaPresetChanged.WithText("errors.drama.promptPresetChanged", "{{step}}：提示词已移除或更新，请刷新后重新选择", map[string]any{"step": DramaPromptStepLabel(step)})
 	}
 	// 中文预设不能给英文项目用：正文里写着「写出完整的中文剧本」，混用出来的集是中英夹生的
 	if drama.NormalizeLanguage(row.Language) != lang {
@@ -347,10 +343,7 @@ func (s *DramaService) snapshotPreset(ctx context.Context, step string, choice m
 			zap.String("preset_language", row.Language),
 			zap.String("project_language", lang),
 		)
-		return nil, errcode.ErrDramaPresetChanged.WithMsg(fmt.Sprintf(
-			"%s：选中的「%s」是%s提示词，成片语言是%s，请换成%s的提示词",
-			DramaPromptStepLabel(step), row.Name, dramaLanguageName(row.Language), dramaLanguageName(lang), dramaLanguageName(lang),
-		))
+		return nil, promptLanguageMismatch(errcode.ErrDramaPresetChanged, row.Name, lang)
 	}
 	setting := presetSetting(*row)
 	return &setting, nil
@@ -491,10 +484,11 @@ func boardPromptBodies(setting model.DramaPromptSetting) map[string]string {
 	return map[string]string{"board": body}
 }
 
-// dramaLanguageName 是给用户看的语言名：错误提示里要能看出是哪一边不符。
-func dramaLanguageName(lang string) string {
-	if drama.NormalizeLanguage(lang) == drama.LanguageEN {
-		return "英文"
+// promptLanguageMismatch 在两种界面语言中都点明所选提示词的语言和项目需要的语言。
+func promptLanguageMismatch(base *errcode.Error, name, projectLanguage string) *errcode.Error {
+	params := map[string]any{"name": name}
+	if projectLanguage == drama.LanguageEN {
+		return base.WithText("errors.drama.requiresEnglishPrompt", "选中的「{{name}}」是中文提示词，成片语言是英文，请换成英文提示词", params)
 	}
-	return "中文"
+	return base.WithText("errors.drama.requiresChinesePrompt", "选中的「{{name}}」是英文提示词，成片语言是中文，请换成中文提示词", params)
 }
