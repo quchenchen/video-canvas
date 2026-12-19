@@ -558,8 +558,7 @@ export function unsafeReferenceId(value: unknown): boolean {
 
 /** 对用户指出需要更换哪类素材。 */
 export function referenceIdHint(kind: RefKind): string {
-  const label = REF_KEYS.find((ref) => ref.kind === kind)?.label ?? "参考素材";
-  return `${label}编号超出可用范围，请移除或更换素材`;
+  return i18n.t("generation:capabilities.refIdOutOfRange", { kind: refKindName(kind) });
 }
 
 /** 有没有图片引用：上游连着已经出图的图片节点，或手动添加过参考图；还没出图的上游不算 */
