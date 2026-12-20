@@ -7,16 +7,13 @@
 
 <div align="center">
 
-# Kule 连镜
+# 连镜特制版 · Kule Special Edition
 
-**Meaning lives between the shots.**
+**Plan a shot with AI, then rehearse it on the canvas.**
 
-Take the barrier out of AI video creation, so everyone can turn their own ideas into reality.
+This independently maintained community fork of [Kule](https://github.com/zaylora/video-canvas) connects the Skill Gallery, Xiaojing (小镜), the canvas and the 3D Director. Try the framing and camera movement before spending credits on generation.
 
-Import a novel, a set of product images, or just a passing thought.
-Kule breaks it into characters and shots, connects the steps on a canvas, and turns it into video, one step at a time.
-
-[Live demo](https://canvas.vbing.site) · [What you can do](#what-you-can-do) · [Self-hosting](#self-hosting) · [简体中文](README.zh-CN.md)
+[Special Edition features](#special-edition-features) · [Self-hosting](#self-hosting) · [Latest stable release](https://github.com/quchenchen/video-canvas/releases/latest) · [Upstream demo](https://canvas.vbing.site) · [简体中文](README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
 [![GitHub Release](https://img.shields.io/github/v/release/quchenchen/video-canvas?label=version)](https://github.com/quchenchen/video-canvas/releases)
@@ -24,9 +21,24 @@ Kule breaks it into characters and shots, connects the steps on a canvas, and tu
 
 </div>
 
-This fork of [Kule](https://github.com/zaylora/video-canvas) ships its own stable releases. See the [branch and release guide](docs/fork-release.md) (Chinese).
+## Special Edition features
 
-## Sponsorship
+For a concert entrance, start with the multi-reference performance example in the **Skill Gallery**. Discuss the timing with **Xiaojing**, choose a canvas and rehearse a push from a medium shot to a close-up in the **3D Director**. Decide which shots to generate after reviewing the move.
+
+| Goal | What you can do |
+| --- | --- |
+| Find a starting point | Browse thumbnails, required inputs, steps and example prompts. Try a character turnaround or a product hero image, or use a skill to plan a canvas workflow. |
+| Take a conversation onto the canvas | Work out the plan in chat, then carry it into a new canvas or one you can edit. Approving a plan and authorizing generation are separate decisions. |
+| Rehearse a shot | Position characters and props, set lights and cameras, animate a move, save snapshots, import GLB models and export video offline. Xiaojing can help stage the current scene. |
+| Keep locations consistent | Choose short drama prompts by language. Keep the built-in scene prompt, choose a single wide view for detail or use a five-panel sheet to check sightlines across camera angles. |
+| Direct video generation | Use Seedance 2.6 through Volcengine Ark. First and last frames define the endpoints of a move. An optional storyboard guides composition in multi-reference mode only. |
+| Organize nodes from a terminal | Use the [CLI](cli/README.md) to duplicate personal canvas nodes, inspect or replace references and arrange nodes. Run `vc skill check` for a read-only check of permissions, model capabilities and local tools. |
+
+**Setup** — An administrator must enable the models for Xiaojing and media generation. [Sculta modeling](docs/design/3D导演台/3D导演台.md#sculta-建模) is optional and its executable ships separately. Manual staging, GLB import and camera previews work without it.
+
+**Releases** — `master` tracks upstream. We publish Special Edition from `main`. For example, `v0.8.5-fork.1` is the first revision based on upstream v0.8.5. Tags ending in `-rc.N` are test builds. The installer selects this fork’s latest stable release. The upstream demo may show a different feature set. See the [changelog](CHANGELOG.md) and [release guide](docs/fork-release.md).
+
+## Upstream sponsorship
 
 <table>
   <tr>
@@ -113,7 +125,7 @@ This fork of [Kule](https://github.com/zaylora/video-canvas) ships its own stabl
 
 ## Get started in three steps
 
-1. Open the [live demo](https://canvas.vbing.site) and register.
+1. Open your [self-hosted Special Edition](#self-hosting) and register.
 2. Share your idea or import your material: write what you want to make on the home page, or import a script, a novel or product images.
 3. Let AI break it down, then connect the steps into a video: confirm each step in a studio, or connect nodes into a flow on the canvas and generate.
 
@@ -154,8 +166,8 @@ When it finishes, open `http://{your-ip}:38080`. When accessing through an IP or
 ### First run
 
 1. Open the app and register. The first account in the system becomes the super admin.
-2. Go to **Admin console → Channels**, choose a provider plugin, enter the Base URL and API key, and save once the connectivity check passes.
-3. Fetch or create models under the channel, validate them and enable them.
+2. Go to **Admin console → Channels** and save the provider’s base URL and API key.
+3. Fetch or create models under the channel, select the matching protocol plugin, then validate and enable the models.
 4. Go back to the home page to generate, or create a canvas and organize the generation flow with nodes.
 
 ### Updates
@@ -217,7 +229,7 @@ Thanks to everyone who has contributed to Kule:
 
 - [LINUX DO](https://linux.do) — a new kind of ideal community
 
-## Contact
+## Contact the upstream project
 
 <table>
   <tr>
@@ -230,7 +242,7 @@ Thanks to everyone who has contributed to Kule:
   </tr>
 </table>
 
-## Buy the author a coffee
+## Buy the upstream author a coffee
 
 If Kule helps you, you can buy the author a coffee by scanning the WeChat code below. It supports ongoing development and maintenance.
 
