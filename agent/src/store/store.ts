@@ -681,6 +681,16 @@ export class AgentStore {
 
   // ---- 审批 ----
 
+  /** 等待状态与对应的审批一起提交，进程中途退出时不会留下无法决定的运行。 */
+  beginApproval(input: NewApproval, t: number): { approval: Approval; status: string } | undefined {
+    return this.#tx(() => {
+      if (this.listApprovals(input.runId).some((p) => p.toolCallId === input.toolCallId)) return;
+      const status = input.kind === "ask" ? "waiting_input" : "waiting_approval";
+      this.updateRunIf(input.runId, ["running", "waiting_approval", "waiting_input"], { status });
+      return { approval: this.createApproval(input, t), status };
+    });
+  }
+
   /** 使用与过期时间相同的创建时刻，避免两次读取时钟使审批有效期少一个毫秒 */
   createApproval(in_: NewApproval, t = this.#now()): Approval {
     try {

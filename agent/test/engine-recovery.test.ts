@@ -244,6 +244,45 @@ test("没有 Pi 任务可续的运行（刚创建就被杀）：直接标为中�
     await engine.close();
   }));
 
+test("另一连接不能在审批写入之前看到等待状态", () =>
+  withFiles(
+    {
+      turns: [{ tools: [{ id: "call_g", name: "generate_media" }] }],
+      propose: {
+        generate: {
+          payload: { items: [] },
+          quote_credits: 5,
+          summary: "申请生成",
+          content: "请确认",
+        },
+      },
+    },
+    async (f) => {
+      const observer = openStore(f.db, { workerId: 2 });
+      try {
+        const insert = f.store.createApproval.bind(f.store);
+        let visibleStatus: string | undefined;
+        f.store.createApproval = (input, t) => {
+          visibleStatus = observer.getRun("1", input.runId).status;
+          return insert(input, t);
+        };
+        const engine = await f.openEngine();
+        const run = await engine.startRun({
+          userId: "1",
+          sessionId: f.sessionId,
+          message: "生成",
+          modelKey: "claude",
+        });
+        await engine.idle();
+        assert.equal(visibleStatus, "running");
+        assert.equal(observer.getRun("1", run.id).status, "waiting_approval");
+        assert.equal(observer.listApprovals(run.id).length, 1);
+      } finally {
+        observer.close();
+      }
+    },
+  ));
+
 test("等审批的运行不受重启影响：重启后用户仍可决定，审批执行、结果交给模型、运行做完", () =>
   withFiles(
     {
