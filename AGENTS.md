@@ -27,6 +27,11 @@
 - 不需要使用 playright 进行端到端测试
 - 前端格式化和 lint 只用仓库自带的 oxfmt / oxlint（`web/` 下 `bun run format`、`bun run format:check`、`bun run lint`），不要用 prettier 或编辑器的默认格式化，否则会把无关代码改成另一种风格。本机默认 node 是 v16，直接跑会报 `ERR_UNKNOWN_FILE_EXTENSION`，改用 `bun node_modules/oxfmt/bin/oxfmt <文件>` 和 `bun node_modules/oxlint/bin/oxlint src`。
 
+## Commit 与 PR 粒度
+
+- **每完成一个功能点就单独提交一次 commit**。检查通过后立即提交，再开始下一个功能点。禁止攒多个功能点一起提交。提交信息写清改了什么、为什么改，方便追溯。
+- **一个 PR 只包含一个功能点**。能独立验收的功能或修复必须拆成不同的 PR，即使已分别提交 commit 也不能合并到同一个 PR。该功能点所需的实现、测试、迁移和文档随功能一起提交。
+
 ## 格式与提交前检查
 
 CI 经常因为格式 / lint 挂掉返工，下面几条是硬约束：

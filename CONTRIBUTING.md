@@ -70,7 +70,7 @@ docs(design): 3D 导演台补充面板可拖动调节的设计记录
 Notes:
 
 - Write commit messages people can understand. No "wip", "fix bug" or "update".
-- One commit, one independently understandable change. A schema change goes in the same commit as its migration file and tests.
+- **Commit each feature or fix separately as soon as it passes its checks.** Explain what changed and why in the commit message. A schema change goes in the same commit as its migration file and tests.
 - **Do not edit** `VERSION` by hand; the release process maintains it.
 
 ### Changelog
@@ -116,7 +116,7 @@ Running `pre-commit install` is recommended; it runs most of these checks on com
    - **How verified**: commands you ran, what you checked by hand, and the results;
    - **UI changes**: before / after screenshots or a recording;
    - **Risk and compatibility**: migrations, API or configuration changes, effect on existing data.
-4. **Keep it small and focused**: one purpose per PR, reviewable in one sitting. Split large changes, or open a draft PR early to discuss direction.
+4. **Limit each PR to one feature or fix.** Open separate PRs for changes that can be accepted independently, even if they already have separate commits. For a large feature, you can open a draft PR early to discuss direction.
 5. Mark unfinished work as **Draft** and switch to Ready for review when done.
 6. CI runs backend and frontend checks and tests. **A PR with failing CI is not merged**, so look at the failure yourself first.
 

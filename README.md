@@ -7,7 +7,7 @@
 
 <div align="center">
 
-# Kule
+# Kule 连镜
 
 **Meaning lives between the shots.**
 

@@ -195,7 +195,7 @@ const USAGE = cliText(
   model show <模型key>                            看这个模型的参数（--param 能填什么）与参考素材上限
   credits                                         余额 / 冻结 / 可用积分
 
-生成（提交后产物由服务端写回节点，无需打开画布）
+生成（同时指定 --canvas 和 --node 才会写回节点。两者都省略时为临时任务，结果不回填画布）
   generate image|video|audio|text --model <模型key> [--canvas <画布编号> --node <节点id>]
             [--prompt 提示词] [--param 名=值]... [--input '<json>'|@文件|-]
             [--ref-image 素材id]... [--ref-video 素材id]... [--ref-audio 素材id]...
