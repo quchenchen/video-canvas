@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # 一键部署（Linux / macOS），无需克隆仓库：
-#   curl -fsSL https://raw.githubusercontent.com/zaylora/video-canvas/master/scripts/deploy.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/quchenchen/video-canvas/main/scripts/deploy.sh | bash
 # 可选参数：bash -s -- --dir PATH --port 8080 --origin https://canvas.example.com --tag 0.1.6
 set -euo pipefail
 
-REPO="zaylora/video-canvas"
+REPO="quchenchen/video-canvas"
 RAW="https://raw.githubusercontent.com/$REPO"
 DIR="$PWD/video-canvas"
 ORIGIN=""
@@ -42,7 +42,7 @@ if [ -z "$TAG" ]; then
 fi
 TAG="${TAG#v}"
 REF="v$TAG"
-[ "$TAG" = "latest" ] && REF="master"
+[ "$TAG" = "latest" ] && REF="main"
 
 mkdir -p "$DIR"
 cd "$DIR"
@@ -50,7 +50,7 @@ cd "$DIR"
 echo "==> 部署目录：$DIR，版本：$TAG"
 # compose 文件在仓库根目录；取与镜像同一版本的那份
 curl -fsSL "$RAW/$REF/docker-compose.yml" -o docker-compose.yml
-curl -fsSL "$RAW/master/scripts/update.sh" -o update.sh && chmod +x update.sh || echo "[提示] 未能下载 update.sh，已跳过。" >&2
+curl -fsSL "$RAW/main/scripts/update.sh" -o update.sh && chmod +x update.sh || echo "[提示] 未能下载 update.sh，已跳过。" >&2
 
 if [ -f .env ]; then
   echo "==> 沿用已有 .env（不重新生成密钥）"

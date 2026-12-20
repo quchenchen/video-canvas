@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, main, codex/integration]
   pull_request:
 
 permissions:
@@ -76,6 +76,10 @@ jobs:
             echo "$changed"
             exit 1
           fi
+
+      - name: Verify fork release channels
+        working-directory: .
+        run: bash scripts/test-fork-release.sh
 
       - name: Build
         run: go build ./...

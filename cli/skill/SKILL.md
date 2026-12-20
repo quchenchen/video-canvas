@@ -41,7 +41,7 @@ vc credits            # 余额 / 冻结 / 可用：花钱之前先看
 没装时从 GitHub Release 装（需要 Node 22.18+），再把这份技能装进助手：
 
 ```bash
-npm i -g https://github.com/zaylora/video-canvas/releases/latest/download/video-canvas-cli.tgz
+npm i -g https://github.com/quchenchen/video-canvas/releases/latest/download/video-canvas-cli.tgz
 vc skill install
 vc login --base <站点>        # 浏览器里确认一次；确认前核对页面上的用户码与终端一致
 ```

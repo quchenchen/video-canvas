@@ -35,8 +35,8 @@ const (
 	statementLockTimeout = "30s"
 )
 
-// fileNamePattern 是迁移文件名规则：四位编号_小写下划线描述，.notx.sql 表示不包事务。
-var fileNamePattern = regexp.MustCompile(`^[0-9]{4}_[a-z0-9_]+(\.notx)?\.sql$`)
+// fileNamePattern 是迁移文件名规则：上游四位数字或 Fork 的 f 加三位数字，后接下划线与小写下划线描述，.notx.sql 表示不包事务。
+var fileNamePattern = regexp.MustCompile(`^([0-9]{4}|f[0-9]{3})_[a-z0-9_]+(\.notx)?\.sql$`)
 
 // Options 是 Run 的参数，零值字段取默认值。
 type Options struct {
@@ -76,6 +76,12 @@ type record struct {
 
 // 协作预览版曾使用两套编号，按原文件校验和认领已经执行的迁移。
 var renamedMigrations = map[string]string{
+	// 首次公开发行前的联调数据库，沿用原 SQL 校验和。
+	"0098_drama_language.sql":            "f001_drama_language.sql",
+	"0099_drama_prompt_language.sql":     "f002_drama_prompt_language.sql",
+	"0100_drama_scene_views_prompts.sql": "f003_drama_scene_views_prompts.sql",
+	"0101_ai_plugin_upload_archives.sql": "f004_ai_plugin_upload_archives.sql",
+
 	"0055_canvas_collaboration.sql":                    "0060_canvas_collaboration.sql",
 	"0059_canvas_collaboration.sql":                    "0060_canvas_collaboration.sql",
 	"0056_canvas_collaboration_undo.sql":               "0061_canvas_collaboration_undo.sql",
@@ -266,7 +272,7 @@ func loadFiles(fsys fs.FS) ([]migrationFile, error) {
 	seen := map[string]string{}
 	for _, name := range names {
 		if !fileNamePattern.MatchString(name) {
-			return nil, fmt.Errorf("迁移文件名 %s 不合规：应为 NNNN_小写下划线描述.sql 或 .notx.sql", name)
+			return nil, fmt.Errorf("迁移文件名 %s 不合规：应为 NNNN_描述.sql、fNNN_描述.sql 或 .notx.sql", name)
 		}
 		if prev, ok := seen[name[:4]]; ok {
 			return nil, fmt.Errorf("迁移文件 %s 与 %s 编号重复", prev, name)

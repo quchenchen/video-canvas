@@ -19,10 +19,12 @@ Kule breaks it into characters and shots, connects the steps on a canvas, and tu
 [Live demo](https://canvas.vbing.site) · [What you can do](#what-you-can-do) · [Self-hosting](#self-hosting) · [简体中文](README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
-[![GitHub Release](https://img.shields.io/github/v/tag/zaylora/video-canvas?label=version)](https://github.com/zaylora/video-canvas/tags)
-[![CI](https://github.com/zaylora/video-canvas/actions/workflows/ci.yml/badge.svg)](https://github.com/zaylora/video-canvas/actions/workflows/ci.yml)
+[![GitHub Release](https://img.shields.io/github/v/release/quchenchen/video-canvas?label=version)](https://github.com/quchenchen/video-canvas/releases)
+[![CI](https://github.com/quchenchen/video-canvas/actions/workflows/ci.yml/badge.svg)](https://github.com/quchenchen/video-canvas/actions/workflows/ci.yml)
 
 </div>
+
+This fork of [Kule](https://github.com/zaylora/video-canvas) ships its own stable releases. See the [branch and release guide](docs/fork-release.md) (Chinese).
 
 ## Sponsorship
 
@@ -142,7 +144,7 @@ Want to share it with a team, or keep your data in your own hands? Kule can be s
 The server needs [Docker](https://docs.docker.com/get-docker/) (with Compose v2) and `curl`. There is no need to clone the repository:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zaylora/video-canvas/master/scripts/deploy.sh | bash
+curl -fsSL https://raw.githubusercontent.com/quchenchen/video-canvas/main/scripts/deploy.sh | bash
 ```
 
 When it finishes, open `http://{your-ip}:38080`. When accessing through an IP or a domain, pass the matching address with `--origin`, e.g. `bash -s -- --origin http://{your-ip}:38080`; otherwise the cross-origin check rejects requests.
@@ -161,7 +163,7 @@ When it finishes, open `http://{your-ip}:38080`. When accessing through an IP or
 To update to the latest release:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zaylora/video-canvas/master/scripts/update.sh | bash
+curl -fsSL https://raw.githubusercontent.com/quchenchen/video-canvas/main/scripts/update.sh | bash
 ```
 
 For custom ports, domains, pinned versions, rollback and the full production configuration, see [Production Docker deployment](docs/docker-production.md).

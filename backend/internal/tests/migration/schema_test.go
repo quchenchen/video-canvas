@@ -31,7 +31,7 @@ var autoMigrateOnly = map[string]bool{
 	"constraint drama_prompt_preset_groups.fk_drama_preset_default": true,
 }
 
-// TestMigrationFileNames 检查内嵌迁移文件的命名：符合规则、从 0001 开始连续编号、不重复。
+// TestMigrationFileNames 检查内嵌迁移文件的命名：符合规则、上游与 Fork 分别从 0001 和 f001 开始连续编号、不重复。
 func TestMigrationFileNames(t *testing.T) {
 	names, err := fs.Glob(migrations.FS, "*.sql")
 	if err != nil {
@@ -41,15 +41,21 @@ func TestMigrationFileNames(t *testing.T) {
 		t.Fatalf("第一个迁移必须是 %s，得到 %v", migration.BaselineFile, names)
 	}
 	sort.Strings(names)
-	pattern := regexp.MustCompile(`^([0-9]{4})_[a-z0-9_]+(\.notx)?\.sql$`)
-	for i, name := range names {
+	pattern := regexp.MustCompile(`^([0-9]{4}|f[0-9]{3})_[a-z0-9_]+(\.notx)?\.sql$`)
+	next := map[string]int{"": 1, "f": 1}
+	for _, name := range names {
 		m := pattern.FindStringSubmatch(name)
 		if m == nil {
-			t.Fatalf("文件名 %s 不合规：应为 NNNN_小写下划线描述.sql 或 .notx.sql", name)
+			t.Fatalf("文件名 %s 不合规：应为 NNNN_描述.sql、fNNN_描述.sql 或 .notx.sql", name)
 		}
-		if n, _ := strconv.Atoi(m[1]); n != i+1 {
-			t.Fatalf("迁移编号应从 0001 起连续：第 %d 个文件是 %s", i+1, name)
+		prefix := ""
+		if m[1][0] == 'f' {
+			prefix = "f"
 		}
+		if n, _ := strconv.Atoi(m[1][len(prefix):]); n != next[prefix] {
+			t.Fatalf("迁移编号应连续：%s 期望序号 %d", name, next[prefix])
+		}
+		next[prefix]++
 	}
 }
 

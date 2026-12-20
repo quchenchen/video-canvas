@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # 生产环境更新脚本（Linux / macOS），无需克隆仓库，可直接通过管道运行：
-#   curl -fsSL https://raw.githubusercontent.com/zaylora/video-canvas/master/scripts/update.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/quchenchen/video-canvas/main/scripts/update.sh | bash
 #
 # 流程：改 IMAGE_TAG → 取目标版本的 compose 文件 → 确保有 Agent 服务令牌 → 拉镜像 → 备份数据库和 Agent 的数据（在线）→ 重建 → 等新版本健康
 # 任何一步失败都会退回更新前的 IMAGE_TAG 和 compose 文件。后台「一键升级」（updater 容器）调用的也是这个脚本。
 set -euo pipefail
 
-REPO="zaylora/video-canvas"
+REPO="quchenchen/video-canvas"
 RAW="https://raw.githubusercontent.com/$REPO"
 ROOT=""
 TAG=""
@@ -241,7 +241,7 @@ rollback() {
 
 status compose running "获取 $NEW_TAG 的 docker-compose.yml"
 ref="v$NEW_TAG"
-[ "$NEW_TAG" = "latest" ] && ref="master"
+[ "$NEW_TAG" = "latest" ] && ref="main"
 if command -v curl >/dev/null 2>&1 && curl -fsSL --max-time 30 "$RAW/$ref/docker-compose.yml" -o "$COMPOSE_FILE.next"; then
   if ! cmp -s "$COMPOSE_FILE.next" "$COMPOSE_FILE"; then
     cp "$COMPOSE_FILE" "$COMPOSE_FILE.bak"

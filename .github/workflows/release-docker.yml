@@ -3,7 +3,7 @@ name: Release Docker images
 on:
   push:
     tags:
-      - "v*"
+      - "v*-fork.*"
 
 concurrency:
   group: release-docker-${{ github.ref }}
@@ -17,52 +17,21 @@ jobs:
   # 先于构建做快速校验：tag、VERSION、CHANGELOG 有问题时不要白白推送镜像
   validate:
     name: Validate release inputs
+    outputs:
+      image_tag: ${{ steps.fork.outputs.image_tag }}
+      channel: ${{ steps.fork.outputs.channel }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Validate release tag
+      - name: Validate fork tag, version and release notes
+        id: fork
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid release tag: $RELEASE_TAG (expected vMAJOR.MINOR.PATCH)"
-            exit 1
-          fi
-
-      - name: Read confirmed release notes
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          VERSION_VALUE="${RELEASE_TAG#v}"
-          test -s CHANGELOG.md
-          # 用 index() 做字面量匹配：awk 字符串里的 \[ 会被当成普通 [，正则会匹配不到标题
-          awk -v version="$VERSION_VALUE" '
-            BEGIN {
-              bracket = "## [" version "]"
-              plain = "## v" version
-            }
-            index($0, bracket) == 1 || (index($0, plain) == 1 && substr($0, length(plain) + 1) ~ /^([[:space:]]|$)/) {
-              found = 1
-              print
-              next
-            }
-            found && /^## / { exit }
-            found { print }
-          ' CHANGELOG.md > release-notes.md
-          test -s release-notes.md
-          grep -Eq "^## (v$VERSION_VALUE|\[$VERSION_VALUE\])([[:space:]]|$|-)" release-notes.md
-
-      - name: Validate VERSION matches tag
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          VERSION_VALUE="${RELEASE_TAG#v}"
-          if [ "$(tr -d '[:space:]' < VERSION)" != "$VERSION_VALUE" ]; then
-            echo "VERSION ($(cat VERSION)) does not match tag $RELEASE_TAG; update VERSION in the release commit before tagging"
-            exit 1
-          fi
+          bash scripts/test-fork-release.sh
+          bash scripts/fork-release.sh "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Upload release notes
         uses: actions/upload-artifact@v4
@@ -135,7 +104,7 @@ jobs:
 
   docker:
     name: Build and publish images
-    needs: quality
+    needs: [validate, quality]
     runs-on: ubuntu-latest
     # 正常约 10 分钟；模拟器卡死时不用等默认的 360 分钟
     timeout-minutes: 30
@@ -158,44 +127,40 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/video-canvas-backend
+          flavor: latest=false
           tags: |
-            type=ref,event=tag
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=${{ needs.validate.outputs.image_tag }}
+            type=raw,value=${{ needs.validate.outputs.channel }},priority=100
 
       - name: Docker metadata (web)
         id: meta-web
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/video-canvas-web
+          flavor: latest=false
           tags: |
-            type=ref,event=tag
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=${{ needs.validate.outputs.image_tag }}
+            type=raw,value=${{ needs.validate.outputs.channel }},priority=100
 
       - name: Docker metadata (agent)
         id: meta-agent
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/video-canvas-agent
+          flavor: latest=false
           tags: |
-            type=ref,event=tag
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=${{ needs.validate.outputs.image_tag }}
+            type=raw,value=${{ needs.validate.outputs.channel }},priority=100
 
       - name: Docker metadata (updater)
         id: meta-updater
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/video-canvas-updater
+          flavor: latest=false
           tags: |
-            type=ref,event=tag
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=${{ needs.validate.outputs.image_tag }}
+            type=raw,value=${{ needs.validate.outputs.channel }},priority=100
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -218,7 +183,7 @@ jobs:
           tags: ${{ steps.meta-backend.outputs.tags }}
           labels: ${{ steps.meta-backend.outputs.labels }}
           build-args: |
-            VERSION=${{ steps.meta-backend.outputs.version }}
+            VERSION=${{ needs.validate.outputs.image_tag }}
             COMMIT=${{ github.sha }}
             BUILDTIME=${{ github.event.release.published_at || github.event.head_commit.timestamp }}
           cache-from: type=gha,scope=backend
@@ -341,17 +306,20 @@ jobs:
           # 本 job 不 checkout 仓库，gh 找不到 .git，必须显式指定仓库
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
+          CHANNEL: ${{ needs.validate.outputs.channel }}
         run: |
+          set -euo pipefail
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file release-notes.md
-          else
-            gh release create "$RELEASE_TAG" \
-              --title "$RELEASE_TAG" \
-              --notes-file release-notes.md
+            echo "Refusing to overwrite an existing release."
+            exit 1
           fi
-          # 重跑时覆盖同名附件：三个文件必须来自同一次打包，否则校验和与包对不上
-          gh release upload "$RELEASE_TAG" \
+          flags=(--latest)
+          if [[ "$CHANNEL" == testing ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          gh release create "$RELEASE_TAG" --verify-tag "${flags[@]}" \
+            --title "$RELEASE_TAG" \
+            --notes-file release-notes.md \
             cli-release/video-canvas-cli.tgz \
             cli-release/video-canvas-cli.tgz.sha256 \
-            cli-release/video-canvas-cli.json \
-            --clobber
+            cli-release/video-canvas-cli.json

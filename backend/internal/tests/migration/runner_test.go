@@ -368,3 +368,31 @@ func TestStatusOnEmptyDatabase(t *testing.T) {
 		t.Fatal("查看状态不应改动数据库")
 	}
 }
+
+// TestForkMigrationUpgrade 验证旧联调库的记录可认领，上游随后使用同一数字时也不会漏执行。
+func TestForkMigrationUpgrade(t *testing.T) {
+	db := connect(t, newSchema(t))
+	const body = "ALTER TABLE users ADD COLUMN locale text"
+	old := files(map[string]string{"0001_baseline.sql": baselineSQL, "0098_drama_language.sql": body})
+	if err := run(t, db, opts(old)); err != nil {
+		t.Fatal(err)
+	}
+	next := files(map[string]string{"0001_baseline.sql": baselineSQL, "0098_upstream.sql": "ALTER TABLE users ADD COLUMN upstream text", "f001_drama_language.sql": body})
+	for range 2 {
+		if err := run(t, db, opts(next)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !db.Migrator().HasColumn("users", "upstream") {
+		t.Fatal("上游同号迁移未执行")
+	}
+	next["f001_collision.sql"] = &fstest.MapFile{Data: []byte("SELECT 1")}
+	if err := run(t, db, opts(next)); err == nil || !strings.Contains(err.Error(), "编号重复") {
+		t.Fatalf("未拦截本地重号: %v", err)
+	}
+	delete(next, "f001_collision.sql")
+	next["f001_drama_language.sql"] = &fstest.MapFile{Data: []byte("SELECT 1")}
+	if err := run(t, db, opts(next)); err == nil || !strings.Contains(err.Error(), "checksum") {
+		t.Fatalf("未拦截正文变更: %v", err)
+	}
+}

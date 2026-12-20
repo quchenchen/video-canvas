@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -171,17 +172,39 @@ func parseSemver(v string) ([3]int, bool) {
 	return out, true
 }
 
-// semverGreater 判断 a 是否比 b 新。同一组三段数字下，正式版优先于预发布版。
+// Fork 修订号在相同上游版本下按数字递增。候选版不作为自动更新目标。
+var forkSuffix = regexp.MustCompile(`^fork\.([1-9][0-9]*)(-rc\.[1-9][0-9]*)?$`)
+
+func forkRevision(tag string) (int, bool, bool) {
+	_, suffix, _ := strings.Cut(tag, "-")
+	m := forkSuffix.FindStringSubmatch(suffix)
+	if m == nil {
+		return 0, false, false
+	}
+	rev, err := strconv.Atoi(m[1])
+	return rev, m[2] != "", err == nil
+}
+
+// semverGreater 优先比较上游版本，已切换到 Fork 的实例仅接受后续 Fork 正式版。
+
 func semverGreater(a, b string) bool {
 	va, okA := parseSemver(a)
 	vb, okB := parseSemver(b)
 	if !okA || !okB {
 		return false
 	}
+	ar, ac, af := forkRevision(a)
+	br, bc, bf := forkRevision(b)
+	if ac || (bf && !af) || (strings.Contains(a, "-fork.") && !af) {
+		return false
+	}
 	for i := range va {
 		if va[i] != vb[i] {
 			return va[i] > vb[i]
 		}
+	}
+	if af {
+		return !bf || ar > br || ar == br && bc
 	}
 	_, _, aPrerelease := strings.Cut(a, "-")
 	_, _, bPrerelease := strings.Cut(b, "-")

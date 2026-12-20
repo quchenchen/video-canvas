@@ -19,10 +19,12 @@
 [在线体验](https://canvas.vbing.site) · [你能做什么](#你能做什么) · [自己部署](#自己部署) · [English](README.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
-[![GitHub Release](https://img.shields.io/github/v/tag/zaylora/video-canvas?label=version)](https://github.com/zaylora/video-canvas/tags)
-[![CI](https://github.com/zaylora/video-canvas/actions/workflows/ci.yml/badge.svg)](https://github.com/zaylora/video-canvas/actions/workflows/ci.yml)
+[![GitHub Release](https://img.shields.io/github/v/release/quchenchen/video-canvas?label=version)](https://github.com/quchenchen/video-canvas/releases)
+[![CI](https://github.com/quchenchen/video-canvas/actions/workflows/ci.yml/badge.svg)](https://github.com/quchenchen/video-canvas/actions/workflows/ci.yml)
 
 </div>
+
+本仓库基于 [上游连镜](https://github.com/zaylora/video-canvas) 开发。部署脚本使用本 Fork 的正式版。见[分支与发行说明](docs/fork-release.md)。
 
 ## 赞助合作
 
@@ -142,7 +144,7 @@
 服务器需要安装 [Docker](https://docs.docker.com/get-docker/)（含 Compose v2）和 `curl`。无需先克隆仓库：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zaylora/video-canvas/master/scripts/deploy.sh | bash
+curl -fsSL https://raw.githubusercontent.com/quchenchen/video-canvas/main/scripts/deploy.sh | bash
 ```
 
 完成后访问 `http://{你的ip}:38080`。通过 IP 或域名访问时，需用 `--origin` 指定对应的访问地址，如 `bash -s -- --origin http://{你的ip}:38080`，否则跨域校验会拒绝请求。
@@ -161,7 +163,7 @@ curl -fsSL https://raw.githubusercontent.com/zaylora/video-canvas/master/scripts
 更新至最新正式版本：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zaylora/video-canvas/master/scripts/update.sh | bash
+curl -fsSL https://raw.githubusercontent.com/quchenchen/video-canvas/main/scripts/update.sh | bash
 ```
 
 自定义端口和域名、固定版本、回滚以及完整的生产配置，见 [生产 Docker 部署](docs/docker-production.zh-CN.md)。

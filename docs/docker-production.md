@@ -51,7 +51,7 @@ The frontend container serves static files and forwards `/api/`, `/api/v1/ws` an
 
 The database schema is defined by the migration files embedded in the backend image. When a new backend version starts, it first applies any pending migrations and only then starts serving. If a migration fails, the process exits and the log shows the SQL error, so it never runs against a half-migrated database. When upgrading from a version before migrations were introduced (v0.3.2 and earlier), the first start brings the old database up to the baseline schema automatically.
 
-The recommended way to upgrade is the `update.sh` script in your deployment directory (`deploy.sh` downloads it; you can also run `curl -fsSL https://raw.githubusercontent.com/zaylora/video-canvas/master/scripts/update.sh -o update.sh`):
+The recommended way to upgrade is the `update.sh` script in your deployment directory (`deploy.sh` downloads it; you can also run `curl -fsSL https://raw.githubusercontent.com/quchenchen/video-canvas/main/scripts/update.sh -o update.sh`):
 
 ```bash
 ./update.sh               # Upgrade to the latest release on GitHub

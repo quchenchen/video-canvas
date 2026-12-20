@@ -21,7 +21,7 @@ irm <站点>/api/v1/cli/install.ps1 | iex               # Windows PowerShell
 脚本内嵌在后端（`backend/internal/cliinstall/`），由 `GET /api/v1/cli/install.sh|.ps1` 下发。也可以手动装（不校验 sha256）：
 
 ```bash
-npm i -g https://github.com/zaylora/video-canvas/releases/latest/download/video-canvas-cli.tgz
+npm i -g https://github.com/quchenchen/video-canvas/releases/latest/download/video-canvas-cli.tgz
 vc skill install    # 把技能装进终端助手
 vc --version        # 与 video-canvas-cli --version 等价；--json 给脚本读
 ```
