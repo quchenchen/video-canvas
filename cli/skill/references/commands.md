@@ -152,7 +152,9 @@ generate <image|video|audio|text> --model <模型key>
 
 `vc asset download <素材ID> [--canvas <画布>] -o <文件>` 下载有权访问的媒体。画布素材须指定画布编号，输出路径须为新文件。
 
-`canvas node refs <画布> <节点>` 查看连线和手选参考。替换手选参考时提供 `--input`、`--epoch`、`--revision`，输入如 `{"images":[{"assetId":"123"}]}`。`canvas node duplicate` 复制文本和媒体节点的配置与入边。`canvas node arrange <画布> <节点...> --mode row|column|grid` 整理所选节点。两者都需要观察版本与代数。
+个人画布用 `vc canvas node refs <画布> <节点> --json` 分别查看连线来源与手动参考。提供 `--input 文件` 会整体替换手动参考，未列出的类型会清空，`{}` 清空全部。不会断开连线。先核对变更，再在终端确认。协作写入仍须提供 `--epoch` 和 `--revision`。
+
+协作画布的 `canvas node refs <画布> <节点>` 查看连线和手选参考。替换手选参考时提供 `--input`、`--epoch`、`--revision`，输入如 `{"images":[{"assetId":"123"}]}`。`canvas node duplicate` 复制文本和媒体节点的配置与入边。`canvas node arrange <画布> <节点...> --mode row|column|grid` 整理所选节点。两者都需要观察版本与代数。
 
 `canvas media frame` 用 `--which first|last` 或 `--at-ms <毫秒>` 抽帧为 PNG。`canvas media trim` 用 `--from-ms` 和 `--to-ms` 修剪为视频 MP4 或音频 M4A。两个命令需要本机 FFmpeg、明确的画布和节点、`--epoch`、`--revision` 以及新建的 `-o` 本地路径。结果自带来源素材和版本。
 

@@ -32,7 +32,7 @@ Canvas
   canvas node move <code> NODE --at x,y --epoch N --revision N
   canvas node arrange <code> NODE... --mode row|column|grid --epoch N --revision N
   canvas node duplicate <code> NODE --epoch N --revision N [--at x,y]
-  canvas node refs <code> NODE [--input FILE --epoch N --revision N]
+  canvas node refs <code> NODE [--input FILE [--epoch N --revision N]]  Confirm personal changes in a terminal. Collaboration writes require both versions.
   canvas edge add|rm <code> EDGE [SOURCE TARGET] --epoch N --revision N
   canvas group add|set|rm <code> GROUP --epoch N --revision N
   canvas comment list|add <code> --node NODE

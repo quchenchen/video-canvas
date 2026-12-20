@@ -36,6 +36,14 @@ func TestScriptCanvasRoundTrip(t *testing.T) {
 	mirror := service.NewDramaScriptCanvas(repo, repository.NewDramaCanvasRepository(db), nil)
 	canvases := service.NewCanvasProjectService(canvasRepo, service.WithScriptDocuments(mirror))
 	svc := service.NewDramaService(service.DramaDeps{Repo: repo, ScriptCanvas: mirror})
+	snapshot, err := canvases.GetSnapshot(ctx, 7, 9)
+	if err != nil || snapshot.Revision != cv.Revision || string(snapshot.PayloadJSON) != "{}" {
+		t.Fatalf("读取引用不应补写短剧文稿：%+v %v", snapshot, err)
+	}
+	beforeOpen, err := canvasRepo.GetByID(ctx, 7, 9)
+	if err != nil || beforeOpen.Revision != cv.Revision || string(beforeOpen.PayloadJSON) != "{}" {
+		t.Fatalf("只读快照改动了画布：%+v %v", beforeOpen, err)
+	}
 	detail, err := canvases.Get(ctx, 7, 9)
 	if err != nil {
 		t.Fatal(err)

@@ -52,7 +52,11 @@ func (h *CanvasProjectHandler) Get(c *gin.Context) {
 	if !ok {
 		return
 	}
-	p, err := h.svc.Get(c.Request.Context(), currentUserID(c), id)
+	get := h.svc.Get
+	if c.Query("view") == "snapshot" {
+		get = h.svc.GetSnapshot
+	}
+	p, err := get(c.Request.Context(), currentUserID(c), id)
 	if err != nil {
 		response.Fail(c, err)
 		return

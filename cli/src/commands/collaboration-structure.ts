@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { APIError } from "../client.ts";
-import type { Args, CanvasNode, Ctx, Graph } from "../types.ts";
+import type { Args, CanvasNode, CanvasNodeData, Ctx, Graph } from "../types.ts";
 import { intFlag, stringFlag } from "./args.ts";
 import { versionFlag } from "./collaboration-version.ts";
 import { fetchCanvas } from "./canvas.ts";
@@ -9,19 +9,22 @@ import { newCollaborationPlan, requireEditor, runCollaborationPlan } from "./col
 import {
   CollaborationError,
   getCollaboration,
+  tryCollaboration,
   type CollaborationChange,
   type CollaborationSnapshot,
 } from "./collaboration.ts";
 import { askYes, emit, readJSONFile, requireInteractive } from "./shared.ts";
 
+import {
+  announcePersonal,
+  commitPersonalInput,
+  filteredFilingRefs,
+  loadPersonalCanvas,
+  objectRecord,
+  referenceId,
+} from "./personal-node-input.ts";
+
 const referenceTypes = ["images", "videos", "audios"] as const;
-const maxAssetId = 18_446_744_073_709_551_615n;
-
-function referenceId(value: unknown): string | undefined {
-  const id = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
-  if (typeof id === "string" && /^[1-9]\d{0,19}$/.test(id) && BigInt(id) <= maxAssetId) return id;
-}
-
 function manualReferences(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new APIError(-1, "参考素材输入需要 JSON 对象", 2);
@@ -371,16 +374,137 @@ export async function canvasNodeDuplicate(ctx: Ctx, args: Args): Promise<void> {
   return commitStructure(ctx, snapshot, changes, true);
 }
 
-export async function canvasNodeRefs(ctx: Ctx, args: Args): Promise<void> {
-  const [code, id] = args.positional;
-  const usage = "用法：canvas node refs <画布> <节点> [--input 文件 --epoch N --revision N]";
-  if (!code || !id || args.positional.length !== 2) throw new APIError(-1, usage, 2);
-  const writing = args.flags.input !== undefined;
-  const snapshot = writing ? await loadEdit(ctx, code, args) : await getCollaboration(ctx, code);
-  const graph = snapshot.canvas.payload_json ?? {};
+const referenceMediaTypes: Record<(typeof referenceTypes)[number], string> = {
+  images: "image",
+  videos: "video",
+  audios: "audio",
+};
+
+/** 已知素材类型与目标参考口不匹配时提前拒绝；元数据里没有类型的素材留给服务端校验。 */
+function validateManualReferenceTypes(
+  manual: Record<string, Array<{ assetId: string }>>,
+  paramAssets: unknown,
+) {
+  const assets = objectRecord(paramAssets) ?? {};
+  for (const key of referenceTypes) {
+    for (const { assetId } of manual[key] ?? []) {
+      const mediaType = objectRecord(assets[assetId])?.mediaType;
+      if (typeof mediaType === "string" && mediaType && mediaType !== referenceMediaTypes[key]) {
+        throw new APIError(-1, `素材 ${assetId} 是 ${mediaType} 类型，不能作为 ${key} 参考素材`, 2);
+      }
+    }
+  }
+}
+
+function referenceSummary(manual: Record<string, Array<{ assetId: string }>>): string {
+  const parts = referenceTypes.flatMap((key) => {
+    const list = manual[key];
+    return list?.length ? [`${key}: ${list.map(({ assetId }) => assetId).join(", ")}`] : [];
+  });
+  return parts.join("；") || "无";
+}
+
+function applyPersonalReferences(
+  node: CanvasNode,
+  manual: Record<string, Array<{ assetId: string }>>,
+  graph: Graph,
+): CanvasNodeData {
+  const data: CanvasNodeData = { ...node.data };
+  const params: Record<string, unknown> =
+    data.params && typeof data.params === "object" && !Array.isArray(data.params)
+      ? { ...(data.params as Record<string, unknown>) }
+      : {};
+  const sourceAssets =
+    data.paramAssets && typeof data.paramAssets === "object" && !Array.isArray(data.paramAssets)
+      ? (data.paramAssets as Record<string, unknown>)
+      : {};
+  const paramAssets: Record<string, unknown> = { ...sourceAssets };
+  const previous = currentManualReferences(node);
+  for (const key of referenceTypes) {
+    for (const { assetId } of previous[key] ?? []) delete paramAssets[assetId];
+    delete params[key];
+    const next = manual[key];
+    if (!next?.length) continue;
+    params[key] = next.map(({ assetId }) => assetId);
+    for (const { assetId } of next) {
+      if (Object.hasOwn(sourceAssets, assetId)) paramAssets[assetId] = sourceAssets[assetId];
+    }
+  }
+  data.params = params;
+  if (Object.keys(paramAssets).length) data.paramAssets = paramAssets;
+  else delete data.paramAssets;
+  delete data.manualReferences;
+  const filingRefs = filteredFilingRefs(graph, node.id, data);
+  if (filingRefs) data.filedImageRefs = filingRefs;
+  return data;
+}
+
+async function personalNodeRefsWrite(
+  ctx: Ctx,
+  code: string,
+  id: string,
+  args: Args,
+): Promise<void> {
+  const usage = "用法：canvas node refs <画布> <节点> [--input 文件 [--epoch N --revision N]]";
+  requireInteractive(ctx, "修改参考素材", "请在终端核对节点与参考素材。");
+  const manual = manualReferences(readJSONFile(stringFlag(args.flags, "input", usage)));
+  const canvas = await loadPersonalCanvas(ctx, code);
+  const graph = canvas.payload_json ?? {};
   const node = namedNode(graph, id);
   if (node.type === "group") throw new APIError(-1, "请选择普通节点", 2);
-  if (writing) {
+  validateManualReferenceTypes(manual, node.data?.paramAssets);
+  const lines = [
+    `~ 设置节点 ${id}${node.data?.label ? `「${node.data.label}」` : ""} 的手动参考素材`,
+    `  当前参考：${referenceSummary(currentManualReferences(node))}`,
+    `替换后：${referenceSummary(manual)}`,
+  ];
+  announcePersonal(ctx, canvas, code, lines);
+  await askYes(ctx, "确认执行？输入 yes 回车，其它任意输入取消：", "已取消，画布未修改");
+  const updated = applyPersonalReferences(node, manual, graph);
+  const oldParams = objectRecord(node.data?.params) ?? {};
+  const newParams = objectRecord(updated.params) ?? {};
+  const paramFields: Record<string, unknown> = {};
+  const paramDelete: string[] = [];
+  for (const key of referenceTypes) {
+    if (Object.hasOwn(newParams, key)) paramFields[key] = newParams[key];
+    else if (Object.hasOwn(oldParams, key)) paramDelete.push(key);
+  }
+  const fields: Record<string, unknown> = {};
+  const deletes = ["manualReferences"];
+  if (updated.paramAssets !== undefined) fields.paramAssets = updated.paramAssets;
+  else deletes.push("paramAssets");
+  if (Array.isArray(updated.filedImageRefs)) fields.filedImageRefs = updated.filedImageRefs;
+  const result = await commitPersonalInput(ctx, code, canvas, {
+    dataPatch: {
+      id,
+      ...(Object.keys(fields).length ? { fields } : {}),
+      delete: deletes,
+      ...(Object.keys(paramFields).length ? { paramFields } : {}),
+      ...(paramDelete.length ? { paramDelete } : {}),
+    },
+  });
+  emit(ctx, { revision: result.revision, nodeId: id, manual }, `已保存，版本 ${result.revision}`);
+}
+export async function canvasNodeRefs(ctx: Ctx, args: Args): Promise<void> {
+  const [code, id] = args.positional;
+  const usage = "用法：canvas node refs <画布> <节点> [--input 文件 [--epoch N --revision N]]";
+  if (!code || !id || args.positional.length !== 2) throw new APIError(-1, usage, 2);
+  const writing = args.flags.input !== undefined;
+  const scoped =
+    ctx.automation || args.flags.epoch !== undefined || args.flags.revision !== undefined;
+  const snapshot = scoped
+    ? writing
+      ? await loadEdit(ctx, code, args)
+      : await getCollaboration(ctx, code)
+    : await tryCollaboration(ctx, code);
+  if (writing && !snapshot) return personalNodeRefsWrite(ctx, code, id, args);
+  if (writing && !scoped)
+    throw new APIError(-1, "请先读取当前画布，再指定 --epoch 和 --revision", 2);
+  const canvas = snapshot?.canvas ?? (await loadPersonalCanvas(ctx, code));
+  const graph = canvas.payload_json ?? {};
+  const node = namedNode(graph, id);
+  if (node.type === "group") throw new APIError(-1, "请选择普通节点", 2);
+  if (writing && snapshot) {
     const manual = manualReferences(readJSONFile(stringFlag(args.flags, "input", usage)));
     return confirmEdit(ctx, snapshot, {
       kind: "node",
@@ -395,8 +519,8 @@ export async function canvasNodeRefs(ctx: Ctx, args: Args): Promise<void> {
     return [{ edgeId: edge.id, nodeId: edge.source, kind: data?.kind, label: data?.label }];
   });
   const result = {
-    epoch: String(snapshot.epoch),
-    revision: String(snapshot.canvas.revision),
+    ...(snapshot ? { epoch: String(snapshot.epoch) } : {}),
+    revision: String(canvas.revision),
     linked,
     manual: currentManualReferences(node),
   };

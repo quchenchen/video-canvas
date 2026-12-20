@@ -129,7 +129,7 @@ const USAGE = cliText(
   canvas node move <code> <节点> --at x,y --epoch N --revision N
   canvas node arrange <code> <节点...> --mode row|column|grid --epoch N --revision N
   canvas node duplicate <code> <节点> --epoch N --revision N [--at x,y]
-  canvas node refs <code> <节点> [--input 文件 --epoch N --revision N]
+  canvas node refs <code> <节点> [--input 文件 [--epoch N --revision N]]  个人画布替换需终端确认，协作写入需版本参数
   canvas edge add|rm <code> <连线> [来源节点 目标节点] --epoch N --revision N
   canvas group add|set|rm <code> <分组> --epoch N --revision N
   canvas comment list|add <code> --node <节点>          查看或发表节点评论
