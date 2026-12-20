@@ -85,9 +85,9 @@ export async function canvasList(ctx: Ctx, args: Args): Promise<void> {
 }
 
 /** 取一张画布的完整数据；code 是画布的对外十六进制 id。 */
-export async function fetchCanvas(ctx: Ctx, code: string): Promise<Canvas> {
+export async function fetchCanvas(ctx: Ctx, code: string, view?: "snapshot"): Promise<Canvas> {
   if (ctx.automation) return snapshotCanvas(await getCollaboration(ctx, code));
-  const owned = await readOwnedCanvas(ctx, code);
+  const owned = await readOwnedCanvas(ctx, code, view);
   if (owned && !owned.collaboration_active) return owned;
   const snapshot = await tryCollaboration(ctx, owned?.id ?? code);
   if (snapshot) return snapshotCanvas(snapshot);

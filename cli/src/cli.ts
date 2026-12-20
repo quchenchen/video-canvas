@@ -90,6 +90,7 @@ import {
 } from "./commands/index.ts";
 import { credentialsPath, loadCredentials } from "./config.ts";
 import { cliText } from "./locale.ts";
+import { canvasWorkflowBuild } from "./commands/workflow.ts";
 import { ENGLISH_USAGE } from "./usage-en.ts";
 import type { Args, Ctx, Flags } from "./types.ts";
 import { fetchLatestVersion, isNewer, upgradeHint } from "./update.ts";
@@ -169,6 +170,7 @@ const USAGE = cliText(
                                         新图会让现有节点消失时，需要在终端里确认
 
 画布节点级编辑（每次都要在终端确认；这是约定性的软闸门，不是安全边界）
+  canvas workflow build <code> --input <文件|-> [--dry-run]
   canvas node add <code> --kind <script|image|video|audio> [--label 标题] [--text 正文] [--prompt 提示词]
                         [--model 模型] [--at x,y]
   canvas node set <code> <节点id> [--label 标题] [--text 正文] [--prompt 提示词] [--model 模型]
@@ -328,6 +330,14 @@ async function runCanvas(ctx: Ctx, positional: string[], flags: Flags): Promise<
       return canvasGraph(ctx, args);
     case "save":
       return canvasSave(ctx, args);
+    case "workflow":
+      if (rest[0] !== "build")
+        throw new APIError(
+          -1,
+          "用法：canvas workflow build <画布> --input <文件|-> [--dry-run]",
+          2,
+        );
+      return canvasWorkflowBuild(ctx, { positional: rest.slice(1), flags });
     case "node":
       return runCanvasNode(ctx, rest, flags);
     case "edge":
