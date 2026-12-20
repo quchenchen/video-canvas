@@ -112,8 +112,10 @@ describe("不兼容的舞台只读", () => {
     const open = spyOn(useDirectorStore.getState(), "open");
     const send = spyOn(toast, "info").mockImplementation(() => "readonly");
     try {
+      send.mockClear();
       openDirector("d", { kind: "director", label: "导演台", stage3d: null });
       expect(open).not.toHaveBeenCalled();
+      expect(send).toHaveBeenCalledTimes(1);
       expect(String(send.mock.calls[0]?.[0])).toContain("从备份恢复");
     } finally {
       send.mockRestore();

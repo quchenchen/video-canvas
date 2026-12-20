@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { toast } from "sonner";
 
 import { usePetStore } from "@/store/pet";
@@ -11,6 +11,10 @@ const spies = {
   info: spyOn(toast, "info"),
   warning: spyOn(toast, "warning"),
 };
+
+afterAll(() => {
+  for (const spy of Object.values(spies)) spy.mockRestore();
+});
 
 beforeEach(() => {
   for (const s of Object.values(spies)) s.mockReset();

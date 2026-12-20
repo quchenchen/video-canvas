@@ -16,24 +16,29 @@ test("侧栏技能广场进入独立路由，不打开对话框", async () => {
   const { SidebarProvider } = await import("@/components/ui/sidebar");
   const { TooltipProvider } = await import("@/components/ui/tooltip");
   const { useConversationsStore } = await import("@/store/conversations");
+  const { useTasksStore } = await import("@/store/tasks");
+  const beforeTasks = useTasksStore.getState().tasks;
   const beforeConversations = useConversationsStore.getState();
   const get = spyOn(service, "get").mockImplementation((async (url: string) => {
     if (url === "/canvas") return { list: [], total: 0, page: 1, page_size: 6 };
     if (url === "/conversations") return [];
     return null;
   }) as never);
-  const view = await dom.mount(
-    <MemoryRouter initialEntries={["/"]}>
-      <LocationProbe />
-      <TooltipProvider>
-        <SidebarProvider>
-          <AppSidebar />
-        </SidebarProvider>
-      </TooltipProvider>
-      <DialogHost />
-    </MemoryRouter>,
-  );
+  // 侧栏会读取任务快照，独立模拟一个没有任务的首页。
+  useTasksStore.setState({ tasks: {} });
+  let view;
   try {
+    view = await dom.mount(
+      <MemoryRouter initialEntries={["/"]}>
+        <LocationProbe />
+        <TooltipProvider>
+          <SidebarProvider>
+            <AppSidebar />
+          </SidebarProvider>
+        </TooltipProvider>
+        <DialogHost />
+      </MemoryRouter>,
+    );
     await dom.flush();
     expect(view.container.querySelector('[data-slot="dialog-content"]')).toBeNull();
     const entry = view.container.querySelector('a[href="/skills"]');
@@ -50,7 +55,8 @@ test("侧栏技能广场进入独立路由，不打开对话框", async () => {
       "/assistant",
     );
   } finally {
-    await view.unmount();
+    await view?.unmount();
+    useTasksStore.setState({ tasks: beforeTasks });
     useConversationsStore.setState(beforeConversations, true);
     get.mockRestore();
     dom.restore();
