@@ -129,7 +129,7 @@ export function FeedbackBar({
   const hidden = quiet && !feedback && !formOpen;
   return (
     <div data-slot="run-feedback" className="group/foot flex flex-col gap-2 text-xs">
-      <div className="flex min-h-7 items-center gap-1">
+      <div className="flex min-h-7 flex-wrap items-center gap-1">
         {leading}
         <div
           className={cn(

@@ -15,6 +15,7 @@ import (
 	"video-canvas/internal/pkg/errcode"
 	"video-canvas/internal/pkg/logger"
 	"video-canvas/internal/provider"
+	"video-canvas/internal/provider/modelcfg"
 )
 
 // 工具参数的限制。
@@ -151,6 +152,8 @@ func summarizeError(r *ToolResult) string {
 // modeLabel 是任务模式的中文名。
 func modeLabel(mode string) string {
 	switch mode {
+	case model.AgentModePersonal:
+		return "独立对话"
 	case model.AgentModeScript:
 		return "剧本创编"
 	case model.AgentModeStoryboard:
@@ -404,9 +407,29 @@ func modelSummary(m provider.ModelInfo) map[string]any {
 	out := map[string]any{"key": m.Key, "label": m.Label, "hint": m.Hint, "ops": m.Capabilities.Ops,
 		"refs":    map[string]bool{"image": m.Capabilities.Refs.Image.On, "video": m.Capabilities.Refs.Video.On, "audio": m.Capabilities.Refs.Audio.On},
 		"pricing": map[string]any{"billing": m.Pricing.Billing, "unit": m.Pricing.Unit, "per_second": m.Pricing.PerSecond}}
+	if format := m.Capabilities.PromptFormat; format != "" {
+		out["prompt_format"] = format
+	}
+	// 保留原有 refs 布尔开关。仅在启用上限时补充时长，避免为普通模型增加上下文。
+	limits := map[string]any{}
+	for _, kind := range []string{modelcfg.KindAudio, modelcfg.KindVideo} {
+		if spec := m.Capabilities.Refs.Of(kind); spec.On && spec.MaxTotalSeconds > 0 {
+			limits[kind] = spec
+		}
+	}
+	if image := m.Capabilities.Refs.Image; image.On && image.MaxI2V > 0 && slices.Contains(m.Capabilities.Ops, modelcfg.OpI2V) {
+		limits["image"] = map[string]int{"max": image.Max, "max_i2v": image.MaxForOp(modelcfg.OpI2V)}
+	}
+	if len(limits) > 0 {
+		out["ref_limits"] = limits
+	}
 	params := make([]map[string]any, 0, len(m.Capabilities.Params))
 	for _, p := range m.Capabilities.Params {
-		params = append(params, map[string]any{"name": p.Name, "type": p.Type, "options": p.Options, "default": p.Default})
+		param := map[string]any{"name": p.Name, "type": p.Type, "options": p.Options, "default": p.Default, "open": p.Open}
+		if p.Type == modelcfg.ParamNumber {
+			param["min"], param["max"], param["step"] = p.Min, p.Max, p.Step
+		}
+		params = append(params, param)
 	}
 	out["params"] = params
 	return out

@@ -10,9 +10,10 @@ import {
 } from "@/utils/director/prop-presets";
 
 describe("道具预设清单", () => {
-  test("几何体 4 个、物体 10 个，每个都有中文名和默认尺寸", () => {
+  test("几何体 4 个、物体 10 个、场景 4 个，每个都有中文名和默认尺寸", () => {
     expect(shapesOf("geometry")).toEqual(["box", "cylinder", "sphere", "plane"]);
     expect(shapesOf("object")).toHaveLength(10);
+    expect(shapesOf("scene")).toEqual(["floor", "desk", "pillar", "arch"]);
     for (const shape of PROP_SHAPES) {
       expect(propLabel(shape).length).toBeGreaterThan(0);
       const [w, h, d] = propSize(shape);
@@ -22,9 +23,9 @@ describe("道具预设清单", () => {
     }
   });
 
-  test("两个分类：几何体、物体", () => {
-    expect(PROP_CATEGORIES.map((c) => c.id)).toEqual(["geometry", "object"]);
-    expect(PROP_CATEGORIES.map((c) => c.label)).toEqual(["几何体", "物体"]);
+  test("三个分类：几何体、物体、场景", () => {
+    expect(PROP_CATEGORIES.map((c) => c.id)).toEqual(["geometry", "object", "scene"]);
+    expect(PROP_CATEGORIES.map((c) => c.label)).toEqual(["几何体", "物体", "场景"]);
   });
 
   test("名字不重复，方便按名字搜索", () => {
@@ -49,7 +50,7 @@ describe("拼装零件", () => {
   });
 
   test("零件都在单位立方体里：水平居中、y 从 0 到 1，没有悬空穿出去的", () => {
-    for (const shape of shapesOf("object")) {
+    for (const shape of [...shapesOf("object"), ...shapesOf("scene")]) {
       for (const part of PROP_PRESETS[shape].parts!) {
         const [cx, cy, cz] = part.center;
         const [sx, sy, sz] = part.size;

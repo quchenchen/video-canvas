@@ -2,13 +2,13 @@ package canvasgraph
 
 import "fmt"
 
-// DeleteNodes 删除若干普通节点，并清理指向它们的连线、分镜挂接与成片段落顺序。
+// DeleteNodes 删除若干节点，并清理指向它们的连线、分镜挂接与成片段落顺序。
 //
-// 语义与前端删除节点一致：节点没了，连着它的线不会留下；分镜表里指向它的
+// 语义与前端删除一致：节点没了，连着它的线不会留下；分镜表里指向它的
 // imageNodeId / videoNodeId 一并清空，成片节点的 composeOrder 里也去掉它。
 // 否则会留下「指向不存在节点的字段」，成片与生成都会踩空。
 //
-// 组不在这里删：组里可能还有成员，一次删除会静默拆散整组；需要时先移出成员再删。
+// 删组时成员保留：成员脱离分组并回到画布绝对坐标，连线不受影响。同时被删的成员直接删除。
 func DeleteNodes(g *Graph, ids []string) (*Result, error) {
 	if len(ids) == 0 {
 		return nil, fmt.Errorf("deleteNodeIds 不能为空")
@@ -16,14 +16,21 @@ func DeleteNodes(g *Graph, ids []string) (*Result, error) {
 	after := g.Clone()
 	drop := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		n := after.Node(id)
-		if n == nil {
+		if after.Node(id) == nil {
 			return nil, fmt.Errorf("节点不存在：%s", id)
 		}
-		if n.IsGroup() {
-			return nil, fmt.Errorf("不能删除组 %s：先把成员移出组，或在前端删除", id)
-		}
 		drop[id] = true
+	}
+	// 先让被删组的成员脱离，再删节点，这样成员的绝对坐标是按组删除前算的。
+	for _, n := range after.Nodes {
+		if !n.IsGroup() || !drop[n.ID()] {
+			continue
+		}
+		for _, m := range after.members(n.ID()) {
+			if !drop[m.ID()] {
+				after.reparent(m, nil)
+			}
+		}
 	}
 
 	nodes := make([]Node, 0, len(after.Nodes))

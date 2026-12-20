@@ -24,6 +24,21 @@ describe("buildIntentBody", () => {
     expect(buildIntentBody(new File(["x"], "noext"))).toBeNull();
   });
 
+  test(".glb 浏览器不给 MIME 时按 model/gltf-binary 申请直传", () => {
+    expect(buildIntentBody(new File(["glb"], "chair.glb"))).toEqual({
+      file_name: "chair.glb",
+      size: 3,
+      mime_type: "model/gltf-binary",
+    });
+    expect(
+      buildIntentBody(new File(["glb"], "chair.GLB", { type: "application/octet-stream" })),
+    ).toEqual({
+      file_name: "chair.GLB",
+      size: 3,
+      mime_type: "model/gltf-binary",
+    });
+  });
+
   test("空文件不申请直传", () => {
     expect(buildIntentBody(new File([], "a.png", { type: "image/png" }))).toBeNull();
   });

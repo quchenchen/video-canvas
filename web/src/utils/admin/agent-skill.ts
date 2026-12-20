@@ -169,7 +169,7 @@ export function planSummary(view: SkillImportView): string {
 /** 列表的筛选项（后端按使用场景过滤） */
 export type SkillListFilter = "all" | "agent" | "drama" | "unused" | "builtin";
 
-/** 技能的使用场景：画布 Agent（enabled）或一个短剧环节（drama_steps 里的一项） */
+/** 技能的使用场景：小镜的独立对话与画布对话（enabled）或一个短剧环节（drama_steps 里的一项） */
 export type SkillScopeKey = "agent" | DramaStepKey;
 
 /** 六个使用场景，顺序即界面顺序；name 是详情里的全称，short 是列表标签 */
@@ -179,7 +179,7 @@ export const SKILL_SCOPES: {
   short: string;
   group: "canvas" | "drama";
 }[] = [
-  { key: "agent", name: "画布 Agent", short: "画布 Agent", group: "canvas" },
+  { key: "agent", name: "小镜（独立对话与画布）", short: "小镜", group: "canvas" },
   { key: "plan", name: "分集规划", short: "规划", group: "drama" },
   { key: "scripts", name: "分集剧本", short: "剧本", group: "drama" },
   { key: "assets", name: "资产拆解", short: "拆解", group: "drama" },

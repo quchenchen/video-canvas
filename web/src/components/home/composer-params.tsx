@@ -25,6 +25,33 @@ const NO_BINDINGS = emptyBindings();
 const NOOP = () => undefined;
 const NO_ASSETS = () => [];
 
+/** 创作页与广场共享模型公开的参数控件。模板的生成方式由所选场景固定。 */
+export function GenerationFields({
+  model,
+  params,
+  onChange,
+}: {
+  model: ModelInfo;
+  params: Record<string, unknown>;
+  onChange: (name: string, value: unknown) => void;
+}) {
+  const caps = model.capabilities;
+  return (
+    <VideoParamPanel
+      section="params"
+      caps={caps}
+      params={params}
+      bindings={NO_BINDINGS}
+      errors={{}}
+      showErrors={false}
+      onChange={onChange}
+      onAddRef={NOOP}
+      onRemoveRef={NOOP}
+      listAssets={NO_ASSETS}
+    />
+  );
+}
+
 /**
  * 输入卡片里的参数按钮：显示参数摘要（如「16:9 · 5秒 · 1080P · 2个」），点开按模型能力画出
  * 比例、时长、清晰度、生成数量等开放给用户的参数，与画布节点的参数面板是同一套控件。
@@ -95,18 +122,7 @@ export function ParamsPopover({
             onValueChange={(next: GenerationOp) => onChange("op", next)}
           />
         )}
-        <VideoParamPanel
-          section="params"
-          caps={caps}
-          params={params}
-          bindings={NO_BINDINGS}
-          errors={{}}
-          showErrors={false}
-          onChange={onChange}
-          onAddRef={NOOP}
-          onRemoveRef={NOOP}
-          listAssets={NO_ASSETS}
-        />
+        <GenerationFields model={model} params={params} onChange={onChange} />
       </PopoverContent>
     </Popover>
   );

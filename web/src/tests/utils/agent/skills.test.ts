@@ -3,7 +3,13 @@ import type { AxiosAdapter, InternalAxiosRequestConfig } from "axios";
 
 import { getAgentSkills } from "@/api/agent/skill";
 import instance from "@/utils/requests/request";
-import { filterSkills, skillMenuNotice, type AgentSkillOption } from "@/utils/agent/skills";
+import {
+  filterSkills,
+  filterSkillsByGroup,
+  skillGroupLabels,
+  skillMenuNotice,
+  type AgentSkillOption,
+} from "@/utils/agent/skills";
 
 const originalAdapter = instance.defaults.adapter;
 let originalStorage: PropertyDescriptor | undefined;
@@ -103,6 +109,55 @@ describe("filterSkills", () => {
     ]);
     expect(filterSkills(skills, "不存在的东西")).toEqual([]);
     expect(filterSkills(skills, "  ")).toHaveLength(3);
+  });
+});
+
+describe("技能广场：标签搜索与分类", () => {
+  const skills: AgentSkillOption[] = [
+    {
+      name: "director",
+      title: "无限画布总导演",
+      description: "搭建画布工作流",
+      source: "builtin",
+      tags: ["导演", "画布提效"],
+    },
+    {
+      name: "ad",
+      title: "15 秒广告",
+      description: "竖屏带货成片",
+      source: "builtin",
+      tags: ["商业广告", "广告"],
+    },
+    {
+      name: "custom",
+      title: "团队流程",
+      description: "内部任务",
+      source: "imported",
+    },
+  ];
+
+  test("输入已确认的内置短命令也能找到技能，导入同名项不冒用别名", () => {
+    const skill = { ...skills[0], name: "character-casting-turnaround", title: "角色定妆" };
+    expect(filterSkills([skill, { ...skill, source: "imported" }], "/casting")).toEqual([skill]);
+    expect(filterSkills([skill], "casting 角色")).toEqual([skill]);
+    expect(filterSkills([skill], "/casting/notes")).toEqual([]);
+  });
+  test("搜索也匹配标签", () => {
+    expect(filterSkills(skills, "画布提效").map((s) => s.name)).toEqual(["director"]);
+    expect(filterSkills(skills, "商业广告").map((s) => s.name)).toEqual(["ad"]);
+  });
+
+  test("按分类筛选：广告、画布提效、未命中的分组", () => {
+    expect(filterSkillsByGroup(skills, "workflow").map((s) => s.name)).toEqual(["director"]);
+    expect(filterSkillsByGroup(skills, "commercial").map((s) => s.name)).toEqual(["ad"]);
+    expect(filterSkillsByGroup(skills, "short-drama")).toEqual([]);
+    expect(filterSkillsByGroup(skills, "all")).toHaveLength(3);
+  });
+
+  test("卡片上的分类标签只显示命中的分组，无标签导入技能为空", () => {
+    expect(skillGroupLabels(skills[0])).toEqual(["画布提效"]);
+    expect(skillGroupLabels(skills[1])).toEqual(["广告"]);
+    expect(skillGroupLabels(skills[2])).toEqual([]);
   });
 });
 

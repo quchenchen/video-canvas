@@ -36,7 +36,7 @@ const clean = (params: Record<string, unknown>) =>
 
 /**
  * 技能列表（含只读内置，后端分页）；list 缺失时补成空数组
- * @param params q 按名称 / 显示名 / 说明搜索；status 按使用场景筛选（画布 Agent / 短剧 / 未使用 / 内置）；page、page_size 分页
+ * @param params q 按名称 / 显示名 / 说明搜索；status 按使用场景筛选（小镜 / 短剧 / 未使用 / 内置）；page、page_size 分页
  * @returns 当前页技能、命中总数，以及整张列表里有没有导入过的技能
  */
 export const listSkills = async (params: ListSkillsParams = {}): Promise<SkillPage> => {
@@ -178,9 +178,9 @@ export const renameSkill = async (name: string, title: string): Promise<SkillIte
   normalizeItem(await service.put<SkillItem>(ep.rename(name), { title }));
 
 /**
- * 画布 Agent 开关
+ * 小镜 开关
  * @param name 技能名
- * @param enabled 是否在画布 Agent 中可用
+ * @param enabled 是否在小镜 中可用
  * @returns 更新后的技能
  */
 export const setSkillEnabled = async (name: string, enabled: boolean): Promise<SkillItem> =>

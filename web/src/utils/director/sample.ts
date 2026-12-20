@@ -3,6 +3,7 @@ import type {
   CharacterPose,
   DirectorCamera,
   DirectorCharacter,
+  DirectorScene,
   KeyEase,
 } from "@/types";
 
@@ -95,5 +96,28 @@ export function lookAngles(
   return {
     yaw: Math.atan2(dx, -dz) / DEG,
     pitch: Math.atan2(dy, Math.hypot(dx, dz)) / DEG,
+  };
+}
+
+/**
+ * 按指定时间取人物与机位姿态的查询函数：未记录的临时姿态优先，其次按各自轨道采样。
+ * 预览、试拍、快照按同一帧时间取样时共用，避免画面里人物与相机处在不同时间。
+ * @param scene 场景
+ * @param t 采样时间（秒）
+ * @param pending 未记录的临时姿态表（按对象 id）
+ * @returns 按对象 id 取姿态的函数
+ */
+export function poseLookupAt(
+  scene: DirectorScene,
+  t: number,
+  pending: Record<string, CharacterPose | CameraPose> = {},
+): (id: string) => CharacterPose | CameraPose | undefined {
+  return (id) => {
+    const pendingPose = pending[id];
+    if (pendingPose) return pendingPose;
+    const character = scene.characters.find((item) => item.id === id);
+    if (character) return sampleCharacter(character, t);
+    const camera = scene.cameras.find((item) => item.id === id);
+    return camera ? sampleCamera(camera, t) : undefined;
   };
 }

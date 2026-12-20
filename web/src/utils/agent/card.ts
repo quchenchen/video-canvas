@@ -131,8 +131,8 @@ export function parseCard(raw: unknown): AgentCard | null {
   return null;
 }
 
-/** 卡片所在的位置：后台助手只能跳后台页面，画布里的助手只能定位画布节点 */
-export type RefScope = "admin" | "canvas";
+/** 卡片所在的位置：后台助手只能跳后台页面，画布里的助手只能定位画布节点，独立对话只显示文字 */
+export type RefScope = "admin" | "canvas" | "personal";
 
 /** ref 解析出的去向：后台页面路径，或画布节点 */
 export type RefTarget = { kind: "page"; to: string } | { kind: "node"; id: string };

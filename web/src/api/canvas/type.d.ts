@@ -1,7 +1,14 @@
 import type { EditorTimeline } from "@/components/timeline-editor/types";
 import type { CanvasVersion } from "@/utils/canvas/collaboration-version";
 
-import type { DirectorScene, NodeCharacter, NodeDrama, NodeOutput, NodeStoryboard } from "@/types";
+import type {
+  DirectorScene,
+  NodeCharacter,
+  NodeDrama,
+  NodeOutput,
+  NodeStoryboard,
+  Stage3DStoredState,
+} from "@/types";
 
 export interface CanvasArchivePreviewDto {
   title: string;
@@ -84,6 +91,8 @@ export interface PersistedCanvasNodeDto {
     >;
     /** 导演台节点的 3D 场景（结构见 types/director.ts） */
     scene?: DirectorScene;
+    /** 导演台节点升级后的 Stage3D 数据（结构见 types/stage3d.ts）；未知/损坏原文原样保留 */
+    stage3d?: Stage3DStoredState;
     /** 角色卡节点自带的角色数据（结构见 types/canvas 的 NodeCharacter），主图沿用本节点的 assetId / src */
     character?: NodeCharacter;
     /** 分镜表节点的镜头（结构见 types/storyboard.ts） */

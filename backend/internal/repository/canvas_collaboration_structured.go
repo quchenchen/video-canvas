@@ -7,13 +7,18 @@ import (
 	"strings"
 
 	"video-canvas/internal/agent/canvasgraph"
+	"video-canvas/internal/canvasdoc"
 	"video-canvas/internal/pkg/idcodec"
 )
 
 const collaborationTimelineField = "data.timeline"
 
+// collaborationStage3DField 是升级后导演台的完整舞台字段；按版本化整字段协作，不再写旧 data.scene 恢复副本。
+const collaborationStage3DField = "data.stage3d"
+
 var collaborationStructuredKinds = map[string]string{
 	"data.character": "character", "data.scene": "director", "data.storyboard": "storyboard",
+	collaborationStage3DField:     "director",
 	collaborationTimelineField:    canvasgraph.KindCut,
 	collaborationManualReferences: "",
 }
@@ -24,7 +29,27 @@ func isCollaborationStructured(field string) bool {
 }
 
 type collaborationObject = map[string]any
-type collaborationReference func(object collaborationObject, address, kind string) error
+
+// collaborationReference 描述一处嵌套素材引用：对象型引用（如 thumb）通过 Object 的 assetId 与地址字段表示；
+// 纯 ID 字段（Stage3D 的 glbAssetId 等）通过 Parent[Field] 字符串表示。
+type collaborationReference struct {
+	Object  collaborationObject
+	Parent  collaborationObject
+	Field   string
+	Address string
+	Kind    string
+}
+
+// assetID 读取引用的素材编号，支持字符串与 JSON 数字。
+func (ref collaborationReference) assetID() uint64 {
+	var raw json.RawMessage
+	if ref.Parent != nil {
+		raw, _ = json.Marshal(ref.Parent[ref.Field])
+	} else {
+		raw, _ = json.Marshal(ref.Object["assetId"])
+	}
+	return collaborationAssetID(raw)
+}
 
 // decodeCollaborationObject 保留素材编号等数字的精度。
 func decodeCollaborationObject(raw json.RawMessage) collaborationObject {
@@ -93,21 +118,30 @@ func validCollaborationStructured(field string, raw json.RawMessage) bool {
 	if !validCollaborationStructuredShape(field, value) {
 		return false
 	}
-	return visitCollaborationReferences(field, value, func(ref collaborationObject, address, kind string) error {
+	return visitCollaborationReferences(field, value, func(ref collaborationReference) error {
 		if field == collaborationTimelineField {
-			if collaborationReferenceID(ref) == 0 {
+			if ref.assetID() == 0 {
+				return ErrCanvasCollaborationInvalidBatch
+			}
+			return nil
+		}
+		if ref.Parent != nil {
+			if ref.assetID() == 0 {
 				return ErrCanvasCollaborationInvalidBatch
 			}
 			return nil
 		}
 		keys := "assetId"
-		if address == "src" && kind == "audio" {
+		if ref.Address == "src" && ref.Kind == "audio" {
 			keys += " mode origin name"
-			if ref["mode"] != "audio" || (ref["origin"] != "upload" && ref["origin"] != "generated" && ref["origin"] != "library") {
+			if ref.Object["mode"] != "audio" || (ref.Object["origin"] != "upload" && ref.Object["origin"] != "generated" && ref.Object["origin"] != "library") {
 				return ErrCanvasCollaborationInvalidBatch
 			}
 		}
-		if !collaborationObjectFields(ref, keys, "", "", "") || collaborationReferenceID(ref) == 0 {
+		if ref.Address == "url" && (field == collaborationSceneField || field == collaborationStage3DField) {
+			keys += " url"
+		}
+		if !collaborationObjectFields(ref.Object, keys, "", "", "") || ref.assetID() == 0 {
 			return ErrCanvasCollaborationInvalidBatch
 		}
 		return nil
@@ -133,6 +167,8 @@ func validCollaborationStructuredShape(field string, value collaborationObject) 
 	case "data.scene":
 		return collaborationObjectFields(value, "activeCameraId", "version duration", "", "props cameras characters thumb") &&
 			value["version"] == json.Number("1") && validCollaborationScene(value)
+	case collaborationStage3DField:
+		return canvasdoc.ValidStage3D(value)
 	default:
 		return false
 	}
@@ -197,14 +233,8 @@ func validCollaborationScene(scene collaborationObject) bool {
 	})
 }
 
-// collaborationReferenceID 读取创作节点里的素材编号。
-func collaborationReferenceID(ref collaborationObject) uint64 {
-	raw, _ := json.Marshal(ref["assetId"])
-	return collaborationAssetID(raw)
-}
-
 // visitCollaborationReferences 按当前节点数据契约遍历嵌套媒体引用。
-func visitCollaborationReferences(field string, value collaborationObject, visit collaborationReference) error {
+func visitCollaborationReferences(field string, value collaborationObject, visit func(collaborationReference) error) error {
 	switch field {
 	case collaborationTimelineField:
 		return visitCollaborationTimelineReferences(value, visit)
@@ -228,11 +258,62 @@ func visitCollaborationReferences(field string, value collaborationObject, visit
 		}
 	case "data.scene":
 		return visitCollaborationReference(value["thumb"], "url", "image", visit)
+	case collaborationStage3DField:
+		// 已升级节点只提交 Stage3D 舞台：缩略图沿用素材引用规则，其余资产 ID 字段逐一校验与投影。
+		return visitStage3DCollaborationReferences(value, visit)
 	}
 	return nil
 }
 
-func visitManualCollaborationReferences(value collaborationObject, visit collaborationReference) error {
+// visitStage3DCollaborationReferences 遍历 v2 舞台里的全部素材引用（缩略图对象与各纯 ID 字段）。
+func visitStage3DCollaborationReferences(value collaborationObject, visit func(collaborationReference) error) error {
+	if err := visitCollaborationReference(value["thumb"], "url", "image", visit); err != nil {
+		return err
+	}
+	for _, field := range []struct{ name, kind string }{
+		{"glbAssetId", "model3d"},
+		{"backdropAssetId", "image"},
+	} {
+		if err := visitCollaborationIDField(value, field.name, field.kind, visit); err != nil {
+			return err
+		}
+	}
+	for _, list := range []struct{ key, field, kind string }{
+		{"props", "glbAssetId", "model3d"},
+		{"cameras", "lastCaptureAssetId", "image"},
+		{"snapshots", "assetId", "image"},
+	} {
+		if err := visitCollaborationIDFieldList(value[list.key], list.field, list.kind, visit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// visitCollaborationIDField 访问容器里的纯 ID 素材字段；未设置时跳过。
+func visitCollaborationIDField(container collaborationObject, field, kind string, visit func(collaborationReference) error) error {
+	if raw, exists := container[field]; !exists || raw == nil {
+		return nil
+	}
+	return visit(collaborationReference{Parent: container, Field: field, Kind: kind})
+}
+
+// visitCollaborationIDFieldList 访问对象数组里每项的纯 ID 素材字段；数组项不是对象时跳过。
+func visitCollaborationIDFieldList(raw any, field, kind string, visit func(collaborationReference) error) error {
+	items, _ := raw.([]any)
+	for _, item := range items {
+		container, ok := item.(collaborationObject)
+		if !ok {
+			continue
+		}
+		if err := visitCollaborationIDField(container, field, kind, visit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func visitManualCollaborationReferences(value collaborationObject, visit func(collaborationReference) error) error {
 	for key, raw := range value {
 		kind := collaborationReferenceKinds[key]
 		items, ok := raw.([]any)
@@ -252,7 +333,7 @@ func visitManualCollaborationReferences(value collaborationObject, visit collabo
 }
 
 // visitCollaborationReference 跳过未绑定的媒体位置。
-func visitCollaborationReference(value any, address, kind string, visit collaborationReference) error {
+func visitCollaborationReference(value any, address, kind string, visit func(collaborationReference) error) error {
 	if value == nil {
 		return nil
 	}
@@ -260,11 +341,11 @@ func visitCollaborationReference(value any, address, kind string, visit collabor
 	if !ok {
 		return ErrCanvasCollaborationInvalidBatch
 	}
-	return visit(ref, address, kind)
+	return visit(collaborationReference{Object: ref, Address: address, Kind: kind})
 }
 
 // rewriteCollaborationReferences 投影或替换嵌套素材而保留其余编辑字段。
-func rewriteCollaborationReferences(field string, raw json.RawMessage, visit collaborationReference) (json.RawMessage, error) {
+func rewriteCollaborationReferences(field string, raw json.RawMessage, visit func(collaborationReference) error) (json.RawMessage, error) {
 	value := decodeCollaborationObject(raw)
 	if value == nil {
 		return raw, nil
@@ -275,15 +356,18 @@ func rewriteCollaborationReferences(field string, raw json.RawMessage, visit col
 	return json.Marshal(value)
 }
 
-// scopedStructuredValue 仅向成员返回通过画布授权读取的素材地址。
+// scopedStructuredValue 仅向成员返回通过画布授权读取的素材地址；纯 ID 字段没有地址字段，保留原 ID。
 func scopedStructuredValue(canvasID uint64, field string, raw json.RawMessage) (json.RawMessage, error) {
 	prefix := "/api/v1/canvas-media/" + idcodec.Encode(canvasID) + "/"
-	return rewriteCollaborationReferences(field, raw, func(ref collaborationObject, address, _ string) error {
-		id := collaborationReferenceID(ref)
-		delete(ref, address)
+	return rewriteCollaborationReferences(field, raw, func(ref collaborationReference) error {
+		if ref.Parent != nil {
+			return nil
+		}
+		id := ref.assetID()
+		delete(ref.Object, ref.Address)
 		if id != 0 {
-			ref["assetId"] = strconv.FormatUint(id, 10)
-			ref[address] = prefix + idcodec.Encode(id)
+			ref.Object["assetId"] = strconv.FormatUint(id, 10)
+			ref.Object[ref.Address] = prefix + idcodec.Encode(id)
 		}
 		return nil
 	})

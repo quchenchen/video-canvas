@@ -31,6 +31,16 @@ import { CARD_LIMITS, validateCard, type Card } from "./card.ts";
 import type { WebTools } from "./web-access.ts";
 import { callWebTool, WEB_TOOL_NAMES } from "./web-tools.ts";
 
+/** 独立小镜可以在对话里完成的操作。即使平台声明误配，也不能在这里执行画布或后台工具。 */
+export const PERSONAL_TOOLS: ReadonlySet<string> = new Set([
+  "ask_user",
+  "plan_update",
+  "show_card",
+  "skill_search",
+  "skill_read",
+  "model_list",
+]);
+
 /** 工具所在的运行 */
 export interface ToolRun {
   id: string;
@@ -134,6 +144,8 @@ const SAFE = new Set([
   "web_fetch",
   "canvas_apply_ops",
   "canvas_arrange",
+  "canvas_director_get_state",
+  "canvas_director_apply_ops",
   "plan_update",
   "show_card",
   "generate_media",
@@ -356,6 +368,9 @@ export async function trackedCall(
   const run = host.runOf(String(api.conversationId));
   if (!run) return text("这次运行已经结束，调用没有执行。", true);
   const parentId = parentOf(api.callId);
+  // 所有工具（包括脚本入口与嵌套调用）和重放任务都必须经过这里。
+  if (run.rc.mode === "personal" && (!PERSONAL_TOOLS.has(info.name) || parentId))
+    return text("此工具不能在独立对话中使用", true);
   // 本轮已暂停：后面的调用不执行，连 tool.start 都不发（嵌套调用属于已经开始的脚本，不受这个限制）
   if (!parentId && host.isPaused(run)) return text(SKIPPED_TEXT, true, true);
   const call: ToolCallInfo = {

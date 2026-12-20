@@ -54,7 +54,7 @@ type viewport struct {
 }
 
 // Restore 是 Build 的逆过程：把导入文档还原成画布内容（payload_json）。
-// 素材哈希换成新素材 ID 并重建 src、outputs、activeOutputId、paramAssets.url、scene.thumb，
+// 素材哈希换成新素材 ID 并重建 src、outputs、activeOutputId、paramAssets.url、scene.thumb、stage3d.thumb，
 // 角色节点内嵌的补充图和音频音色同样换成新素材 ID 与地址；
 // 节点和连线的其余字段、顺序原样，组节点原样，视口写默认值。改写规则见设计 §6.3、§7.4。
 //
@@ -179,6 +179,7 @@ func (r *restorer) restoreNode(id string, node map[string]any) {
 	})
 	r.restoreParamAssets(data)
 	r.restoreScene(data)
+	r.restoreStage3D(data)
 	r.restoreCharacter(data)
 	r.restoreStoryboard(data)
 	r.restoreCutMedia(data)
@@ -271,18 +272,85 @@ func (r *restorer) restoreParamAssets(data map[string]any) {
 
 // restoreScene 把导演台的 scene.thumbHash 换回 scene.thumb {assetId, url}，场景其余内容原样。
 func (r *restorer) restoreScene(data map[string]any) {
-	scene, ok := data["scene"].(map[string]any)
+	r.restoreThumb(data, "scene")
+}
+
+// restoreStage3D 把新版 stage3d 的素材哈希还原：thumbHash→thumb、glbAssetHash→glbAssetId、
+// backdropAssetHash→backdropAssetId、props[].glbAssetHash→glbAssetId、
+// cameras[].lastCaptureAssetHash→lastCaptureAssetId、snapshots[].assetHash→assetId（缺失时移除快照）；
+// 其余状态原样。
+func (r *restorer) restoreStage3D(data map[string]any) {
+	r.restoreThumb(data, "stage3d")
+	container, ok := data["stage3d"].(map[string]any)
 	if !ok {
 		return
 	}
-	delete(scene, "thumb")
-	v, exists := scene["thumbHash"]
+	r.restoreAssetIDField(container, "glbAssetHash", "glbAssetId")
+	r.restoreAssetIDField(container, "backdropAssetHash", "backdropAssetId")
+	for _, item := range stage3DObjects(container["props"]) {
+		r.restoreAssetIDField(item, "glbAssetHash", "glbAssetId")
+	}
+	for _, item := range stage3DObjects(container["cameras"]) {
+		r.restoreAssetIDField(item, "lastCaptureAssetHash", "lastCaptureAssetId")
+	}
+	rawSnapshots, exists := container["snapshots"]
 	if !exists {
 		return
 	}
-	delete(scene, "thumbHash")
+	list, ok := rawSnapshots.([]any)
+	if !ok {
+		delete(container, "snapshots")
+		return
+	}
+	kept := make([]any, 0, len(list))
+	for _, raw := range list {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		hash, exists := item["assetHash"]
+		if !exists {
+			continue
+		}
+		delete(item, "assetHash")
+		if a, ok := r.lookup(hash); ok {
+			item["assetId"] = a.ID
+			kept = append(kept, item)
+		}
+	}
+	if len(kept) == 0 {
+		delete(container, "snapshots")
+		return
+	}
+	container["snapshots"] = kept
+}
+
+// restoreAssetIDField 把 container[hashKey] 的哈希还原成 container[idKey] 的新素材 ID；缺失时只删除哈希字段。
+func (r *restorer) restoreAssetIDField(container map[string]any, hashKey, idKey string) {
+	rawHash, exists := container[hashKey]
+	if !exists {
+		return
+	}
+	delete(container, hashKey)
+	if a, ok := r.lookup(rawHash); ok {
+		container[idKey] = a.ID
+	}
+}
+
+// restoreThumb 把 data[key].thumbHash 还原成 data[key].thumb {assetId, url}；素材缺失时只删除缩略图。
+func (r *restorer) restoreThumb(data map[string]any, key string) {
+	container, ok := data[key].(map[string]any)
+	if !ok {
+		return
+	}
+	delete(container, "thumb")
+	v, exists := container["thumbHash"]
+	if !exists {
+		return
+	}
+	delete(container, "thumbHash")
 	if a, ok := r.lookup(v); ok {
-		scene["thumb"] = map[string]any{"assetId": a.ID, "url": a.URL}
+		container["thumb"] = map[string]any{"assetId": a.ID, "url": a.URL}
 	}
 }
 

@@ -35,8 +35,12 @@ const FORBIDDEN_HEADERS = new Set(["content-length"]);
  * @param file 待上传的文件
  */
 export function buildIntentBody(file: File): UploadIntentBody | null {
-  if (!file.type || file.size <= 0) return null;
-  return { file_name: file.name, size: file.size, mime_type: file.type };
+  const mime =
+    /\.glb$/i.test(file.name) && (!file.type || file.type === "application/octet-stream")
+      ? "model/gltf-binary"
+      : file.type;
+  if (!mime || file.size <= 0) return null;
+  return { file_name: file.name, size: file.size, mime_type: mime };
 }
 
 /**

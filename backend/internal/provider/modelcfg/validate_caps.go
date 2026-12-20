@@ -27,6 +27,9 @@ const (
 	maxSystemLen    = 20_000
 )
 
+// 既要能换算为 int64 毫秒，也要能经浏览器 JSON 安全往返。
+const maxRefTotalSeconds = 1<<53 - 1
+
 var paramNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 // validateCapabilities 校验 capabilities，问题的路径以 "capabilities" 开头。
@@ -130,9 +133,19 @@ func validateRefs(kind string, c *Capabilities, add func(path, msg string)) {
 // validateRefSpec 校验一种参考素材：模型种类是否接收，开启后数量与大小是否在固定范围内。
 func validateRefSpec(kind, refKind string, spec RefSpec, audioOperation string, add func(path, msg string)) {
 	path := "refs." + refKind
+	if spec.MaxTotalSeconds < 0 || spec.MaxTotalSeconds > maxRefTotalSeconds {
+		add(path+".max_total_seconds", fmt.Sprintf("允许范围 0 – %d 秒，0 表示不限制总时长", maxRefTotalSeconds))
+	} else if spec.MaxTotalSeconds > 0 && refKind != KindAudio && refKind != KindVideo {
+		add(path+".max_total_seconds", "仅音频和视频参考支持总时长限制")
+	}
 	// 视频全部接收；图片、音频模型只接收图片参考（图片模型：图生图；音频模型：文本 + 图片生成音频）
 	supported := kind == KindVideo || ((kind == KindImage || kind == KindAudio) && refKind == "image") ||
 		(kind == KindAudio && refKind == "audio" && audioOperation == AudioOperationVocalSeparation)
+	if spec.MaxI2V < 0 || spec.MaxI2V > maxRefCount {
+		add(path+".max_i2v", fmt.Sprintf("允许范围 0 – %d，0 表示沿用通用上限", maxRefCount))
+	} else if spec.MaxI2V > 0 && (kind != KindVideo || refKind != KindImage) {
+		add(path+".max_i2v", "仅视频模型的图片参考可配置图生数量上限")
+	}
 	if !supported {
 		if spec.On {
 			add(path+".on", "这个种类的模型不接收这种参考素材")

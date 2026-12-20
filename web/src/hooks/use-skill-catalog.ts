@@ -5,8 +5,8 @@ import type { AgentSkillDto } from "@/api/agent/type.d";
 import type { SkillsStatus } from "@/utils/agent/skills";
 
 /**
- * 弹层打开时读技能目录（管理员随时可能启停技能，所以每次打开都刷新）。
- * 失败时保留上一次成功的列表；请求错误的全局 toast 由拦截器弹，这里只记状态让弹层退化成可重试的提示。
+ * 弹层或技能广场打开时读技能目录（管理员随时可能启停技能，所以每次打开都刷新）。
+ * 失败时保留上一次成功的列表；请求错误的全局 toast 由拦截器弹，这里只记状态让界面退化成可重试的提示。
  */
 export function useSkillCatalog(open: boolean) {
   const [skills, setSkills] = useState<AgentSkillDto[]>([]);

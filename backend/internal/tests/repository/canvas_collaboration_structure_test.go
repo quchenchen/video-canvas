@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"video-canvas/internal/model"
@@ -39,6 +40,44 @@ func TestCanvasCollaborationStructure(t *testing.T) {
 	add.Changes = []repository.CanvasCollaborationChange{{Kind: "edge", ID: "other", Action: "create", Value: json.RawMessage(`{"source":"node","target":"result"}`)}}
 	if _, err := repo.Commit(ctx, owner, project.ID, add); !errors.Is(err, repository.ErrCanvasCollaborationInvalidBatch) {
 		t.Fatalf("连线的端点必须存在: %v", err)
+	}
+}
+
+func TestCanvasCollaborationDeleteGroupReparentsMembers(t *testing.T) {
+	_, repo, owner, _, _, project := newCollaborationFixtureWithPayload(t,
+		`{"nodes":[{"id":"g","type":"group","position":{"x":100,"y":50},"width":400,"height":300,"data":{"label":"组"}},`+
+			`{"id":"m","type":"canvas","parentId":"g","position":{"x":20,"y":30},"data":{"kind":"image","label":"M"}}],"edges":[]}`)
+	ctx := t.Context()
+	baseRevision := project.Revision
+	result, err := repo.Commit(ctx, owner, project.ID, repository.CanvasCollaborationBatch{
+		Epoch: project.CollaborationEpoch, BaseRevision: baseRevision, OpID: "delete-group-and-ungroup",
+		Changes: []repository.CanvasCollaborationChange{
+			{Kind: "node", ID: "m", Fields: map[string]json.RawMessage{
+				"parentId": json.RawMessage(`null`), "position": json.RawMessage(`{"x":120,"y":80}`),
+			}},
+			{Kind: "group", ID: "g", Action: "delete"},
+		},
+	})
+	if err != nil || result.Revision != baseRevision+1 || len(result.Changes) != 2 {
+		t.Fatalf("删组同批移出成员应成功：%+v %v", result, err)
+	}
+	live, _, err := repo.Snapshot(ctx, owner, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var graph struct {
+		Nodes []struct {
+			ID       string `json:"id"`
+			ParentID string `json:"parentId"`
+			Position struct{ X, Y float64 }
+		}
+	}
+	if err := json.Unmarshal(live.PayloadJSON, &graph); err != nil {
+		t.Fatal(err)
+	}
+	if len(graph.Nodes) != 1 || graph.Nodes[0].ID != "m" || graph.Nodes[0].ParentID != "" ||
+		graph.Nodes[0].Position.X != 120 || graph.Nodes[0].Position.Y != 80 {
+		t.Fatalf("删组后成员应保留并回到绝对坐标：%s", live.PayloadJSON)
 	}
 }
 
@@ -204,5 +243,40 @@ func assertStructuralHistoryConvergence(t *testing.T, repo *repository.CanvasCol
 	}
 	if !ids[edge.Source] || !ids[edge.Target] || !ids["new-group"] {
 		t.Fatalf("最终图谱含孤儿关系：%s", live.PayloadJSON)
+	}
+}
+
+func TestCanvasCollaborationRejectsCreateComposeNode(t *testing.T) {
+	_, repo, owner, _, _, project := newCollaborationFixture(t)
+	batch := repository.CanvasCollaborationBatch{Epoch: project.CollaborationEpoch, BaseRevision: project.Revision, OpID: "compose-create",
+		Changes: []repository.CanvasCollaborationChange{{
+			Kind: "node", ID: "compose", Action: "create",
+			Value: json.RawMessage(`{"position":{"x":10,"y":20},"data":{"kind":"compose","label":"成片"}}`),
+		}}}
+	if _, err := repo.Commit(t.Context(), owner, project.ID, batch); !errors.Is(err, repository.ErrCanvasCollaborationInvalidBatch) {
+		t.Fatalf("应关闭协作画布新建 compose 节点入口，实际: %v", err)
+	}
+	live, _, err := repo.Snapshot(t.Context(), owner, project.ID)
+	if err != nil || live.Revision != project.Revision || strings.Contains(string(live.PayloadJSON), `"kind":"compose"`) {
+		t.Fatalf("被拒绝的 compose 新建不应写入或推进版本: %+v %v", live, err)
+	}
+}
+
+func TestCanvasCollaborationRejectsUnsupportedComposeFields(t *testing.T) {
+	const raw = `{"nodes":[{"id":"old","type":"canvas","data":{"kind":"compose","label":"旧节点"}}],"edges":[]}`
+	_, repo, owner, _, _, project := newCollaborationFixtureWithPayload(t, raw)
+	for key, value := range map[string]string{
+		"composeOrder": `["clip"]`, "finalAssetId": `"99"`, "finalFingerprint": `"abc123"`,
+		"finalDurationMs": `3000`, "finalSegmentCount": `2`,
+	} {
+		change := repository.CanvasCollaborationChange{Kind: "node", ID: "old", Fields: map[string]json.RawMessage{"data." + key: json.RawMessage(value)}}
+		batch := repository.CanvasCollaborationBatch{Epoch: project.CollaborationEpoch, BaseRevision: project.Revision, OpID: key, Changes: []repository.CanvasCollaborationChange{change}}
+		if _, err := repo.Commit(t.Context(), owner, project.ID, batch); !errors.Is(err, repository.ErrCanvasCollaborationInvalidBatch) {
+			t.Errorf("不应允许写入 %s，实际 %v", key, err)
+		}
+	}
+	fresh, _, err := repo.Snapshot(t.Context(), owner, project.ID)
+	if err != nil || fresh.Revision != project.Revision {
+		t.Fatalf("拒绝不支持的字段后版本应不变：%+v %v", fresh, err)
 	}
 }

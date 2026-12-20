@@ -20,7 +20,7 @@ export type Part = {
 };
 
 /** 道具的分类：几何体、物体 */
-export type PropCategory = "geometry" | "object";
+export type PropCategory = "geometry" | "object" | "scene";
 
 /** 一种道具形状的静态描述；名字见 propLabel */
 export type PropPreset = {
@@ -29,17 +29,16 @@ export type PropPreset = {
   size: readonly [number, number, number];
   /** 拼装零件；几何体没有，直接用自己的形状 */
   parts?: readonly Part[];
+  /** 不出现在普通预设列表里（例如需要先上传资产的 GLB） */
+  hidden?: boolean;
 };
 
-/** 资产面板里道具的分类标签；label 用 getter，读取时按当前界面语言翻译 */
-export const PROP_CATEGORIES: readonly { id: PropCategory; label: string }[] = (
-  ["geometry", "object"] as const
-).map((id) => ({
-  id,
-  get label() {
-    return i18n.t(`director:propCategories.${id}`);
-  },
-}));
+/** 资产面板里道具的分类标签 */
+export const PROP_CATEGORIES: readonly { id: PropCategory; label: string }[] = [
+  { id: "geometry", label: "几何体" },
+  { id: "object", label: "物体" },
+  { id: "scene", label: "场景" },
+];
 
 const box = (center: Part["center"], size: Part["size"]): Part => ({ kind: "box", center, size });
 
@@ -153,10 +152,37 @@ export const PROP_PRESETS: Record<PropShape, PropPreset> = {
       { kind: "sphere", center: [0, 0.65, 0], size: [1, 0.7, 1] },
     ],
   },
+  floor: {
+    category: "scene",
+    size: [4, 0.08, 4],
+    parts: [box([0, 0.5, 0], [1, 1, 1])],
+  },
+  desk: {
+    category: "scene",
+    size: [1.6, 0.76, 0.8],
+    parts: [box([0, 0.96, 0], [1, 0.08, 1]), ...legs(0.46, 0.42, [0.06, 0.92, 0.1], 0.46)],
+  },
+  pillar: {
+    category: "scene",
+    size: [0.45, 3.2, 0.45],
+    parts: [box([0, 0.5, 0], [1, 1, 1])],
+  },
+  arch: {
+    category: "scene",
+    size: [2.2, 2.6, 0.35],
+    parts: [
+      box([-0.42, 0.5, 0], [0.16, 1, 1]),
+      box([0.42, 0.5, 0], [0.16, 1, 1]),
+      box([0, 0.9, 0], [0.68, 0.2, 1]),
+    ],
+  },
+  glb: { category: "scene", size: [1, 1, 1], hidden: true },
 };
 
 /** 所有形状，按资产面板里的顺序：先几何体、后物体 */
-export const PROP_SHAPES = Object.keys(PROP_PRESETS) as PropShape[];
+export const PROP_SHAPES = (Object.keys(PROP_PRESETS) as PropShape[]).filter(
+  (shape) => !PROP_PRESETS[shape].hidden,
+);
 
 /** 某个分类下的形状，保持清单顺序 */
 export const shapesOf = (category: PropCategory): PropShape[] =>
@@ -182,7 +208,7 @@ export function propParts(shape: PropShape): readonly Part[] {
   if (preset.parts) return preset.parts;
   return [
     {
-      kind: GEOMETRY_PART[shape as GeometryShape],
+      kind: GEOMETRY_PART[shape as GeometryShape] ?? "box",
       center: [0, 0.5, 0],
       size: [1, 1, 1],
     },

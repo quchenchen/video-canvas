@@ -31,7 +31,6 @@ import {
   canonicalStructuredValue,
   collaborationFieldValue,
 } from "@/utils/canvas/collaboration-graph";
-import type { DirectorScene } from "@/types";
 import { createCollaborationReplayBudget } from "@/utils/canvas/collaboration-replay-budget";
 import { getCollaborationTrace } from "@/utils/canvas/collaboration-trace";
 import {
@@ -169,8 +168,11 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
     );
     session.store(draftKey);
     setPendingCount(session.pendingCount);
-    if (changed) baseline.current = { graph, revision: shown.revision };
-  }, [session, draftKey]);
+    if (changed) {
+      baseline.current = { graph, revision: shown.revision };
+      for (const listener of promptListeners) listener();
+    }
+  }, [session, draftKey, promptListeners]);
 
   const render = useCallback(
     (events?: CollaborationResult[]) => {
@@ -609,10 +611,15 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
     },
     [],
   );
-  const beginSceneEdit = useCallback(
-    (id: string, value: DirectorScene | undefined) => {
-      const finish = beginFieldEdit(id, "data.scene", canonicalStructuredValue(value));
-      return finish && ((confirmed: DirectorScene) => finish(canonicalStructuredValue(confirmed)));
+  const beginSceneEdit = useCallback<NonNullable<CanvasGraphAdapter["beginSceneEdit"]>>(
+    (id, value, stage3d) => {
+      const legacy = beginFieldEdit(id, "data.scene", canonicalStructuredValue(value));
+      const stage = beginFieldEdit(id, "data.stage3d", canonicalStructuredValue(stage3d ?? null));
+      if (!legacy || !stage) return;
+      return (confirmed, nextStage) => {
+        if (nextStage) stage(canonicalStructuredValue(nextStage));
+        else legacy(canonicalStructuredValue(confirmed));
+      };
     },
     [beginFieldEdit],
   );
@@ -624,7 +631,8 @@ export function useCanvasCollaboration(snapshot: CanvasCollaborationSnapshot) {
           promptListeners.delete(listener);
         };
       },
-      pending: (id) => session.hasPendingField(id, "data.scene"),
+      pending: (id) =>
+        session.hasPendingField(id, "data.scene") || session.hasPendingField(id, "data.stage3d"),
     }),
     [promptListeners, session],
   );

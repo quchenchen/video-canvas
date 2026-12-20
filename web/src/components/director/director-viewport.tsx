@@ -15,11 +15,13 @@ import { Vector3, type Group, type PerspectiveCamera, type Quaternion } from "th
 import { useDirectorStore } from "@/store/director";
 import type { CameraPose } from "@/types";
 import { activeCameraOf, viewFov } from "@/utils/director/camera-view";
-import { ASPECT_RATIO } from "@/utils/director/export";
+import { aspectRatioOf } from "@/utils/director/export";
 import { FIGURE_TOP } from "@/utils/director/figure";
 import { createThreeScene } from "@/utils/director/render";
-import { DEG } from "@/utils/director/sample";
+import { DEG, poseLookupAt } from "@/utils/director/sample";
 import { applyCameraPose, createStage, type DirectorStage } from "@/utils/director/stage";
+import { runtimeStageVisuals } from "@/utils/director/runtime-visuals";
+import { cameraMoveFrameAt, cameraPoseFrom3D, hasCameraMove } from "@/utils/stage3d/camera-bridge";
 
 import { CameraFrame } from "./camera-frame";
 import { attachFreeCamera, directorDriver, sceneCameraDriver } from "./free-camera";
@@ -159,16 +161,27 @@ function StageContent({
     const state = useDirectorStore.getState();
     const { scene } = state;
     if (!scene) return;
-    stage.sync(scene, state.poseOf, { selectedId: state.selectedId });
+    const viewed = camViewId ? scene.cameras.find((c) => c.id === camViewId) : undefined;
+    // 机位视角且正站在 A→B 起点时，相机与人物统一按运镜帧时间采样
+    const frame =
+      viewed && hasCameraMove(state.extras, viewed.id)
+        ? cameraMoveFrameAt(state.currentStage3D(), viewed.id, state.t)
+        : undefined;
+    const poseOf = frame ? poseLookupAt(scene, frame.time, state.pending) : state.poseOf;
+    stage.sync(scene, poseOf, {
+      selectedId: state.selectedId,
+      visuals: runtimeStageVisuals(state),
+    });
     // 机位视角：站进当前机位里看。自己的机位模型和视锥线不画，免得挡在眼前
     for (const item of scene.cameras) {
       const object = stage.objectOf(item.id);
       if (object) object.visible = item.id !== camViewId;
     }
-    const viewed = camViewId ? scene.cameras.find((c) => c.id === camViewId) : undefined;
     if (viewed) {
-      const pose = (state.poseOf(viewed.id) ?? viewed) as CameraPose;
-      viewThrough(camera, pose, ASPECT_RATIO[viewed.aspect], size.width / size.height);
+      const pose = frame
+        ? cameraPoseFrom3D(frame.camera)
+        : ((state.poseOf(viewed.id) ?? viewed) as CameraPose);
+      viewThrough(camera, pose, aspectRatioOf(viewed.aspect), size.width / size.height);
     }
     const target = state.selectedId ? stage.objectOf(state.selectedId) : undefined;
     if (target !== attached) setAttached(target);
@@ -197,14 +210,14 @@ function StageContent({
       );
     for (const character of scene.characters) {
       if (character.hidden) continue;
-      const pose = state.poseOf(character.id) ?? character;
+      const pose = poseOf(character.id) ?? character;
       if (state.labels) {
         tag(escape(character.name), project(pose.x, FIGURE_TOP * (character.scale || 1), pose.z));
       }
       if (state.pending[character.id]) tag(unrecorded, project(pose.x, 0, pose.z), true);
     }
     for (const item of scene.cameras) {
-      const pose = (state.poseOf(item.id) ?? item) as CameraPose;
+      const pose = (poseOf(item.id) ?? item) as CameraPose;
       const at = project(pose.x, pose.y + 0.3, pose.z);
       if (state.labels) tag(escape(item.name), at);
       if (state.pending[item.id]) tag(unrecorded, at, true);

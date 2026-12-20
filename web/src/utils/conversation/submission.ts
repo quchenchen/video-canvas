@@ -1,14 +1,18 @@
 import i18n from "i18next";
 
-import type { ModelInfo, RefKind } from "@/api/model/type";
+import type { GenerationOp, ModelInfo, RefKind } from "@/api/model/type";
+import { compatible, minimumRecipeImages, referenceIssue, type RecipeRule } from "./recipe";
 import { fanoutCount, quote } from "@/utils/pricing/quote";
 import {
   acceptableRefKinds,
+  currentOp,
+  isAutoOp,
   buildTaskInput,
   OP_LABEL,
   priceSpecOf,
   REF_KEYS,
   refKindName,
+  refKindsOf,
   toAssetNumber,
 } from "@/utils/tasks/capabilities";
 
@@ -30,6 +34,8 @@ export type ComposerRef = {
 
 /** 判断能不能发送所需的现状 */
 export type SendArgs = {
+  /** 从广场显式套用的生成要求，解除或发送后消失。 */
+  recipe?: (RecipeRule & { modelKey: string }) | null;
   /** 当前选中的模型；没有可用模型时为 undefined */
   model: ModelInfo | undefined;
   /** 输入框里的提示词 */
@@ -98,6 +104,29 @@ export function evaluateSend(args: SendArgs): SendState {
   if (refs.some((ref) => ref.status === "error"))
     return blocked(i18n.t("generation:send.uploadFailed"), "bad");
 
+  if (args.recipe) {
+    const rule = args.recipe;
+    const op = currentOp(
+      model.capabilities,
+      params,
+      refs.some((r) => r.kind === "image"),
+    );
+    if (
+      model.key !== rule.modelKey ||
+      !compatible(rule, model) ||
+      (!isAutoOp(model.capabilities) && op !== rule.op)
+    )
+      return blocked("当前模型或生成方式与模板不符，请切回或解除模板", "warn");
+    const missing = referenceIssue(
+      rule,
+      refs.map((r) => r.kind),
+    );
+    if (missing) return blocked(missing, "warn");
+    /** 编号在转换为数字之前必须是十进制整数字符串，避免无效参考被忽略或指向其他素材。 */
+    if (refs.some((ref) => !/^[1-9]\d*$/.test(String(ref.assetId).trim())))
+      return blocked("参考图片或其他素材已失效，请移除后重新添加", "warn");
+  }
+
   // 3. 按模型能力组装 input 并校验：提示词、生成方式、参数、参考素材数量——直接用画布同一个 buildTaskInput，
   //    参考素材当作「手动添加的素材」放进 images / videos / audios，生成方式取用户设的（没设按模型规则）
   const ids = refIdsByKind(refs);
@@ -108,12 +137,12 @@ export function evaluateSend(args: SendArgs): SendState {
     videos: ids.video,
     audios: ids.audio,
   });
-  // 3.1 先查有没有参考素材被丢：它比「全能参考需要至少 1 个参考素材」这类连带错误更接近根因。
-  //     有参考素材却没进 input：当前生成方式或模型不收这种素材，buildTaskInput 会把它们丢掉。
-  //     不能悄悄丢：用户以为参考生效了，结果却没用上
-  const dropped = REF_KEYS.find(
-    (ref) => ids[ref.kind].length > 0 && !Array.isArray(built.input[ref.key]),
-  );
+  /**
+   * 优先提示不支持的参考类型。支持的素材也可能因编号校验失败而未写入 input，
+   * 这种情况保留具体错误，避免误导用户切换生成方式。
+   */
+  const accepted = refKindsOf(model.capabilities, built.input.op as GenerationOp | undefined);
+  const dropped = REF_KEYS.find((ref) => ids[ref.kind].length > 0 && !accepted.includes(ref.kind));
   if (dropped) return blocked(droppedHint(model, dropped.kind, built.input.op), "warn");
 
   const first = Object.entries(built.errors)[0];
@@ -122,6 +151,11 @@ export function evaluateSend(args: SendArgs): SendState {
     const silent = first[0] === "prompt" && text.trim() === "";
     return blocked(silent ? null : first[1], "warn");
   }
+
+  /** 画布组装器会按素材编号去重。槽位已填满仍可能只交出一张图。 */
+  const imageCount = Array.isArray(built.input.images) ? built.input.images.length : 0;
+  if (args.recipe && imageCount < minimumRecipeImages(args.recipe))
+    return blocked("参考图片重复或已失效，请补齐不同的图片", "warn");
 
   // 4. 计价：每个任务的积分 × 生成数量；只用于显示，下单以后端算的为准
   const spec = priceSpecOf(model.capabilities, built.input);

@@ -95,6 +95,8 @@ func (h *AgentProxyHandler) Forward(c *gin.Context) {
 		response.Fail(c, errcode.ErrUnauthorized)
 		return
 	}
+	// 客户端不能向 Agent 注入内部服务使用的运行上下文。
+	c.Request.Header.Del(RunContextHeader)
 	c.Request.Header.Set(agentServiceTokenHeader, h.token)
 	c.Request.Header.Set(agentUserHeader, strconv.FormatUint(uint64(uid), 10))
 	role := ""

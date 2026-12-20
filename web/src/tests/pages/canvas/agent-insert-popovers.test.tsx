@@ -80,3 +80,31 @@ test("素材模型和技能打开独立的清透列表，选择后插入对应�
     dom.restore();
   }
 });
+
+test("技能弹层底部可打开技能广场", async () => {
+  const dom = await installStaticMotionDom();
+  const { SkillPopover } = await import("@/pages/canvas/agent/skill-popover");
+  const skills = spyOn(service, "get").mockResolvedValue([
+    { name: "director", title: "无限画布总导演", description: "搭画布", source: "builtin" },
+  ]);
+  const onPick = mock(() => {});
+  const onOpenPlaza = mock(() => {});
+  try {
+    const view = await dom.mount(<SkillPopover onPick={onPick} onOpenPlaza={onOpenPlaza} />);
+    try {
+      await dom.click(view.container.querySelector('[aria-label="插入技能"]'));
+      await dom.flush();
+      const entry = dom.win.document.querySelector('[aria-label="打开技能广场"]');
+      expect(entry).not.toBeNull();
+      await dom.click(entry);
+      expect(onOpenPlaza).toHaveBeenCalledTimes(1);
+      expect(onPick).not.toHaveBeenCalled();
+      expect(dom.win.document.querySelector('[data-slot="popover-content"][data-open]')).toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  } finally {
+    skills.mockRestore();
+    dom.restore();
+  }
+});

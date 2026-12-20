@@ -5,7 +5,10 @@
  */
 
 /** 机位画幅 */
-export type DirectorAspect = "16:9" | "9:16" | "1:1" | "4:3" | "21:9";
+export type DirectorAspect = "16:9" | "9:16" | "1:1" | "4:3" | "21:9" | "2.39:1";
+
+/** 机位画幅：预设字符串、2.39:1 预设或自定义宽高比数值 */
+export type DirectorCameraAspect = DirectorAspect | number;
 
 /** 关键帧到下一帧的插值：缓入缓出或线性 */
 export type KeyEase = "smooth" | "linear";
@@ -68,13 +71,15 @@ export type ObjectShape =
   | "tree";
 
 /** 道具的形状：几何体或物体 */
-export type PropShape = GeometryShape | ObjectShape;
+export type PropShape = GeometryShape | ObjectShape | "floor" | "desk" | "pillar" | "arch" | "glb";
 
 /** 道具：放在地面上，不打关键帧 */
 export type DirectorProp = {
   id: string;
   name: string;
   shape: PropShape;
+  /** 外部 GLB 道具引用上传后的资产 ID（仅 shape=glb 使用） */
+  glbAssetId?: string;
   x: number;
   z: number;
   yaw: number;
@@ -104,7 +109,7 @@ export type CameraKey = CameraPose & { t: number; ease: KeyEase };
 export type DirectorCamera = CameraPose & {
   id: string;
   name: string;
-  aspect: DirectorAspect;
+  aspect: DirectorCameraAspect;
   /** 看向的人物 id：运镜预设拿它当目标 */
   lookAt?: string;
   /** 按 t 升序；为空时用上面的静态状态 */

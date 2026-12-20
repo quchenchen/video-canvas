@@ -109,6 +109,14 @@
     "drama_run_job": {
       "label": "提交任务",
       "verb": "提交"
+    },
+    "canvas_director_get_state": {
+      "label": "读取导演台",
+      "verb": "读取"
+    },
+    "canvas_director_apply_ops": {
+      "label": "编排导演台",
+      "verb": "编排"
     }
   },
   "runStatus": {

@@ -30,13 +30,25 @@ func (b *AgentBridge) CheckMessage(ctx context.Context, userID, canvasID uint64,
 	if userID == 0 || canvasID == 0 {
 		return nil, errcode.ErrInvalidParams.WithMsg("缺少 user_id 或 canvas_id")
 	}
-	return b.d.Agent.checkRefs(ctx, userID, canvasID, message, selection)
+	return b.checkRefs(ctx, userID, canvasID, message, selection)
+}
+
+// CheckPersonalMessage 校验独立对话消息。只允许模型和技能引用，用户图片通过独立的附件接口校验归属。
+func (b *AgentBridge) CheckPersonalMessage(ctx context.Context, userID uint64, message string, selection []string) error {
+	if userID == 0 || len(selection) != 0 {
+		return errcode.ErrInvalidParams.WithMsg("独立对话需要用户身份且不接受节点选择")
+	}
+	_, err := b.checkRefs(ctx, userID, 0, message, nil)
+	return err
 }
 
 // UndoPlatformRun 撤销某运行对画布的全部改动。运行是不是这个用户的、是不是已经结束，由持有运行记录的 Agent 服务校验。
 func (b *AgentBridge) UndoPlatformRun(ctx context.Context, rc RunContext) (*UndoResult, error) {
 	if err := rc.validate(); err != nil {
 		return nil, err
+	}
+	if rc.CanvasID == 0 {
+		return nil, errcode.ErrInvalidParams.WithMsg("当前会话没有可撤销的画布")
 	}
 	return b.d.Canvas.UndoRun(ctx, rc.run())
 }

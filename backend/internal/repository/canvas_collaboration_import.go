@@ -87,8 +87,8 @@ func (r *CanvasCollaborationRepository) ImportPlan(ctx context.Context, actor, c
 		}
 		add(collaborationImportID(change))
 		for field, raw := range collaborationStructuredValues(change) {
-			if err := visitCollaborationReferences(field, decodeCollaborationObject(raw), func(ref collaborationObject, _, _ string) error {
-				add(collaborationReferenceID(ref))
+			if err := visitCollaborationReferences(field, decodeCollaborationObject(raw), func(ref collaborationReference) error {
+				add(ref.assetID())
 				return nil
 			}); err != nil {
 				return 0, nil, err
@@ -215,7 +215,7 @@ func (imports collaborationImports) resolve(tx *gorm.DB, project *model.CanvasPr
 func existingCollaborationAsset(tx *gorm.DB, project *model.CanvasProject, id uint64) (*model.Asset, error) {
 	idString := strconv.FormatUint(id, 10)
 	var referenced bool
-	const path = `$.data ? (@.assetId == $id || @.outputs[*].assetId == $id || @.importedOutputs[*].assetId == $id || @.character.extras[*].assetId == $id || @.character.voice.assetId == $id || @.scene.thumb.assetId == $id || @.storyboard.shots[*].image.assetId == $id || @.timeline.tracks[*].clips[*].host.assetId == $id || @.params.images[*] == $id || @.params.videos[*] == $id || @.params.audios[*] == $id)`
+	const path = `$.data ? (@.assetId == $id || @.outputs[*].assetId == $id || @.importedOutputs[*].assetId == $id || @.character.extras[*].assetId == $id || @.character.voice.assetId == $id || @.scene.thumb.assetId == $id || @.stage3d.thumb.assetId == $id || @.stage3d.glbAssetId == $id || @.stage3d.backdropAssetId == $id || @.stage3d.props[*].glbAssetId == $id || @.stage3d.cameras[*].lastCaptureAssetId == $id || @.stage3d.snapshots[*].assetId == $id || @.storyboard.shots[*].image.assetId == $id || @.timeline.tracks[*].clips[*].host.assetId == $id || @.params.images[*] == $id || @.params.videos[*] == $id || @.params.audios[*] == $id)`
 	err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM canvas_collaboration_records
 		WHERE canvas_id = ? AND kind = 'node' AND NOT deleted AND
 		jsonb_path_exists(body, ?::jsonpath, jsonb_build_object('id', ?::text)))`, project.ID, path, idString).Scan(&referenced).Error
@@ -241,16 +241,20 @@ func (imports collaborationImports) writeStructured(record *model.CanvasCollabor
 		if raw == nil {
 			continue
 		}
-		updated, err := rewriteCollaborationReferences(field, raw, func(ref collaborationObject, address, kind string) error {
-			asset, err := resolve(collaborationReferenceID(ref))
+		updated, err := rewriteCollaborationReferences(field, raw, func(ref collaborationReference) error {
+			asset, err := resolve(ref.assetID())
 			if err != nil {
 				return err
 			}
-			if asset.Kind != kind {
+			if asset.Kind != ref.Kind {
 				return ErrCanvasCollaborationInvalidBatch
 			}
-			ref["assetId"] = strconv.FormatUint(asset.ID, 10)
-			ref[address] = imports.assetURL(asset)
+			if ref.Parent != nil {
+				ref.Parent[ref.Field] = strconv.FormatUint(asset.ID, 10)
+				return nil
+			}
+			ref.Object["assetId"] = strconv.FormatUint(asset.ID, 10)
+			ref.Object[ref.Address] = imports.assetURL(asset)
 			return nil
 		})
 		if err != nil {

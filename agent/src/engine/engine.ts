@@ -58,7 +58,12 @@ import {
 } from "../activity-summary.ts";
 import { CARD_LIMITS } from "../card.ts";
 import type { CollaborationEpoch } from "../collaboration-epoch.ts";
-import { createToolsExtension, type ToolHost, type ToolRun } from "../durable-tools.ts";
+import {
+  createToolsExtension,
+  PERSONAL_TOOLS,
+  type ToolHost,
+  type ToolRun,
+} from "../durable-tools.ts";
 import type { IdCodec } from "../ids.ts";
 import {
   PROVIDER_ID,
@@ -85,6 +90,7 @@ import { DuplicateError, NotFoundError, StateConflictError } from "../store/erro
 import type { AgentStore } from "../store/store.ts";
 import type { Approval, Run, Session } from "../store/types.ts";
 import { AgentError, Err, OVER_BUDGET_CODE } from "./errors.ts";
+import { RunSkills } from "./run-skills.ts";
 import { ACTIVE_STATUSES, isActive, statusEvent } from "./status.ts";
 import {
   Watches,
@@ -211,6 +217,7 @@ export interface StartRunRequest {
 /** 一个正在进行的运行片段 */
 interface Active {
   run: Run;
+  skills: RunSkills;
   convId: string;
   rc: RunContext;
   conv: Conversation;
@@ -351,6 +358,15 @@ export class AgentEngine {
       baseUrl: this.#o.baseUrl,
       serviceToken: this.#o.serviceToken,
       contexts: this.#contexts,
+      onMainPayload: async (convId, payload, signal) => {
+        const a = this.#active.get(convId);
+        if (!a) throw Err.state();
+        try {
+          await a.skills.addToPayload(payload, this.#o.platform, signal);
+        } catch (e) {
+          throw fromPlatform(e);
+        }
+      },
       onCall: ({ sessionId, callId, purpose }) => {
         const a = this.#active.get(this.#contexts.conversationOf(sessionId ?? "") ?? "");
         // 摘要、命名不是助手的话，没有对应的 message.done：它们的调用 id 单独放，免得错配到下一条对话消息上
@@ -796,6 +812,11 @@ export class AgentEngine {
     if (!message) throw Err.invalidParams("消息不能为空");
     if (!req.modelKey) throw Err.modelNA();
     const mode = req.mode || sess.mode || "all";
+    if (
+      (mode === "personal") !== (sess.mode === "personal") ||
+      (mode === "admin") !== (sess.mode === "admin")
+    )
+      throw Err.invalidParams("不能切换会话作用域");
     const maxSteps = req.maxSteps ?? this.#o.defaultMaxSteps ?? DEFAULT_MAX_STEPS;
 
     // 同一画布同时只能有一个活跃运行，由数据库的部分唯一索引保证
@@ -813,7 +834,7 @@ export class AgentEngine {
         maxSteps,
       });
     } catch (e) {
-      if (e instanceof DuplicateError) throw Err.runActive();
+      if (e instanceof DuplicateError) throw Err.runActive(mode);
       throw e;
     }
     const selection = req.selection ?? [];
@@ -867,13 +888,13 @@ export class AgentEngine {
     }
   }
 
-  #failQueued(run: Run, sess: Session, cause: unknown): void {
-    const msg = truncate(String((cause as Error)?.message ?? cause), MAX_ERROR_CHARS);
+  #failQueued(run: Run, sess: Session, cause: AgentError): void {
+    const msg = truncate(cause.message, MAX_ERROR_CHARS);
     try {
       this.#o.store.updateRunIf(run.id, [...ACTIVE_STATUSES], {
         status: "failed",
-        errorCode: "60005",
-        errorMessage: Err.unavailable().message,
+        errorCode: String(cause.code),
+        errorMessage: msg,
         endedAt: this.#now(),
       });
       this.#emit(
@@ -893,7 +914,9 @@ export class AgentEngine {
     rc: RunContext,
     setup: RunSetup,
     loadUnread: boolean,
+    firstMessage?: string,
   ): Promise<Active> {
+    const skills = new RunSkills(rc, this.#o.store, firstMessage, setup);
     const limits = compactionLimits(setup.model.context_window);
     this.#compaction.set(`${PROVIDER_ID}/${rc.model_key}`, {
       reserveTokens: limits.reserve,
@@ -906,13 +929,19 @@ export class AgentEngine {
       max_tokens: setup.model.max_tokens,
       vision: setup.model.vision,
     });
-    const tools = this.#o.web
-      ? prepareWebTools(setup.tools).filter((t) => !setup.disabled_tools?.includes(t.name))
-      : setup.tools;
+    const personal = rc.mode === "personal";
+    const available = personal
+      ? setup.tools.filter((d) => PERSONAL_TOOLS.has(d.name))
+      : this.#o.web
+        ? prepareWebTools(setup.tools)
+        : setup.tools;
+    const tools = available.filter((t) => !setup.disabled_tools?.includes(t.name));
     this.#ensureTools(tools);
     const enabled = [
       ...tools.map((t) => t.name),
-      ...(tools.some((t) => t.scriptable) && !setup.disabled_tools?.includes("codemode")
+      ...(!personal &&
+      tools.some((t) => t.scriptable) &&
+      !setup.disabled_tools?.includes("codemode")
         ? ["codemode"]
         : []),
     ]
@@ -959,7 +988,8 @@ export class AgentEngine {
       recovering: false,
       startedBefore: new Set(),
       steers: new Map(),
-      unread: new Map(loadUnread ? this.#unreadSteers(run) : []),
+      skills,
+      unread: new Map(loadUnread ? this.#unreadSteers(run, skills) : []),
       wakes: new Map(),
       lock: Promise.resolve(),
       activityQueue: [],
@@ -1020,11 +1050,15 @@ export class AgentEngine {
           buildSha: setup.harness.build_sha,
           harnessKey: setup.harness.key,
         });
-      a = await this.#attach(sess, run, rc, setup, !o.fresh);
+      a = await this.#attach(sess, run, rc, setup, !o.fresh, o.prepare.message);
       kickoff = () => o.kickoff(a, setup);
     } catch (e) {
-      this.#failQueued(run, sess, e);
-      throw Err.unavailable();
+      // 预读技能失效或超长时，保留平台给出的纠正方法，用户可以直接调整本条消息。
+      const cause = fromPlatform(e);
+      const failure =
+        cause instanceof AgentError && cause.code === 10001 ? cause : Err.unavailable();
+      this.#failQueued(run, sess, failure);
+      throw failure;
     }
     if (run.status === "queued") {
       store.updateRunIf(run.id, ["queued"], { status: "running" });
@@ -1460,6 +1494,7 @@ export class AgentEngine {
   async #submitWithHeld(a: Active, text: string): Promise<Submission> {
     const held = [...a.unread];
     const content = await this.#heldInput(a, text, held);
+    for (const [, msg] of held) a.skills.add(msg);
     const sub = await a.conv.submit({ type: "input", content }, context);
     this.#emitRead(
       a,
@@ -1530,7 +1565,7 @@ export class AgentEngine {
         }),
       });
     } catch (e) {
-      if (e instanceof DuplicateError) throw Err.runActive();
+      if (e instanceof DuplicateError) throw Err.runActive(run.mode);
       if (e instanceof StateConflictError) throw Err.state();
       throw e;
     }
@@ -1651,20 +1686,29 @@ export class AgentEngine {
   }
 
   /** 这个运行里没读到、也没丢掉的插话，按收下的顺序（从落库的事件推出来，重启后也在） */
-  #unreadSteers(run: Run): Array<[string, string]> {
+  #unreadSteers(run: Run, skills?: RunSkills): Array<[string, string]> {
     const open = new Map<string, string>();
     for (const e of this.#o.store.listRunEvents(run.id)) {
       const p = e.payload as { id?: string; text?: string; steer?: boolean; ids?: string[] } | null;
-      if (e.type === "message.user" && p?.steer && p.id) open.set(p.id, p.text ?? "");
-      else if (e.type === "steer.read" || e.type === "steer.dropped")
-        for (const id of p?.ids ?? []) open.delete(id);
+      if (e.type === "message.user" && p) {
+        if (p.steer && p.id) open.set(p.id, p.text ?? "");
+        else if (!p.steer) skills?.add(p.text ?? "");
+      } else if (e.type === "steer.read" || e.type === "steer.dropped") {
+        for (const id of p?.ids ?? []) {
+          if (e.type === "steer.read") skills?.add(open.get(id) ?? "");
+          open.delete(id);
+        }
+      }
     }
     return [...open];
   }
 
   /** 这些插话被读到了（已经在 Pi 的记录里，下一次模型请求会带上）；同一个边界读到的几条一起发 */
   #emitRead(a: Active, ids: string[]): void {
-    const read = ids.filter((id) => a.unread.delete(id));
+    const read = ids.filter((id) => {
+      a.skills.add(a.unread.get(id) ?? "");
+      return a.unread.delete(id);
+    });
     if (read.length > 0) this.#emit(this.#ev(a), "steer.read", { ids: read });
   }
 
@@ -1966,7 +2010,7 @@ export class AgentEngine {
       .filter(([, b]) => b.state === "deliverable")
       .sort(([, a], [, b]) => a.createdAt - b.createdAt);
     if (ready.length === 0) return;
-    const active = this.#o.store.activeRun(sess.canvasId, sess.userId);
+    const active = this.#o.store.activeRun(sess.canvasId, sess.userId, sess.mode);
     if (active) {
       const a = this.#byRun.get(active.id);
       if (a && active.sessionId === sess.id && active.status === "running")

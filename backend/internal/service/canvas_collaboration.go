@@ -309,6 +309,8 @@ func (s *CanvasCollaborationService) Replay(ctx context.Context, user, id, epoch
 
 func collaborationError(err error) error {
 	switch {
+	case errors.Is(err, canvasdoc.ErrStage3DProtected):
+		return errcode.ErrCanvasConflict
 	case errors.Is(err, repository.ErrCanvasGenerationBudget):
 		return errcode.ErrGenerationBudget.WithMsg(err.Error())
 	case errors.Is(err, repository.ErrCanvasCollaborationSession):

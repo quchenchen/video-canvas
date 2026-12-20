@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"go.uber.org/zap"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/datatypes"
 
 	"video-canvas/internal/agent/canvasgraph"
@@ -42,11 +43,15 @@ type AgentCanvasRepo interface {
 // 工具层的错误（*canvasgraph.ValidationError、canvasgraph.ErrInvalid）原样返回，由调用方转成给模型看的工具错误，
 // 不是 HTTP 错误；其余业务错误都是 errcode.*。
 type AgentCanvasService struct {
-	repo         AgentCanvasRepo
-	bc           ws.Broadcaster
-	canvasBus    *ws.CanvasCollaborationBus
-	mediaImports *service.CanvasCollaborationService
-	modelOps     ModelOpsSource // 校验和展示生成方式用；nil 表示不校验、不展示
+	scultaBuilder   func(context.Context, uint64, string) (string, [3]float64, error)
+	scultaAvailable func(context.Context) bool
+	scultaCustom    ScultaCustomBuilder
+	scultaWrites    singleflight.Group // 合并本进程内同一幂等键的并发建模与写入
+	repo            AgentCanvasRepo
+	bc              ws.Broadcaster
+	canvasBus       *ws.CanvasCollaborationBus
+	mediaImports    *service.CanvasCollaborationService
+	modelOps        ModelOpsSource // 校验和展示生成方式用；nil 表示不校验、不展示
 }
 
 // SetCanvasCollaboration 绑定协作确认版号通知和素材导入。

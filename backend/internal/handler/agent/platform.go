@@ -54,6 +54,8 @@ type PlatformAPI interface {
 	PlatformTaskStates(ctx context.Context, userID uint64, ids []uint64) ([]agentsvc.PlatformTaskState, error)
 	// CheckMessage 校验消息里的引用，返回去掉了不存在节点的选中列表。
 	CheckMessage(ctx context.Context, userID, canvasID uint64, message string, selection []string) ([]string, error)
+	// CheckPersonalMessage 校验独立对话中的引用，该入口不接收画布节点。
+	CheckPersonalMessage(ctx context.Context, userID uint64, message string, selection []string) error
 	// CheckAttachments 校验消息的图片附件（归属、格式、大小、数量），返回展示信息和交给模型的图。
 	CheckAttachments(ctx context.Context, userID uint64, assetIDs []string) ([]agentsvc.AttachmentCheck, error)
 	// UndoPlatformRun 撤销某运行对画布的全部改动。
@@ -120,6 +122,13 @@ func runContextFrom(c *gin.Context) (agentsvc.RunContext, error) {
 	b, err := base64.RawURLEncoding.DecodeString(raw)
 	if err != nil || json.Unmarshal(b, &rc) != nil {
 		return rc, errors.New(RunContextHeader + " 必须是运行上下文 JSON 的 base64url")
+	}
+	// 外部工具的免画布标记仅允许 Go 内部接入层设置，独立 Agent 服务必须声明明确的会话模式。
+	var flags struct {
+		NoCanvas bool `json:"no_canvas"`
+	}
+	if json.Unmarshal(b, &flags) != nil || flags.NoCanvas {
+		return rc, errors.New("运行上下文不接受 no_canvas")
 	}
 	// 平台 API 的每个请求都代表某次 Agent 运行：挂到请求 context 上，之后的模型调用、工具调用、外部请求日志都带上它
 	ctx, _ := logger.EnsureRun(c.Request.Context(), logger.RunRef{Kind: "agent", ID: strconv.FormatUint(rc.RunID, 10), UserID: rc.UserID})
@@ -333,8 +342,10 @@ func (h *PlatformHandler) ExecuteApproval(c *gin.Context) {
 
 // prepareBody 是运行准备的请求体；整个请求体可以省略（续跑）。
 type prepareBody struct {
-	Message  string `json:"message" binding:"max=20000" label:"message"`
-	MaxSteps int    `json:"max_steps" binding:"min=0,max=1000" label:"max_steps"`
+	SkillVersions map[string]string `json:"skill_versions"`
+	Interjection  bool              `json:"interjection"`
+	Message       string            `json:"message" binding:"max=20000" label:"message"`
+	MaxSteps      int               `json:"max_steps" binding:"min=0,max=1000" label:"max_steps"`
 }
 
 // PrepareRun 给 Agent 服务发起运行（或续跑）所需的、由平台决定的内容。不读写任何记录。
@@ -347,7 +358,7 @@ func (h *PlatformHandler) PrepareRun(c *gin.Context) {
 	if c.Request.ContentLength != 0 && !handler.BindJSON(c, &req) {
 		return
 	}
-	out, err := h.svc.PrepareRun(c.Request.Context(), rc, agentsvc.PrepareRequest{Message: req.Message, MaxSteps: req.MaxSteps, Locale: i18n.FromRequest(c.Request)})
+	out, err := h.svc.PrepareRun(c.Request.Context(), rc, agentsvc.PrepareRequest{Message: req.Message, MaxSteps: req.MaxSteps, Interjection: req.Interjection, SkillVersions: req.SkillVersions, Locale: i18n.FromRequest(c.Request)})
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -426,7 +437,9 @@ func (h *PlatformHandler) TaskStatus(c *gin.Context) {
 
 // messageBody 是消息引用校验的请求体，字段上限与发起运行的请求一致。
 type messageBody struct {
-	canvasBody
+	UserID    uint64   `json:"user_id,string" binding:"required,min=1" label:"user_id"`
+	CanvasID  *uint64  `json:"canvas_id,string" binding:"required" label:"canvas_id"`
+	Mode      string   `json:"mode" binding:"omitempty,oneof=all script storyboard prompt drama personal" label:"mode"`
 	Message   string   `json:"message" binding:"max=20000" label:"message"`
 	Selection []string `json:"selection" binding:"max=200,dive,max=64" label:"selection"`
 }
@@ -437,7 +450,17 @@ func (h *PlatformHandler) CheckMessage(c *gin.Context) {
 	if !handler.BindJSON(c, &req) {
 		return
 	}
-	sel, err := h.svc.CheckMessage(c.Request.Context(), req.UserID, req.CanvasID, req.Message, req.Selection)
+	if (req.Mode == model.AgentModePersonal) != (*req.CanvasID == 0) {
+		response.Fail(c, errcode.ErrInvalidParams.WithMsg("任务模式与画布不匹配"))
+		return
+	}
+	var sel []string
+	var err error
+	if req.Mode == model.AgentModePersonal {
+		err = h.svc.CheckPersonalMessage(c.Request.Context(), req.UserID, req.Message, req.Selection)
+	} else {
+		sel, err = h.svc.CheckMessage(c.Request.Context(), req.UserID, *req.CanvasID, req.Message, req.Selection)
+	}
 	if err != nil {
 		response.Fail(c, err)
 		return

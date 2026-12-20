@@ -101,6 +101,8 @@ function RootLayout() {
   );
 }
 
+const loadSkills = async () => ({ Component: (await import("@/pages/skills")).default });
+
 export const router = createBrowserRouter([
   {
     element: <RootLayout />,
@@ -127,8 +129,27 @@ export const router = createBrowserRouter([
             element: <HomeLayout />,
             children: [
               { index: true, element: <Home /> },
+              {
+                path: "skills",
+                children: [
+                  { index: true, lazy: loadSkills },
+                  { path: ":kind/:name", lazy: loadSkills },
+                ],
+              },
               { path: "canvases", element: <CanvasList /> },
               { path: "assets", element: <Assets /> },
+              {
+                path: "skills/choose-canvas",
+                lazy: async () => ({
+                  Component: (await import("@/pages/skills/choose-canvas")).default,
+                }),
+              },
+              {
+                path: "assistant",
+                lazy: async () => ({
+                  Component: (await import("@/pages/skills/assistant")).default,
+                }),
+              },
               { path: "drama", element: <DramaList /> },
               { path: "marketing", element: <MarketingList /> },
               /** 旧的「新对话」地址：新建对话现在就是创作页 */

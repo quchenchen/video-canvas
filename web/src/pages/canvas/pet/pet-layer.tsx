@@ -21,7 +21,7 @@ import { IDLE_SLEEP_MS, REACTION_HOLD_MS, petMood, type PetMode } from "@/utils/
 import { DEFAULT_ANCHOR, anchorOf, rectOf, type Rect, type Size } from "@/utils/pet/placement";
 import { PET_ROW } from "@/utils/pet/rows";
 
-import { useAgentHost } from "../agent-host";
+import { useAgentHost } from "../agent-host-context";
 import { PetBubble } from "./pet-bubble";
 import { PetMenuContent } from "./pet-menu";
 import { PET_WIDTH, PetSprite, petHeight } from "./pet-sprite";

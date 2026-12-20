@@ -107,7 +107,7 @@ func TestToolRegistry_ArrangeExplainsGroupMovement(t *testing.T) {
 		if d.Name != "canvas_arrange" {
 			continue
 		}
-		for _, want := range []string{"不会移动组本身", "canvas_apply_ops", "move"} {
+		for _, want := range []string{"不会移动组本身", "canvas_apply_ops", "move", "auto", "按连线"} {
 			if !strings.Contains(d.Description, want) {
 				t.Errorf("排列说明缺少 %q：%s", want, d.Description)
 			}
@@ -174,7 +174,8 @@ func TestToolRegistry_LabelsMatchFrontend(t *testing.T) {
 		"task_get": {"查询任务", "查任务"}, "skill_search": {"搜索技能", "技能"}, "skill_read": {"读取技能", "技能"},
 		"web_search": {"搜索网页", "搜索"}, "web_fetch": {"读取网页", "读网页"},
 		"canvas_inspect_video": {"查看视频", "看视频"}, "canvas_capture_frame": {"截取视频帧", "截帧"},
-		"show_card": {"展示卡片", "展示"},
+		"show_card":                 {"展示卡片", "展示"},
+		"canvas_director_get_state": {"读取导演台", "读取"}, "canvas_director_apply_ops": {"编排导演台", "编排"},
 	}
 	for _, d := range AgentToolDecls("all", true, false) {
 		w, ok := want[d.Name]
@@ -247,4 +248,59 @@ func TestToolRegistry_ApplyOpsExplainsAssetRefs(t *testing.T) {
 		return
 	}
 	t.Fatal("没有 canvas_apply_ops")
+}
+
+func TestToolRegistry_QueueFull(t *testing.T) {
+	for _, d := range AgentToolDecls("all", true, false) {
+		if d.Name == "task_get" && strings.Contains(d.Description, "pending") && strings.Contains(d.Description, "不要重复提交") {
+			return
+		}
+	}
+	t.Fatal("查询任务应说明上游队列已满后的等待和重复提交风险")
+}
+
+func TestToolRegistry_DirectorSnapshotGuidance(t *testing.T) {
+	for _, d := range AgentToolDecls("all", true, false) {
+		if d.Name != "canvas_director_get_state" && d.Name != "canvas_director_apply_ops" {
+			continue
+		}
+		for _, want := range []string{"快照", "不能", "用户"} {
+			if !strings.Contains(d.Description, want) {
+				t.Errorf("%s 说明缺少导演台快照工作流提示 %q", d.Name, want)
+			}
+		}
+	}
+}
+
+func TestToolRegistry_DirectorWorkbenchScope(t *testing.T) {
+	wantByName := map[string][]string{
+		"canvas_director_get_state": {"【当前 3D 导演台】", "nodeId", "选中对象", "当前机位"},
+		"canvas_director_apply_ops": {"【当前 3D 导演台】", "相同的 nodeId", "禁止 op=create", "保留无关对象和关键帧"},
+	}
+	for _, d := range AgentToolDecls("all", true, false) {
+		for _, want := range wantByName[d.Name] {
+			if !strings.Contains(d.Description, want) {
+				t.Errorf("%s 说明缺少当前导演台操作范围 %q", d.Name, want)
+			}
+		}
+		delete(wantByName, d.Name)
+	}
+	for name := range wantByName {
+		t.Errorf("全能创作模式缺少 %s", name)
+	}
+}
+
+func TestDirectorWhiteboxToolsUseBuiltinsAndImportedProps(t *testing.T) {
+	for _, d := range AgentToolDecls("all", true, false) {
+		if d.Name != "canvas_director_apply_ops" {
+			continue
+		}
+		for _, want := range []string{"内置道具", "add_sculta", "presetId", "每批最多一个", "资产 → 物体 → 导入 GLB", "保留原有素材引用"} {
+			if !strings.Contains(d.Description, want) {
+				t.Errorf("编排工具没有说明白模边界 %q", want)
+			}
+		}
+		return
+	}
+	t.Fatal("缺少导演台编排工具")
 }

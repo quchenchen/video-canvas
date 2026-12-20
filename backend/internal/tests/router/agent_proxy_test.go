@@ -59,6 +59,8 @@ func TestRouter_DurableForwardsAgentRoutesWithLoginUser(t *testing.T) {
 	r, jwt, seen := durableRouter(t)
 	routes := []struct{ method, path string }{
 		{"GET", "/api/v1/agent/models"},
+		{"GET", "/api/v1/agent/personal/sessions"},
+		{"POST", "/api/v1/agent/personal/sessions"},
 		{"GET", "/api/v1/canvas/c1/agent/sessions"},
 		{"POST", "/api/v1/canvas/c1/agent/sessions"},
 		{"PATCH", "/api/v1/agent/sessions/s1"},
@@ -121,7 +123,12 @@ func TestRouter_AgentRoutesWithoutAgentAreUnavailable(t *testing.T) {
 		},
 	})
 	for _, rt := range []struct{ method, path string }{
-		{"GET", "/api/v1/agent/models"}, {"POST", "/api/v1/canvas/c1/agent/sessions"}, {"POST", "/api/v1/agent/sessions/s1/runs"}, {"POST", "/api/v1/agent/approvals/a1/decision"},
+		{"GET", "/api/v1/agent/models"},
+		{"GET", "/api/v1/agent/personal/sessions"},
+		{"POST", "/api/v1/agent/personal/sessions"},
+		{"POST", "/api/v1/canvas/c1/agent/sessions"},
+		{"POST", "/api/v1/agent/sessions/s1/runs"},
+		{"POST", "/api/v1/agent/approvals/a1/decision"},
 	} {
 		req := httptest.NewRequest(rt.method, rt.path, strings.NewReader(`{}`))
 		req.Header.Set("Authorization", "Bearer "+jwt)

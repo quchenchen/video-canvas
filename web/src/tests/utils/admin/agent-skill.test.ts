@@ -264,7 +264,7 @@ describe("列表", () => {
 });
 
 describe("使用场景", () => {
-  test("六个场景按固定顺序：画布 Agent 在前，短剧五环节随后", () => {
+  test("六个场景按固定顺序：小镜在前，短剧五环节随后", () => {
     expect(SKILL_SCOPES.map((s) => s.key)).toEqual([
       "agent",
       "plan",
@@ -274,7 +274,7 @@ describe("使用场景", () => {
       "video",
     ]);
     expect(SKILL_SCOPES.map((s) => s.short)).toEqual([
-      "画布 Agent",
+      "小镜",
       "规划",
       "剧本",
       "拆解",
@@ -291,7 +291,7 @@ describe("使用场景", () => {
     ]);
   });
 
-  test("画布 Agent 看 enabled，短剧环节看 drama_steps", () => {
+  test("小镜看 enabled，短剧环节看 drama_steps", () => {
     const it = item({ enabled: true, drama_steps: ["video"] });
     expect(scopeOn(it, "agent")).toBe(true);
     expect(scopeOn(it, "video")).toBe(true);

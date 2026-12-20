@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
 import type { PluginMeta, PluginView } from "@/api/admin/ai/type";
+import { blankModelBody, defaultCapabilities, defaultPricing } from "@/utils/admin/model-template";
 import {
+  withDraftUpstream,
   changeProtocolVersion,
   filterProtocolOptions,
   normalizeProtocolSettings,
@@ -432,5 +434,87 @@ describe("withBatchProtocol：批量设置能力与协议", () => {
     const withProto = withModelProtocol(priced, protocol);
     expect(readModelProtocol(withBatchProtocol(withProto, "agent", protocol))).toBeNull();
     expect(withBatchProtocol(null, "text", protocol)).toBeNull();
+  });
+});
+
+describe("火山方舟 Seedance 2.6 视频预设", () => {
+  const id = "doubao-seedance-2-6-261215";
+  const ark = (enabled = true, ver = "1.2.4") =>
+    plugin("doubao-video", "豆包视频", enabled, [
+      version("doubao-video", ver, {
+        endpoints: {
+          video: { mode: "async", method: "POST", path: "/api/v3/contents/generations/tasks" },
+        },
+        channelSettings: {
+          as: { type: "enum", options: ["url", "dataUrl"], default: "url", label: "素材传输格式" },
+        },
+      }),
+    ]);
+  const protocol = { plugin: "doubao-video", version: "1.2.4", settings: { as: "url" } };
+  const draft = (upstream = id) => blankModelBody("ark", upstream);
+  const checkPreset = (body: Record<string, unknown> | null | undefined) => {
+    expect(body?.enabled).toBe(false);
+    expect(body?.pricing).toEqual({ billing: "per_second", pending: true });
+    expect(readModelProtocol(body)).toEqual(protocol);
+    expect(body?.capabilities).toMatchObject({
+      prompt_format: "seedance",
+      ops: ["t2v", "i2v", "omni"],
+      refs: {
+        image: { on: true, max: 30, max_i2v: 2, max_mb: 30 },
+        video: { on: true, max: 10, max_mb: 200, max_total_seconds: 30 },
+        audio: { on: true, max: 10, max_mb: 15, max_total_seconds: 30 },
+      },
+      params: {
+        duration: { type: "number", min: 4, max: 30, step: 1, default: 5 },
+        resolution: { options: ["720P", "1080P", "4K"], default: "720P" },
+        aspect_ratio: { default: "Auto" },
+        generate_audio: { default: true },
+      },
+    });
+  };
+
+  test("先填上游 ID 或先选视频均能配置待定价草稿，批量首次配置也生效", () => {
+    checkPreset(withModelKind(draft(), "video", [ark()])?.body);
+    checkPreset(withBatchProtocol(draft(), "video", protocol));
+    const video = withModelKind(draft(""), "video", [ark()])!.body;
+    checkPreset(withDraftUpstream(video, id, [ark()]));
+    expect(video.capabilities).toEqual(defaultCapabilities("video"));
+  });
+
+  test("替换 ID 不改手调参数、售价或已选协议，批量只换协议也保留原配置", () => {
+    const video = withModelKind(draft(""), "video", [ark()])!.body;
+    const edited = {
+      ...video,
+      capabilities: { ...defaultCapabilities("video"), params: {} },
+      pricing: { billing: "per_call", unit: 80 },
+    };
+    expect(withDraftUpstream(edited, id, [ark()])).toEqual({
+      ...edited,
+      channels: draft().channels,
+    });
+    const existing = { ...edited, channels: draft().channels };
+    expect(withBatchProtocol(existing, "video", protocol)).toMatchObject({
+      capabilities: edited.capabilities,
+      pricing: edited.pricing,
+    });
+    const pinned = { ...protocol, settings: { as: "dataUrl" } };
+    const selected = withModelProtocol(video, pinned);
+    expect(readModelProtocol(withDraftUpstream(selected, id, []))).toEqual(pinned);
+    expect(readModelProtocol(withDraftUpstream(selected, id, [ark()]))).toEqual(pinned);
+  });
+
+  test("停用和旧版协议不自动固定，其他上游、代理别名和非视频继续使用原模板", () => {
+    for (const catalog of [[], [ark(false)], [ark(true, "1.2.3")]]) {
+      expect(readModelProtocol(withModelKind(draft(), "video", catalog)?.body)).toBeNull();
+    }
+    for (const name of ["ep-261215", "doubao-seedance-2-5-260628", id + "-test", "custom-" + id]) {
+      const body = withModelKind(draft(name), "video", [ark()])?.body;
+      expect(body?.capabilities).toEqual(defaultCapabilities("video"));
+      expect(body?.pricing).toEqual(defaultPricing("video"));
+      expect(readModelProtocol(body)).toBeNull();
+    }
+    expect(withModelKind(draft(), "image", [ark()])?.body.capabilities).toEqual(
+      defaultCapabilities("image"),
+    );
   });
 });

@@ -133,3 +133,35 @@ describe("ModelParamsForm", () => {
     expect(html).toContain("不看模型名称");
   });
 });
+
+test("开关素材接收时保留图生数量上限与音视频累计秒数", async () => {
+  const { installDom } = await import("@/tests/helpers/dom");
+  const { RefCardEditor } = await import("@/pages/admin/ai/models/capability-editors");
+  const dom = await installDom();
+  try {
+    const caps = defaultCapabilities("video", "doubao-seedance-2-6-261215");
+    for (const kind of ["image", "video", "audio"] as const) {
+      for (const on of [false, true]) {
+        const value = { ...caps.refs[kind], on };
+        let changed: unknown;
+        const view = await dom.mount(
+          <RefCardEditor
+            kind={kind}
+            value={value}
+            onChange={(next) => {
+              changed = next;
+            }}
+          />,
+        );
+        try {
+          await dom.click(view.container.querySelector('[role="switch"]'));
+          expect(changed).toEqual({ ...value, on: !on });
+        } finally {
+          await view.unmount();
+        }
+      }
+    }
+  } finally {
+    dom.restore();
+  }
+});

@@ -10,7 +10,7 @@ import {
   WebGLRenderer,
 } from "three";
 
-import type { FigureModel, PropShape } from "@/types";
+import type { FigureModel, PoseId, PropShape } from "@/types";
 
 import { createFigure, figureModelStatus, loadFigureModel, measureFigure } from "./figure";
 import { buildPropObject } from "./prop-object";
@@ -26,7 +26,8 @@ const FOV = 28;
 const MARGIN = 1.22;
 
 /** 缩略图的 key：人物是 character:male，道具是 prop:table */
-export const characterThumbKey = (model: FigureModel) => `character:${model}`;
+export const characterThumbKey = (model: FigureModel, pose: PoseId = "stand") =>
+  pose === "stand" ? `character:${model}` : `character:${model}:${pose}`;
 export const propThumbKey = (shape: PropShape) => `prop:${shape}`;
 
 type Shooter = {
@@ -94,13 +95,13 @@ function shoot(object: Group, box: Box3): string {
  * @returns 图片地址；人物模型还没加载好、不认识的 key 返回 null（不缓存失败，下次还能再拍）
  */
 async function renderAssetThumb(key: string): Promise<string | null> {
-  const [kind, id] = key.split(":");
+  const [kind, id, pose = "stand"] = key.split(":");
   if (kind === "character") {
     const model = id as FigureModel;
     await loadFigureModel(undefined, model);
     // 模型没加载成功时画出来的是简化形体，不当成这个人物的缩略图
     if (figureModelStatus(model) !== "ready") return null;
-    const figure = createFigure({ pose: "stand", color: "#d4d4d8", model });
+    const figure = createFigure({ pose: pose as PoseId, color: "#d4d4d8", model });
     return shoot(figure.group, measureFigure(figure.group));
   }
   if (kind === "prop") {

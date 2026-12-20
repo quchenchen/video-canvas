@@ -43,7 +43,7 @@ export type CollaborationGesture = {
 /** 粒度较长的编辑手势持有的字段起点。 */
 export type CollaborationTextOrigin = {
   /** 待提交的字段。 */
-  field: "data.prompt" | "data.text" | "data.scene";
+  field: "data.prompt" | "data.text" | "data.scene" | "data.stage3d";
   /** 开始时的确认版本。 */
   revision: CanvasVersion;
   /** 开始时显示的内容。 */

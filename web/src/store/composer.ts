@@ -2,9 +2,13 @@ import { create } from "zustand";
 
 import type { GenerateKind } from "@/api/conversation/type";
 import { loadPrefs, savePrefs } from "@/utils/conversation/composer-prefs";
+import type { RecipeRule } from "@/utils/conversation/recipe";
 import type { ComposerRef } from "@/utils/conversation/submission";
 
 type ComposerState = {
+  /** 广场预填约束只存在于本次草稿中。 */
+  recipe: (RecipeRule & { modelKey: string }) | null;
+  detachRecipe: () => void;
   /** 当前创作模式 */
   mode: GenerateKind;
   /** 每个模式上次选的模型 key；没有记录时输入卡片取清单第一个 */
@@ -43,6 +47,7 @@ type ComposerState = {
   clearDraft: () => void;
   /** 「重新编辑」：整体换成记录里的内容并触发聚焦 */
   restore: (next: {
+    recipe?: RecipeRule;
     mode: GenerateKind;
     modelId: string;
     params: Record<string, unknown>;
@@ -66,6 +71,8 @@ const initial = loadPrefs();
  * 草稿和参考图只在内存里，刷新后重新开始；模式、模型和参数是个人习惯，记在 localStorage。
  */
 export const useComposerStore = create<ComposerState>((set) => ({
+  recipe: null,
+  detachRecipe: () => set({ recipe: null }),
   mode: initial.mode,
   modelByMode: initial.modelByMode,
   paramsByModel: initial.paramsByModel,
@@ -96,9 +103,10 @@ export const useComposerStore = create<ComposerState>((set) => ({
     })),
   removeRef: (id) => set((state) => ({ refs: state.refs.filter((ref) => ref.id !== id) })),
   setSending: (sending) => set({ sending }),
-  clearDraft: () => set({ text: "", refs: [] }),
+  clearDraft: () => set({ text: "", refs: [], recipe: null }),
   restore: (next) =>
     set((state) => ({
+      recipe: next.recipe ? { ...next.recipe, modelKey: next.modelId } : null,
       mode: next.mode,
       modelByMode: { ...state.modelByMode, [next.mode]: next.modelId },
       paramsByModel: { ...state.paramsByModel, [next.modelId]: next.params },

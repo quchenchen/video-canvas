@@ -53,21 +53,20 @@ func (b *AgentBridge) toolSkillRead(ctx context.Context, tc *toolCall) (*toolOut
 		return nil, fail("参数格式不对：%v", err)
 	}
 	name := strings.TrimSpace(a.Name)
-	pinned := b.pinnedSkill(tc.sess, name)
-	lib := b.skillLib()
 	if strings.TrimSpace(a.File) == "" {
-		c, err := lib.ReadSkill(ctx, name, pinned)
+		c, content, err := b.readSkillBody(ctx, tc.sess, name, 0)
 		if err != nil {
 			return nil, b.skillReadFailure(ctx, name, nil, err)
 		}
-		b.pinSkill(tc.sess, c)
-		return &toolOut{content: skillBodyText(c), summary: "读取技能 " + skillRef(c)}, nil
+		return &toolOut{content: content, summary: "读取技能 " + skillRef(c)}, nil
 	}
-	fc, c, err := lib.ReadSkillFile(ctx, name, strings.TrimSpace(a.File), pinned)
+	fc, c, err := b.skillLib().ReadSkillFile(ctx, name, strings.TrimSpace(a.File), b.pinnedSkill(tc.sess, name))
 	if err != nil {
 		return nil, b.skillReadFailure(ctx, name, c, err)
 	}
-	b.pinSkill(tc.sess, c)
+	if !b.pinSkill(tc.sess, c) {
+		return nil, b.skillReadFailure(ctx, name, nil, skillVersionError(name))
+	}
 	return &toolOut{content: skillFileText(c, fc), summary: fmt.Sprintf("读取技能文件 %s/%s", skillRef(c), truncateRunes(fc.Path, 40))}, nil
 }
 
@@ -79,9 +78,9 @@ func (b *AgentBridge) pinnedSkill(sess *bridgeSession, name string) uint64 {
 }
 
 // pinSkill 记下导入技能的版本；已固定的不改（同一次运行里第一次读到的版本为准）。内置技能没有版本，不记。
-func (b *AgentBridge) pinSkill(sess *bridgeSession, c *SkillContent) {
+func (b *AgentBridge) pinSkill(sess *bridgeSession, c *SkillContent) bool {
 	if c == nil || c.VersionID == 0 {
-		return
+		return true
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -91,6 +90,7 @@ func (b *AgentBridge) pinSkill(sess *bridgeSession, c *SkillContent) {
 	if _, ok := sess.skillPins[c.Name]; !ok {
 		sess.skillPins[c.Name] = c.VersionID
 	}
+	return sess.skillPins[c.Name] == c.VersionID
 }
 
 // skillRef 是写进工具摘要的技能引用：导入技能带版本号，如 x@v2。

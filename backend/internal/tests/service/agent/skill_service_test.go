@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"video-canvas/internal/agent/skills"
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
 	. "video-canvas/internal/service/agent"
@@ -314,16 +315,20 @@ func TestSkillService_ListAndRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var imported int
+	builtinN := len(skills.All())
+	if builtinN == 0 {
+		t.Fatal("内置技能库不应为空")
+	}
+	var builtin, imported int
 	for _, it := range page.List {
 		if it.Source == SkillSourceBuiltin {
-			t.Errorf("目前没有内置技能: %+v", it)
+			builtin++
 		} else {
 			imported++
 		}
 	}
-	if imported != 1 || page.Total != 1 {
-		t.Errorf("只有导入的 1 个，total 1: %d %d", imported, page.Total)
+	if imported != 1 || builtin != builtinN || page.Total != int64(builtinN+1) {
+		t.Errorf("目录应是 %d 个内置 + 1 个导入: builtin=%d imported=%d total=%d", builtinN, builtin, imported, page.Total)
 	}
 	req := func(q, status string, p, size int) *model.ListSkillReq {
 		return &model.ListSkillReq{AdminListReq: model.AdminListReq{Q: q, Page: p, PageSize: size}, Status: status}
@@ -331,8 +336,8 @@ func TestSkillService_ListAndRead(t *testing.T) {
 	if got, _ := e.svc.List(ctx, req("", "disabled", 0, 0)); len(got.List) != 1 || got.List[0].Name != "demo" || got.Total != 1 {
 		t.Errorf("status=disabled: %+v", got)
 	}
-	if got, _ := e.svc.List(ctx, req("", "builtin", 0, 0)); got.Total != 0 || got.List == nil {
-		t.Errorf("status=builtin 没有内置技能，要返回空切片: %+v", got)
+	if got, _ := e.svc.List(ctx, req("", "builtin", 0, 0)); got.Total != int64(builtinN) || len(got.List) != builtinN {
+		t.Errorf("status=builtin 只列出 %d 个内置技能: %+v", builtinN, got)
 	}
 	if got, _ := e.svc.List(ctx, req("demo", "", 0, 0)); len(got.List) != 1 || got.List[0].Name != "demo" {
 		t.Errorf("q 按名称过滤: %+v", got)
@@ -359,14 +364,17 @@ func TestSkillService_ListAndRead(t *testing.T) {
 	_, _ = e.svc.SetEnabled(ctx, 1, "demo", true)
 	t.Run("启用后出现在目录和搜索里", func(t *testing.T) {
 		cat, _ := e.svc.Enabled(ctx)
-		if len(cat) != 1 || cat[0].Name != "demo" {
-			t.Errorf("目录只有启用的导入技能: %+v", cat)
+		if len(cat) != builtinN+1 || cat[builtinN].Name != "demo" {
+			t.Errorf("目录应是 %d 个内置技能加启用的导入技能 demo: %+v", builtinN, cat)
 		}
 		if res, _ := e.svc.Search(ctx, "方法"); len(res) == 0 {
 			t.Error("按说明能搜到")
 		}
-		if res, _ := e.svc.Search(ctx, "拆镜"); len(res) != 0 {
-			t.Errorf("已经没有内置技能，搜不到它们: %+v", res)
+		if res, _ := e.svc.Search(ctx, "分镜"); len(res) == 0 {
+			t.Error("内置技能也能被搜到")
+		}
+		if res, _ := e.svc.Search(ctx, "zzzz-no-such-word"); len(res) != 0 {
+			t.Errorf("搜不到内置技能时返回空: %+v", res)
 		}
 	})
 
@@ -468,10 +476,20 @@ func TestSkillService_ListPaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Total != 5 || len(got.List) != 2 || got.Page != 2 || got.PageSize != 2 {
-		t.Errorf("分页第 2 页有 2 条，total 仍是 5: %+v", got)
+	total := int64(len(skills.All()) + 5)
+	if got.Total != total || len(got.List) != 2 || got.Page != 2 || got.PageSize != 2 {
+		t.Errorf("分页第 2 页有 2 条，total 应是 %d: %+v", total, got)
 	}
-	if got, _ = e.svc.List(ctx, &model.ListSkillReq{AdminListReq: model.AdminListReq{Page: 3, PageSize: 2}}); len(got.List) != 1 {
-		t.Errorf("最后一页剩 1 条: %+v", got)
+	var listed int
+	lastPage := int((total + 1) / 2)
+	for p := 1; p <= lastPage; p++ {
+		page, err := e.svc.List(ctx, &model.ListSkillReq{AdminListReq: model.AdminListReq{Page: p, PageSize: 2}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed += len(page.List)
+	}
+	if int64(listed) != total {
+		t.Errorf("翻完所有页应共 %d 条，实际 %d", total, listed)
 	}
 }

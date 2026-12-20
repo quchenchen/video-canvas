@@ -10,6 +10,7 @@ import {
   Paperclip,
   Lightbulb,
   UserRound,
+  X,
 } from "lucide-react";
 import Document from "@tiptap/extension-document";
 import HardBreak from "@tiptap/extension-hard-break";
@@ -33,6 +34,7 @@ import { toast } from "sonner";
 
 import type { NodeKind } from "@/constants/canvas/node-library";
 import { cn } from "@/lib/utils";
+import type { SkillDelivery } from "@/store/skill-mount";
 import type { Chip, ChipType } from "@/utils/agent/chips";
 import { chipNode, docToMessage, messageToDoc, type DocNode } from "@/utils/agent/editor-doc";
 import type { AgentSkillDto } from "@/api/agent/type.d";
@@ -41,8 +43,9 @@ import type { RefNode, SelectionRef } from "@/utils/agent/selection-refs";
 import { MAX_ATTACH_IMAGES, pickImageFiles } from "@/utils/agent/image-files";
 import { filterSkills, skillMenuNotice } from "@/utils/agent/skills";
 
+import { useSkillCatalog } from "@/hooks/use-skill-catalog";
+
 import { SuggestionMenu } from "./suggestion-menu";
-import { useSkillCatalog } from "./use-skill-catalog";
 
 /** 能用 @ 引用的节点 */
 export type NodeOption = {
@@ -54,8 +57,15 @@ export type NodeOption = {
   kind: Exclude<NodeKind, "director" | "cut">;
 };
 
+/** 需要切换到画布的技能，由调用方接管；返回 true 时不插入当前输入框。 */
+export type SkillChoice = (chip: Chip, draft: string) => boolean;
+
 /** 编辑器对外的操作 */
 export type AgentEditorHandle = {
+  /** 按原草稿末尾追加，返回 false 时不能确认接收。 */
+  appendSkills: (delivery: SkillDelivery) => boolean;
+  /** 读取发送后的最新草稿。 */
+  getText: () => string;
   /** 在光标处插入一个 chip，后面带一个空格 */
   insertChip: (chip: Chip) => void;
   /** 在光标处插入文字 */
@@ -85,7 +95,7 @@ const KIND_ICON = {
 } as const;
 
 /** 行内 chip：不可编辑的原子节点，退格整个删除 */
-function ChipView({ node }: NodeViewProps) {
+function ChipView({ node, deleteNode }: NodeViewProps) {
   const type = (node.attrs.ctype as ChipType) ?? "node";
   const Icon =
     type === "model"
@@ -114,6 +124,20 @@ function ChipView({ node }: NodeViewProps) {
       >
         <Icon className="size-3 shrink-0 opacity-70" />
         <span className="truncate">{String(node.attrs.label ?? "")}</span>
+        {type === "skill" && (
+          <button
+            type="button"
+            aria-label={"移除" + String(node.attrs.label ?? "")}
+            className="hover:bg-foreground/10 focus-visible:ring-node-ring/60 grid size-4 shrink-0 place-items-center rounded-sm outline-none focus-visible:ring-2"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              deleteNode();
+            }}
+          >
+            <X aria-hidden className="size-3" />
+          </button>
+        )}
       </span>
     </NodeViewWrapper>
   );
@@ -217,11 +241,11 @@ const SelectionGhost = Extension.create({
   },
 });
 
-/** 文档里已经有的节点 chip 的 id（浅色占位要避开它们，不重复引用） */
-function committedNodeIds(state: EditorState) {
+/** 当前文档中的节点 / 技能引用，用来避免重复插入。 */
+function committedIdsOf(state: EditorState, type: "node" | "skill" = "node") {
   const ids: string[] = [];
   state.doc.descendants((node) => {
-    if (node.type.name === "mention" && (node.attrs.ctype ?? "node") === "node") {
+    if (node.type.name === "mention" && (node.attrs.ctype ?? "node") === type) {
       ids.push(String(node.attrs.id));
     }
   });
@@ -240,7 +264,7 @@ type SkillMenuState = MenuState;
  * 输入 / 唤起技能列表：选中后把「/关键词」换成技能 chip。
  * 沿用 suggestion 的默认前缀规则（行首或空格后才触发），所以 http://、和/或 这类斜杠不会误弹。
  */
-function skillSuggestion(onChange: (state: SkillMenuState | null) => void) {
+function skillSuggestion(onChange: (state: SkillMenuState | null) => void, onChoose: SkillChoice) {
   const show = (props: SuggestionProps) =>
     onChange({
       query: props.query,
@@ -256,7 +280,18 @@ function skillSuggestion(onChange: (state: SkillMenuState | null) => void) {
           pluginKey: new PluginKey("skillSuggestion"),
           char: "/",
           items: () => [],
+          // 路径中的第二个 / 不再是技能命令。
+          allow: ({ state, range }) =>
+            !state.doc.textBetween(range.from + 1, range.to).includes("/"),
           command: ({ editor, range, props }) => {
+            const remaining = editor.state.tr.delete(range.from, range.to).doc;
+            if (
+              committedIdsOf(editor.state, "skill").includes(props.id) ||
+              onChoose(props, docToMessage(remaining.toJSON()))
+            ) {
+              editor.chain().focus().deleteRange(range).run();
+              return;
+            }
             editor
               .chain()
               .focus()
@@ -309,6 +344,8 @@ export function AgentEditor({
   onImages,
   mentions = true,
   skills = true,
+  onChooseSkill,
+  onReady,
 }: {
   handleRef: Ref<AgentEditorHandle>;
   /** 画布上能 @ 引用的节点 */
@@ -328,10 +365,18 @@ export function AgentEditor({
   mentions?: boolean;
   /** 能不能用 / 插入技能；后台助手关掉。创建编辑器时读一次 */
   skills?: boolean;
+  /** 工具栏与 / 共用同一个去向判断。 */
+  onChooseSkill?: SkillChoice;
+  /** 编辑器实例已可用（包括 SSR 下挂载后才创建的情况），用于把挂载技能插入输入框 */
+  onReady?: () => void;
 }) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const onImagesRef = useRef(onImages);
   onImagesRef.current = onImages;
+  const onChooseRef = useRef(onChooseSkill);
+  onChooseRef.current = onChooseSkill;
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
   /** 编辑器的 paste / drop 钩子只在创建时绑一次，经 ref 拿最新的回调；返回 true 表示已处理 */
   const attachImages = (files: ArrayLike<File> | null | undefined) => {
     const handler = onImagesRef.current;
@@ -407,10 +452,13 @@ export function AgentEditor({
       SelectionGhost,
       ...(skills
         ? [
-            skillSuggestion((state) => {
-              setSkillMenu(state);
-              if (state) setSkillActive(0);
-            }),
+            skillSuggestion(
+              (state) => {
+                setSkillMenu(state);
+                if (state) setSkillActive(0);
+              },
+              (chip, draft) => onChooseRef.current?.(chip, draft) ?? false,
+            ),
           ]
         : []),
       Mention.extend({
@@ -456,6 +504,9 @@ export function AgentEditor({
           "min-h-[60px] max-h-[140px] overflow-y-auto px-1 text-[13.5px] leading-[1.75] outline-none whitespace-pre-wrap break-words",
       },
       handleKeyDown: (_view, event) => {
+        // 输入法选字时回车不参与技能菜单，也不让后续快捷键插入换行。
+        if (event.isComposing || event.keyCode === 229)
+          return event.key === "Enter" || event.key === "Tab";
         const cur = live.current;
         const { menu: m, items: list, skillMenu: sm, skillItems: skills, onSubmit: submit } = cur;
         if (
@@ -474,7 +525,8 @@ export function AgentEditor({
         ) {
           return true;
         }
-        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        if (sm && !skills.length && event.key === "Enter" && !event.shiftKey) return true;
+        if (event.key === "Enter" && !event.shiftKey) {
           event.preventDefault();
           submit();
           return true;
@@ -501,7 +553,7 @@ export function AgentEditor({
       onChange(docToMessage(e.getJSON() as DocNode));
     },
     onTransaction: ({ editor: e }) => {
-      const next = committedNodeIds(e.state);
+      const next = committedIdsOf(e.state);
       const before = committedRef.current;
       committedRef.current = next;
       setCommittedKey(next.join("\n"));
@@ -538,6 +590,10 @@ export function AgentEditor({
     selectionRef.current = selection;
   }, [selection]);
 
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) onReadyRef.current?.();
+  }, [editor]);
+
   // 占位内容跟着画布选中走：推给装饰层，不进撤销栈。
   // 延后一帧再推：点画布节点时，选中更新和输入框失焦几乎同时发生，失焦才会记下光标位置。
   // 立刻推的话占位先画在旧位置、失焦后又搬到光标处，DOM 重建、入场动画播两遍，看起来闪两下；
@@ -561,12 +617,46 @@ export function AgentEditor({
   useImperativeHandle(
     handleRef,
     () => ({
-      insertChip: (chip) => {
-        editor
-          ?.chain()
-          .focus()
-          .insertContent([chipNode(chip), { type: "text", text: " " }])
+      getText: () => (editor && !editor.isDestroyed ? docToMessage(editor.getJSON()) : ""),
+      appendSkills: ({ skills, text }) => {
+        if (!editor || editor.isDestroyed) return false;
+        const ids = new Set(committedIdsOf(editor.state, "skill"));
+        const content: DocNode[] = [];
+        for (const skill of skills) {
+          if (ids.has(skill.name)) continue;
+          ids.add(skill.name);
+          content.push(chipNode({ type: "skill", id: skill.name, name: skill.title }), {
+            type: "text",
+            text: " ",
+          });
+        }
+        if (text && !docToMessage(editor.getJSON()).includes(text)) {
+          if (!content.length && !editor.isEmpty) content.push({ type: "hardBreak" });
+          for (const [index, line] of text.split("\n").entries()) {
+            if (index) content.push({ type: "hardBreak" });
+            if (line) content.push({ type: "text", text: line });
+          }
+        }
+        if (!content.length) return true;
+        return editor
+          .chain()
+          .insertContentAt(editor.state.doc.content.size - 1, content)
+          .focus("end", { scrollIntoView: false })
           .run();
+      },
+      insertChip: (chip) => {
+        if (!editor || editor.isDestroyed) return;
+        const inline = [chipNode(chip), { type: "text", text: " " }];
+        if (chip.type === "skill") {
+          if (committedIdsOf(editor.state, "skill").includes(chip.id)) {
+            editor.commands.focus();
+            return;
+          }
+          if (onChooseRef.current?.(chip, docToMessage(editor.getJSON()))) return;
+          editor.chain().focus().insertContentAt(editor.state.selection.to, inline).run();
+          return;
+        }
+        editor.chain().focus().insertContent(inline).run();
       },
       insertText: (text) => {
         editor?.chain().focus().insertContent(text).run();

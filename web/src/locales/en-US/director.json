@@ -1,4 +1,21 @@
 {
+  "move": {
+    "tracks": "Keyframes",
+    "mode": "A→B move",
+    "from": "Start A",
+    "to": "End B",
+    "choose": "Select camera",
+    "swap": "Swap cameras",
+    "duration": "Move duration",
+    "play": "Play move",
+    "pause": "Pause move",
+    "reset": "Back to start",
+    "seek": "Move preview position",
+    "need": "Add a second camera in the preview to plan a move.",
+    "missing": "Select two different cameras.",
+    "hint": "Preview uses the starting aspect ratio. This move is temporary and keeps your keyframes.",
+    "invalid": "Waiting for cameras"
+  },
   "cameraPresets": {
     "fixed": {
       "label": "Static",
@@ -102,7 +119,12 @@
     "wall": "Wall",
     "stairs": "Stairs",
     "car": "Car",
-    "tree": "Tree"
+    "tree": "Tree",
+    "floor": "Floor",
+    "desk": "Desk",
+    "pillar": "Pillar",
+    "arch": "Arch",
+    "glb": "GLB model"
   },
   "propCategories": {
     "geometry": "Geometry",
@@ -115,6 +137,9 @@
   },
   "title": "Director Studio",
   "nodeBody": {
+    "readOnly": "Read-only stage",
+    "unsupported": "This editor cannot open this version. Your scene is intact. Open it in a compatible editor.",
+    "unreadable": "The scene could not be read. The original data was kept. Restore from a backup.",
     "intro": "Design characters, camera positions, and shots in 3D",
     "enter": "Open Director Studio"
   },
@@ -165,5 +190,14 @@
   "figures": {
     "male": "Male",
     "female": "Female"
+  },
+  "panels": {
+    "assets": "Assets",
+    "sidebar": "Layers and properties",
+    "timeline": "Open timeline",
+    "collapse": "Collapse timeline",
+    "more": "More tools",
+    "preview": "Camera preview",
+    "failed": "3D view unavailable. Close the director and try again."
   }
 }

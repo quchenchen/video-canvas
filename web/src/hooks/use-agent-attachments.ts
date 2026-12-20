@@ -11,10 +11,10 @@ import { pickImageFiles } from "@/utils/agent/image-files";
  * Agent 聊天框的附件托盘：加图或加文档（.txt / .md）时直接上传成素材（不碰画布），托盘里按项记着状态，发送时只带素材 id。
  * 上传中可以取消，失败可以重试，移除会取消上传并回收本地预览。
  */
-export function useAgentAttachments() {
-  const [items, setItems] = useState<TrayItem[]>([]);
+export function useAgentAttachments(initial: TrayItem[] = []) {
+  const [items, setItems] = useState<TrayItem[]>(initial);
   /** 最新的托盘：上传回调里要读最新状态，不能用闭包里的旧值 */
-  const latest = useRef<TrayItem[]>([]);
+  const latest = useRef<TrayItem[]>(initial);
   /** 失败重试要用原文件，File 不能放进 state */
   const files = useRef(new Map<string, File>());
   const aborts = useRef(new Map<string, AbortController>());

@@ -84,6 +84,7 @@ import type { CanvasDetailDto, CanvasGraphDto } from "@/api/canvas/type";
 import { canLinkFrom, canLinkNodes } from "@/utils/canvas/link-rule";
 import { planFileDrop } from "@/utils/canvas/fill-upload";
 import { TEXT_BODY_MAX, clipFileName, clipText, type ClipboardContent } from "@/utils/canvas/paste";
+import { availableNodePosition } from "@/utils/canvas/place-beside";
 import { DEFAULT_NODE_SIZE } from "@/utils/canvas/placement";
 import {
   deserializeGraph,
@@ -1074,7 +1075,7 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
       if (editable) {
         // 导演台双击打开编辑器，不进灯箱
         if (node.data.kind === "director") {
-          openDirector(node.id, node.data);
+          openDirector(node.id, node.data, { canvasId: canvas.id });
           return true;
         }
         // 角色卡双击打开详情（角色名、形象名、补充图、音色），不进灯箱
@@ -1092,7 +1093,7 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
       startPreview(node.id, origin);
       return true;
     },
-    [editable, startPreview],
+    [canvas.id, editable, startPreview],
   );
   const onNodeDoubleClick = useCallback(
     (event: React.MouseEvent, node: FlowNode) => {
@@ -1188,6 +1189,22 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
   const addAtCenter = useCallback(
     (kind: NodeKind) => addNodeAt(kind, viewportCenter()),
     [addNodeAt, viewportCenter],
+  );
+  const createDirectorAtCenter = useCallback(
+    (id: string) => {
+      if (!editable || !hydratedRef.current || !id) return;
+      const current = nodesRef.current;
+      if (
+        current.some(
+          (node) => node.id === id || (!isGroupNode(node) && node.data.kind === "director"),
+        )
+      )
+        return;
+      const point = availableNodePosition(viewportCenter(), NEW_NODE_SIZE, current);
+      changeSaveRef.current = null;
+      addNodeAt("director", point, undefined, id);
+    },
+    [editable, viewportCenter, addNodeAt],
   );
   /** 资产库弹框：null 是关着，打开时记下引入的素材落在哪（底栏按钮是视口中心，菜单是菜单位置） */
   const [assetPicker, setAssetPicker] = useState<{ origin: { x: number; y: number } } | null>(null);
@@ -1432,6 +1449,9 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
       ...commands,
       canvasId: canvas.id,
       graphAdapter,
+      get initialized() {
+        return hydratedRef.current;
+      },
       get session() {
         return sessionRef.current;
       },
@@ -1447,6 +1467,7 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
       minimap,
       setMinimap,
       addAtCenter,
+      createDirectorAtCenter,
       uploadAtCenter,
       openAssetPicker,
       modelGroups,
@@ -1454,6 +1475,7 @@ const EditableCanvasEditor = memo(function EditableCanvasEditor({
     }),
     [
       addAtCenter,
+      createDirectorAtCenter,
       canvas.id,
       commands,
       editable,

@@ -114,6 +114,22 @@ func (s *GenerationTaskService) MarkSubmitting(ctx context.Context, t *model.Gen
 	return true, nil
 }
 
+// RequeueUnaccepted 把上游明确未受理的任务退回等待队列，沿用创建时的排队期限。
+func (s *GenerationTaskService) RequeueUnaccepted(ctx context.Context, t *model.GenerationTask, deadline, next time.Time) (bool, error) {
+	// 1. 同一次条件更新清除提交标记、释放名额和租约，避免取消时仍按已受理扣费。
+	// 已经取消、超时或受理的任务不能恢复为待提交。保留冻结积分、准备结果和普通重试次数。
+	updated, applied, err := s.transit(ctx, t.ID, []string{model.TaskPending}, map[string]any{
+		"submitted_at": nil, "slot_acquired_at": nil, "lease_until": nil,
+		"deadline_at": deadline, "next_poll_at": next,
+	}, true)
+	if err != nil || !applied {
+		return false, err
+	}
+	// 2. 成功后通知前端，等待期间显示排队中。
+	s.publish(ctx, updated)
+	return true, nil
+}
+
 // MarkSubmitted 记录异步任务已被上游受理，并从受理时刻起重新计算生成超时。
 func (s *GenerationTaskService) MarkSubmitted(ctx context.Context, t *model.GenerationTask, providerTaskID string, pluginState json.RawMessage, nextPollAt time.Time) (bool, error) {
 	now := s.now()

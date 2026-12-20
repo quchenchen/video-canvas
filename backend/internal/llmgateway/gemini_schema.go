@@ -29,7 +29,8 @@ func cleanGeminiSchema(value any) {
 		cleanGeminiAnyOf(node)
 		appendSchemaRange(node, "minItems", "maxItems", true)
 		appendSchemaRange(node, "minimum", "maximum", false)
-		for _, key := range []string{"patternProperties", "additionalProperties", "$schema", "const", "minItems", "maxItems", "minimum", "maximum"} {
+		// 条件分支只供原始工具校验。先移除整个分支，避免把其中的互斥约束误解成参数类型。
+		for _, key := range []string{"if", "then", "else", "patternProperties", "additionalProperties", "$schema", "const", "minItems", "maxItems", "minimum", "maximum"} {
 			delete(node, key)
 		}
 		cleanGeminiSchemaChildren(node)

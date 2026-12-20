@@ -2,6 +2,7 @@ package canvasdoc_test
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -111,5 +112,50 @@ func TestProjectSharedCanvasMixedGraph(t *testing.T) {
 	}
 	if strings.Contains(string(got), `/files/`) || strings.Contains(string(got), `"taskId"`) {
 		t.Fatal("共享投影泄漏原始素材地址或任务编号")
+	}
+}
+
+func TestProjectSharedCanvasRejectsUnsupportedCompose(t *testing.T) {
+	for name, project := range map[string]func([]byte, func(string) string) ([]byte, error){
+		"共享": canvasdoc.ProjectShared, "协作": canvasdoc.ProjectCollaboration,
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, data := range []string{
+				`{"kind":"compose","composeOrder":["clip"]}`,
+				`{"kind":"video","finalAssetId":"99"}`,
+			} {
+				raw := []byte(`{"nodes":[{"id":"n","type":"canvas","data":` + data + `}]}`)
+				if _, err := project(raw, func(string) string { return "" }); !errors.Is(err, canvasdoc.ErrInvalid) {
+					t.Errorf("不应投影未支持的节点或素材字段 %s，实际 %v", data, err)
+				}
+			}
+		})
+	}
+}
+
+func TestProjectSharedCanvasStage3D(t *testing.T) {
+	raw := []byte(`{"nodes":[{"id":"d","type":"canvas","position":{"x":0,"y":0},"data":{"kind":"director","label":"导演台","scene":{"version":1,"duration":5,"activeCameraId":"c1","characters":[],"props":[],"cameras":[],"thumb":{"assetId":"22","url":"/files/thumb.png"}},"stage3d":{"version":1,"duration":5,"activeCameraId":"c1","actors":[],"cameras":[],"props":[],"presetId":"p1","thumb":{"assetId":"33","url":"/files/stage.png"}}}}],"edges":[]}`)
+	for name, project := range map[string]func([]byte, func(string) string) ([]byte, error){
+		"shared":        canvasdoc.ProjectShared,
+		"collaboration": canvasdoc.ProjectCollaboration,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := project(raw, func(id string) string { return "/reader/" + id })
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := string(got)
+			for _, fragment := range []string{
+				`"stage3d"`, `"presetId":"p1"`, `"activeCameraId":"c1"`,
+				`"url":"/reader/22"`, `"url":"/reader/33"`,
+			} {
+				if !strings.Contains(out, fragment) {
+					t.Errorf("共享投影缺少 %s: %s", fragment, out)
+				}
+			}
+			if strings.Contains(out, `/files/`) {
+				t.Fatalf("共享投影泄漏了原始素材地址: %s", out)
+			}
+		})
 	}
 }

@@ -68,7 +68,7 @@ func (g *shareGraph) rewriteObject(obj map[string]any) {
 	for _, key := range []string{"segmentTaskId", "pendingTaskIds", "taskId", "errorTaskRef", "voiceTaskId", "voiceAfterImage"} {
 		delete(obj, key)
 	}
-	for _, key := range []string{"assetId", "coverAssetId", "activeOutputId"} {
+	for _, key := range []string{"assetId", "coverAssetId", "activeOutputId", "glbAssetId", "backdropAssetId", "lastCaptureAssetId"} {
 		ref := g.ref(obj[key])
 		if ref == nil || ref.asset == nil {
 			continue

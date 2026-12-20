@@ -5,34 +5,50 @@ import { toast } from "sonner";
 import { uploadAsset } from "@/api/asset";
 import { useNodeExtensions } from "@/components/canvas-editor/extensions";
 import { useDirectorStore } from "@/store/director";
-import type { CanvasEdge, CanvasNode, DirectorScene } from "@/types";
+import type { CanvasEdge, CanvasNode, CanvasNodeData, DirectorScene } from "@/types";
+import { sameValue } from "@/utils/canvas/graph-changes";
 import { renderThumbnail } from "@/utils/director/render";
-import { canonicalStructuredValue } from "@/utils/canvas/collaboration-graph";
-import { createDefaultScene, sceneSizeError } from "@/utils/director/scene";
+import { stageVisualsFromEditor } from "@/utils/director/stage-visuals";
+import {
+  editorContentKey,
+  resolveEditorData,
+  stage3DFromEditorScene,
+} from "@/utils/stage3d/editor-scene";
+import { STAGE3D_SAVE_LABELS, type Stage3DSaveStatus } from "@/utils/stage3d/session";
 
 /** 停手多久才把场景写回节点（毫秒） */
 const WRITE_DELAY = 500;
+/** 单个舞台 JSON 上限（字节） */
+const MAX_STAGE3D_BYTES = 256 * 1024;
 const subscribeEmpty = () => () => {};
 
-/** 场景写回节点的状态：已写入、等待写入、太大写不进去 */
-export type DirectorSaveStatus = "saved" | "saving" | "too-large";
+export type DirectorSaveStatus = Stage3DSaveStatus;
+export { STAGE3D_SAVE_LABELS };
 
-function sameSceneContent(first: DirectorScene | undefined, second: DirectorScene | undefined) {
-  if (!first || !second) return first === second;
-  return (
-    JSON.stringify(canonicalStructuredValue({ ...first, thumb: undefined })) ===
-    JSON.stringify(canonicalStructuredValue({ ...second, thumb: undefined }))
-  );
+/** 只比较当前存储的舞台。已升级节点的旧 scene 是恢复副本，不再参与编辑。 */
+function sameSource(before: CanvasNodeData | undefined, after: CanvasNodeData) {
+  if (!before) return false;
+  if (before.stage3d !== undefined || after.stage3d !== undefined)
+    return (
+      before.stage3d !== undefined &&
+      after.stage3d !== undefined &&
+      sameValue(before.stage3d, after.stage3d)
+    );
+  return sameValue(before.scene, after.scene);
+}
+
+function byteLength(value: unknown) {
+  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
 }
 
 /**
- * 编辑器里的场景自动写回导演台节点的 data.scene（随画布自动保存落库，设计稿 §7）。
- * 停手 500ms 写一次；超过体积上限时不写并提示。缩略图由节点保管，写场景时保留节点上现有的缩略图。
- * @returns status 给顶栏显示；finish 在关闭编辑器时调用：立刻写入，改过的话再渲染并上传缩略图
+ * 编辑器与导演台节点的同步。只写有效创作变化，旧 scene 作为恢复副本保留。
+ * 小镜或其他协作者修改了舞台时，干净会话直接跟随，存在草稿则暂停写回，等用户处理。
  */
 export function useDirectorSync(nodeId: string) {
   const { getNode, updateNodeData } = useReactFlow<CanvasNode, CanvasEdge>();
   const { beginSceneEdit, sceneEditing } = useNodeExtensions();
+  const [sessionId] = useState(() => useDirectorStore.getState().sessionId);
   const editingGesture = useDirectorStore(
     (state) => state.gestureBase !== null || Object.keys(state.pending).length > 0,
   );
@@ -41,113 +57,277 @@ export function useDirectorSync(nodeId: string) {
     () => sceneEditing?.pending(nodeId) ?? false,
   );
   const received = useStore(
-    (state) => (state.nodeLookup.get(nodeId)?.data as CanvasNode["data"] | undefined)?.scene,
+    (state) => state.nodeLookup.get(nodeId)?.data as CanvasNodeData | undefined,
   );
+  const source = useRef<CanvasNodeData | undefined>(undefined);
   const origin = useRef<ReturnType<NonNullable<typeof beginSceneEdit>>>(undefined);
   const applyingRemote = useRef(false);
-  const [status, setStatus] = useState<DirectorSaveStatus>("saved");
+  const conflicted = useRef(false);
+  const [status, setStatus] = useState<Stage3DSaveStatus>("confirmed");
   const timer = useRef<number | null>(null);
-  const latest = useRef<DirectorScene | null>(null);
-  /** 这次打开后场景改过没有：没改过、节点也有缩略图就不重新渲染 */
+  const latest = useRef(false);
   const changed = useRef(false);
+  /** 直到 ReactFlow 反映本次写入，若有另一份舞台抢先到达，仍视为本地修改未确认。 */
+  const awaitingNode = useRef(false);
+
+  const cancelWrite = useCallback(() => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
+  }, []);
+
+  const pauseForConflict = useCallback(() => {
+    cancelWrite();
+    conflicted.current = true;
+    setStatus("conflict");
+  }, [cancelWrite]);
 
   const write = useCallback(() => {
-    timer.current = null;
-    const scene = latest.current;
-    if (!scene) return;
-    const error = sceneSizeError(scene);
-    if (error) {
-      setStatus("too-large");
-      toast.error(error, { id: "director-scene-size" });
+    cancelWrite();
+    const state = useDirectorStore.getState();
+    if (
+      state.sessionId !== sessionId ||
+      state.nodeId !== nodeId ||
+      !state.scene ||
+      state.readOnlyReason ||
+      conflicted.current
+    )
+      return;
+    const scene = state.scene;
+    const extras = state.extras;
+    const key = editorContentKey(scene, extras);
+    if (key === state.baselineEditorKey) {
+      latest.current = false;
+      setStatus("confirmed");
       return;
     }
-    latest.current = null;
-    const current = getNode(nodeId)?.data.scene;
-    const next = { ...scene, thumb: current?.thumb };
-    origin.current?.(next);
-    updateNodeData(nodeId, { scene: next });
-    setStatus("saved");
-  }, [getNode, nodeId, updateNodeData]);
+    const base = state.baseStage3D;
+    if (!base) {
+      setStatus("failed");
+      return;
+    }
+    const data = getNode(nodeId)?.data;
+    if (!data || data.kind !== "director" || !sameSource(source.current, data)) {
+      pauseForConflict();
+      return;
+    }
+    const next = stage3DFromEditorScene(base, scene, extras);
+    if (byteLength(next) > MAX_STAGE3D_BYTES) {
+      setStatus("too-large");
+      toast.error("场景超过 256KB 上限，未保存；请减少关键帧或道具", { id: "director-stage-size" });
+      return;
+    }
+    try {
+      origin.current?.(scene, next);
+      /** ReactFlow 在下一次批处理时才执行更新，期间仍可能收到补丁。 */
+      updateNodeData(nodeId, (node) =>
+        node.data.kind === "director" && sameSource(data, node.data) ? { stage3d: next } : {},
+      );
+      source.current = { ...data, stage3d: next };
+      awaitingNode.current = true;
+      state.markSaved(next, key);
+      latest.current = false;
+      changed.current = true;
+      setStatus("syncing");
+    } catch (error) {
+      setStatus("failed");
+      toast.error(error instanceof Error ? error.message : "保存导演台失败", {
+        id: "director-save-failed",
+      });
+    }
+  }, [cancelWrite, getNode, nodeId, pauseForConflict, sessionId, updateNodeData]);
+
+  const reconcile = useCallback(
+    (discardDraft = false) => {
+      const store = useDirectorStore.getState();
+      const data = getNode(nodeId)?.data;
+      if (
+        !data ||
+        data.kind !== "director" ||
+        store.sessionId !== sessionId ||
+        store.nodeId !== nodeId ||
+        !store.scene ||
+        store.gestureBase ||
+        Object.keys(store.pending).length ||
+        sceneEditing?.pending(nodeId)
+      )
+        return false;
+      if (discardDraft && !conflicted.current) return false;
+      if (!conflicted.current && sameSource(source.current, data)) {
+        awaitingNode.current = false;
+        if (!latest.current) {
+          origin.current = beginSceneEdit?.(nodeId, data.scene, data.stage3d);
+          setStatus("confirmed");
+        }
+        return false;
+      }
+      const resolved = resolveEditorData({
+        scene: data.scene,
+        stage3d: data.stage3d,
+        readOnly: store.readOnlyReason === "shared",
+      });
+      const currentKey = editorContentKey(store.scene, store.extras);
+      const receivedKey = editorContentKey(resolved.scene, resolved.extras);
+      const localDirty = awaitingNode.current || currentKey !== store.baselineEditorKey;
+      if (!discardDraft && localDirty && currentKey !== receivedKey) {
+        pauseForConflict();
+        return false;
+      }
+      cancelWrite();
+      latest.current = false;
+      conflicted.current = false;
+      awaitingNode.current = false;
+      const hadSource = source.current !== undefined;
+      source.current = data;
+      origin.current = beginSceneEdit?.(nodeId, data.scene, data.stage3d);
+      setStatus("confirmed");
+      /** 回执可能只规整了字段或补齐缩略图。此时不重置编辑器的撤销历史。 */
+      if (!discardDraft && store.storedKind === resolved.kind && currentKey === receivedKey) {
+        if (hadSource && resolved.base) {
+          useDirectorStore.setState({ baseStage3D: resolved.base, baselineEditorKey: receivedKey });
+        }
+        return false;
+      }
+      const selected = [
+        ...resolved.scene.characters,
+        ...resolved.scene.props,
+        ...resolved.scene.cameras,
+      ].find((item) => item.id === store.selectedId);
+      applyingRemote.current = true;
+      try {
+        useDirectorStore.setState({
+          scene: resolved.scene,
+          extras: resolved.extras,
+          baseStage3D: resolved.base ?? null,
+          storedKind: resolved.kind,
+          editRule: resolved.rule,
+          readOnlyReason: resolved.readOnlyReason,
+          baselineEditorKey: receivedKey,
+          past: [],
+          pastExtras: [],
+          future: [],
+          futureExtras: [],
+          pending: {},
+          selectedId: selected?.id ?? null,
+          selectedKey:
+            selected &&
+            store.selectedKey &&
+            "keys" in selected &&
+            selected.keys.some((key) => key.t === store.selectedKey?.t)
+              ? store.selectedKey
+              : null,
+          t: Math.min(store.t, resolved.scene.duration),
+        });
+      } finally {
+        applyingRemote.current = false;
+      }
+      changed.current = hadSource && resolved.kind === "v2" && currentKey !== receivedKey;
+      return true;
+    },
+    [beginSceneEdit, cancelWrite, getNode, nodeId, pauseForConflict, sceneEditing, sessionId],
+  );
 
   useEffect(() => {
-    if (!beginSceneEdit || latest.current || editingGesture || pendingScene) return;
-    const store = useDirectorStore.getState();
-    if (store.nodeId !== nodeId) return;
-    origin.current = beginSceneEdit(nodeId, received);
-    const next = received ?? createDefaultScene();
-    if (sameSceneContent(store.scene ?? undefined, next)) return;
-    const selected = [...next.characters, ...next.props, ...next.cameras].find(
-      (item) => item.id === store.selectedId,
-    );
-    applyingRemote.current = true;
-    useDirectorStore.setState({
-      scene: next,
-      past: [],
-      future: [],
-      selectedId: selected?.id ?? null,
-      selectedKey:
-        selected &&
-        store.selectedKey &&
-        "keys" in selected &&
-        selected.keys.some((key) => key.t === store.selectedKey?.t)
-          ? store.selectedKey
-          : null,
-      t: Math.min(store.t, next.duration),
+    if (editingGesture || pendingScene || !received) return;
+    /** 同一批次内 ReactFlow 和协作队列会分别通知，等二者都提交后读取最新节点。 */
+    let active = true;
+    queueMicrotask(() => {
+      if (active) reconcile();
     });
-    applyingRemote.current = false;
-  }, [beginSceneEdit, editingGesture, nodeId, pendingScene, received]);
+    return () => {
+      active = false;
+    };
+  }, [editingGesture, pendingScene, received, reconcile]);
 
   useEffect(
     () =>
       useDirectorStore.subscribe((state, prev) => {
         if (
           applyingRemote.current ||
+          state.sessionId !== sessionId ||
           state.nodeId !== nodeId ||
           !state.scene ||
+          state.readOnlyReason ||
           prev.nodeId !== nodeId
         )
           return;
-        if (state.scene !== prev.scene) {
-          latest.current = state.scene;
-          changed.current = true;
-          setStatus("saving");
-        } else if (state.gestureBase === prev.gestureBase) return;
-        if (timer.current !== null) window.clearTimeout(timer.current);
-        timer.current =
-          latest.current && !state.gestureBase ? window.setTimeout(write, WRITE_DELAY) : null;
+        if (
+          state.scene === prev.scene &&
+          state.extras === prev.extras &&
+          state.gestureBase === prev.gestureBase
+        )
+          return;
+        cancelWrite();
+        latest.current = editorContentKey(state.scene, state.extras) !== state.baselineEditorKey;
+        if (conflicted.current) {
+          if (!latest.current) reconcile();
+          return;
+        }
+        setStatus(latest.current ? "local-draft" : "confirmed");
+        if (latest.current && !state.gestureBase)
+          timer.current = window.setTimeout(write, WRITE_DELAY);
       }),
-    [nodeId, write],
+    [cancelWrite, nodeId, reconcile, sessionId, write],
   );
-  // 卸载时（删节点、冲突、离开画布）把没写完的写掉；节点已经没了的话 updateNodeData 什么也不做
+
   useEffect(
     () => () => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
+      cancelWrite();
       if (latest.current) write();
     },
-    [write],
+    [cancelWrite, write],
   );
 
   const finish = useCallback(
-    (scene: DirectorScene, hasThumb: boolean) => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
+    (scene: DirectorScene) => {
+      cancelWrite();
       if (latest.current) write();
-      if (!changed.current && hasThumb) return;
-      // 关闭后在后台渲染、上传缩略图；失败（请求层已提示）就留着旧图
+      const state = useDirectorStore.getState();
+      const expected = source.current?.stage3d;
+      if (
+        state.sessionId !== sessionId ||
+        state.nodeId !== nodeId ||
+        latest.current ||
+        conflicted.current
+      )
+        return false;
+      if (
+        state.readOnlyReason ||
+        !changed.current ||
+        state.storedKind !== "v2" ||
+        !expected ||
+        typeof expected !== "object" ||
+        !("version" in expected) ||
+        expected.version !== 2
+      )
+        return true;
+      /** 只补发起时那一版舞台的缩略图。用户可能已进入另一个导演台，绝不从新会话重建舞台。 */
+      const visuals = stageVisualsFromEditor(state.extras, state.assetUrls);
       void (async () => {
-        const blob = await renderThumbnail(scene);
+        const blob = await renderThumbnail(scene, visuals);
         if (!blob) return;
         const asset = await uploadAsset(
           new File([blob], "director-thumb.jpg", { type: "image/jpeg" }),
         );
-        updateNodeData(nodeId, (node) =>
-          node.data.scene && sameSceneContent(node.data.scene, scene)
-            ? { scene: { ...node.data.scene, thumb: { assetId: asset.id, url: asset.url } } }
-            : {},
-        );
+        const thumb = { assetId: asset.id, url: asset.url };
+        updateNodeData(nodeId, (node) => {
+          const current = useDirectorStore.getState();
+          if (current.nodeId === nodeId && current.sessionId !== sessionId) return {};
+          if (node.data.kind !== "director" || !sameValue(node.data.stage3d, expected)) return {};
+          return { stage3d: { ...expected, thumb } };
+        });
       })().catch(() => {});
+      return true;
     },
-    [nodeId, updateNodeData, write],
+    [cancelWrite, nodeId, sessionId, updateNodeData, write],
   );
 
-  return { status, finish };
+  const restoreRemote = useCallback(() => reconcile(true), [reconcile]);
+  return {
+    status:
+      pendingScene && (status === "confirmed" || status === "syncing")
+        ? ("pending-sync" as const)
+        : status,
+    finish,
+    restoreRemote,
+  };
 }

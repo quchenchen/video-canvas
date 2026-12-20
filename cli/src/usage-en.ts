@@ -9,8 +9,11 @@ Identity and sessions
     Sign in with device authorization in your browser (30 days by default).
   logout                    Remove local credentials.
   whoami                    Show current identity.
+  status                    Show CLI version, site, session and available credits.
+  doctor                    Check site health, sign-in, ffmpeg and ffprobe.
   version                   Show CLI version.
   skill path                Show bundled skill directory.
+  skill check [CANVAS] [--model KEY]    Check local tools, sign-in, canvas permissions and model inputs.
   skill install [--to DIRECTORY]
 
 Canvas
@@ -29,12 +32,14 @@ Canvas
   canvas resume <code> --run OPERATION_ID
   canvas op status <code> OPERATION_ID [--epoch N]
   canvas node list|get <code> [NODE]
-  canvas node move <code> NODE --at x,y --epoch N --revision N
-  canvas node arrange <code> NODE... --mode row|column|grid --epoch N --revision N
-  canvas node duplicate <code> NODE --epoch N --revision N [--at x,y]
-  canvas node refs <code> NODE [--input FILE --epoch N --revision N]
+  canvas node move <code> NODE --at x,y [--group ID|none] [--epoch N --revision N]
+  canvas node arrange <code> NODE... --mode row|column|grid|auto [--epoch N --revision N]
+  canvas node duplicate <code> NODE [--epoch N --revision N] [--at x,y]  Confirm in a terminal for personal canvases. Collaboration requires both versions.
+  canvas node refs <code> NODE [--input FILE [--epoch N --revision N]]  Confirm personal changes in a terminal. Collaboration writes require both versions.
   canvas edge add|rm <code> EDGE [SOURCE TARGET] --epoch N --revision N
-  canvas group add|set|rm <code> GROUP --epoch N --revision N
+  canvas group add <code> [--label NAME] [--at x,y]  Personal canvas assigns the group ID.
+  canvas group set <code> GROUP [--label NAME] [--at x,y]  Confirm personal edits in a terminal.
+  canvas group add|set|rm <code> GROUP --epoch N --revision N  Collaborative canvas
   canvas comment list|add <code> --node NODE
   canvas mention list <code>
   canvas history list|show|copy <code> [REVISION]
@@ -44,6 +49,7 @@ Canvas
   canvas share invite|revoke|leave|copy|transfer|receipt <code>
   canvas asset attach|replace|collect <code> NODE --asset-id ID
   canvas output list|select <code> NODE [--output-id ID]
+  canvas media inspect <code> NODE | --asset ID [--canvas <code>]  Inspect media with local ffprobe
   canvas media frame|trim <code> NODE --epoch N --revision N -o FILE
   canvas media grid <code> NODE --epoch N --revision N -o DIRECTORY [--rows N --columns N | --input FILE]
   canvas media annotate <code> NODE --epoch N --revision N --input FILE -o PNG
@@ -72,7 +78,9 @@ Canvas
     Use the graph and base revision returned by canvas graph. Confirm removal of existing nodes.
 
 Canvas node editing (requires terminal confirmation)
+  canvas workflow build <code> --input <FILE|-> [--dry-run]
   canvas node add <code> --kind script|image|video|audio [--label TITLE] [--text TEXT] [--prompt PROMPT] [--model MODEL] [--at x,y]
+    On a shared canvas, omit --at to place the node to the right of existing content.
   canvas node set <code> NODE [--label TITLE] [--text TEXT] [--prompt PROMPT] [--model MODEL]
   canvas node rm <code> NODE [NODE...]
     Submit changes using optimistic revision locking.

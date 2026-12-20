@@ -54,13 +54,47 @@ func TestCleanSchema_DropsUnsupportedKeywords(t *testing.T) {
 	}
 }
 
+// 提供给模型的精简声明保留字段和文字约束，实际操作仍由原工具参数和后端校验。
+func TestCleanSchema_DirectorDesignConditions(t *testing.T) {
+	input := `{"type":"object","properties":{
+  "if":{"type":"string"},
+  "args":{"type":"object","description":"预设与设计二选一",
+    "properties":{
+      "presetId":{"type":"string"},
+      "design":{"type":"object","required":["parts"],"properties":{
+        "parts":{"type":"array","minItems":1,"maxItems":32,"items":{
+          "type":"object","properties":{"profile":{"type":"array","description":"仅拉伸时必填"}},
+          "if":{"properties":{"kind":{"enum":["extrude"]}}},
+          "then":{"required":["profile"]},"else":{"not":{"required":["profile"]}}
+        }}
+      }}
+    },
+    "if":{"properties":{"op":{"enum":["add_sculta"]}}},
+    "then":{"oneOf":[{"required":["presetId"]},{"required":["design"]}]},
+    "else":{"not":{"anyOf":[{"required":["presetId"]},{"required":["design"]}]}}
+  }
+}}`
+	props := cleanSchema(t, input)["properties"].(map[string]any)
+	if props["if"] == nil {
+		t.Fatal("与关键字同名的属性被删除")
+	}
+	args := props["args"]
+	assertCleanSchema(t, args)
+	b, _ := json.Marshal(args)
+	for _, want := range []string{"预设与设计二选一", "presetId", "design", "仅拉伸时必填", "1 到 32 项", `"required":["parts"]`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("缺少字段或约束 %s", want)
+		}
+	}
+}
+
 func assertCleanSchema(t *testing.T, value any) {
 	t.Helper()
 	switch v := value.(type) {
 	case map[string]any:
 		for k, x := range v {
 			switch k {
-			case "anyOf", "const", "patternProperties", "additionalProperties", "minItems", "maxItems", "minimum", "maximum", "$schema":
+			case "if", "then", "else", "anyOf", "const", "patternProperties", "additionalProperties", "minItems", "maxItems", "minimum", "maximum", "$schema":
 				t.Errorf("清洗后仍有 %s", k)
 			}
 			assertCleanSchema(t, x)

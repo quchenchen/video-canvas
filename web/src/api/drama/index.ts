@@ -31,6 +31,7 @@ import type {
   JobEstimate,
   MyPrompt,
   MyPromptInput,
+  PromptLanguage,
   PromptPresetGroup,
   PreflightInput,
   PromptSettings,
@@ -114,12 +115,13 @@ export const mapJob = (raw: BackendJobView): DramaJob => ({
 /** 没有提示词设置（老项目）时各环节都是内置 */
 const BUILTIN_SETTING = { source: "builtin", label: "内置" } as const;
 
-/** 六个环节的提示词设置：缺的环节补成内置 */
+/** 七个环节的提示词设置：缺的环节补成内置 */
 export const mapPromptSettings = (raw: Partial<PromptSettings> | undefined): PromptSettings => ({
   plan: raw?.plan ?? BUILTIN_SETTING,
   scripts: raw?.scripts ?? BUILTIN_SETTING,
   assets: raw?.assets ?? BUILTIN_SETTING,
   asset_prompts: raw?.asset_prompts ?? BUILTIN_SETTING,
+  scene_views: raw?.scene_views ?? BUILTIN_SETTING,
   video: raw?.video ?? BUILTIN_SETTING,
   board: raw?.board ?? BUILTIN_SETTING,
 });
@@ -131,6 +133,7 @@ export const mapDrama = (raw: BackendDramaView): Drama => ({
   status: raw.status,
   sourceKind: raw.source_kind,
   genre: raw.genre ?? "",
+  language: raw.language === "en" ? "en" : "zh",
   styleKey: raw.style_key,
   styleCustom: raw.style_custom ?? "",
   ratio: raw.ratio ?? "",
@@ -239,6 +242,8 @@ export const toCreateDramaBody = (input: CreateDramaInput) =>
     title: input.title?.trim() || undefined,
     ratio: input.ratio,
     genre: input.genre || undefined,
+    // 成片语言必须发：漏了后端按中文处理，英文项目会拿中文提示词去比，直接判「语言不符」
+    language: input.language,
     style_key: input.styleKey,
     style_custom: input.styleCustom || undefined,
     episode_seconds: input.episodeSeconds,
@@ -266,6 +271,7 @@ export const toUpdateDramaBody = (input: UpdateDramaInput) =>
     revision: input.revision,
     title: input.title,
     genre: input.genre,
+    language: input.language,
     style_key: input.styleKey,
     style_custom: input.styleCustom,
     ratio: input.ratio,
@@ -378,6 +384,7 @@ const mapPreflight = (raw: BackendSourcePreflight): SourcePreflight => ({
   chars: raw.chars,
   kindGuess: raw.kind_guess,
   kindSignals: raw.kind_signals ?? "",
+  language: raw.language ?? "unknown",
   unitKind: raw.unit_kind,
   units: raw.units ?? [],
   unitsTotal: raw.units_total,
@@ -427,6 +434,7 @@ export const estimateSource = async (
         range_end: input.rangeEnd,
         episode_seconds: input.episodeSeconds,
         text_model: input.textModel,
+        language: input.language,
         ...(input.planPrompt ? { plan_prompt: input.planPrompt } : {}),
       },
       { silent: true },
@@ -625,15 +633,21 @@ type BackendMyPrompt = Omit<MyPrompt, "updatedAt"> & { updated_at: string };
 const mapMyPrompt = (raw: BackendMyPrompt): MyPrompt => ({
   id: raw.id,
   step: raw.step,
+  language: raw.language === "en" ? "en" : "zh",
   name: raw.name,
   bodies: raw.bodies ?? {},
   revision: raw.revision,
   updatedAt: raw.updated_at,
 });
 
-/** 内置提示词正文（只含可替换的正文，不含输入变量和输出结构） */
-export const listPromptTemplates = async (): Promise<PromptTemplate[]> => {
-  const res = await service.get<{ items: PromptTemplate[] | null }>("/drama-prompt-templates");
+/**
+ * 内置提示词正文（只含可替换的正文，不含输入变量和输出结构）
+ * @param language 成片语言；省略按中文，英文项目拿到的是英文内置正文
+ */
+export const listPromptTemplates = async (language?: PromptLanguage): Promise<PromptTemplate[]> => {
+  const res = await service.get<{ items: PromptTemplate[] | null }>("/drama-prompt-templates", {
+    language,
+  });
   return res.items ?? [];
 };
 
@@ -652,10 +666,15 @@ export const listPromptPresets = async (): Promise<PromptPresetGroup[]> => {
 /**
  * 我的提示词列表，updated_at 倒序
  * @param step 环节；省略返回全部
+ * @param language 语言；省略返回全部，界面按项目语言传，避免选中另一种语言的正文
  */
-export const listMyPrompts = async (step?: PromptStep): Promise<MyPrompt[]> => {
+export const listMyPrompts = async (
+  step?: PromptStep,
+  language?: PromptLanguage,
+): Promise<MyPrompt[]> => {
   const res = await service.get<{ items: BackendMyPrompt[] | null }>("/drama-prompts", {
     step,
+    language,
   });
   return (res.items ?? []).map(mapMyPrompt);
 };
@@ -668,7 +687,7 @@ export const createMyPrompt = async (input: MyPromptInput): Promise<MyPrompt> =>
   mapMyPrompt(
     await service.post<BackendMyPrompt>(
       "/drama-prompts",
-      { step: input.step, name: input.name, bodies: input.bodies },
+      { step: input.step, language: input.language, name: input.name, bodies: input.bodies },
       { silent: true },
     ),
   );
@@ -682,7 +701,13 @@ export const updateMyPrompt = async (id: string, input: MyPromptInput): Promise<
   mapMyPrompt(
     await service.put<BackendMyPrompt>(
       `/drama-prompts/${id}`,
-      { step: input.step, name: input.name, bodies: input.bodies, revision: input.revision },
+      {
+        step: input.step,
+        language: input.language,
+        name: input.name,
+        bodies: input.bodies,
+        revision: input.revision,
+      },
       { silent: true },
     ),
   );

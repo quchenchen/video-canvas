@@ -1,5 +1,7 @@
 import { Bot, BookOpenText, Clapperboard, FilePen } from "lucide-react";
 
+import { ReactFlowProvider } from "@xyflow/react";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AgentPanel } from "@/pages/canvas/agent/agent-panel";
 import type { AgentEmptyCopy } from "@/pages/canvas/agent/agent-empty";
@@ -25,7 +27,16 @@ const EMPTY_COPY: AgentEmptyCopy = {
  * 不复制组件；没有画布，所以没有节点引用和选中占位。
  */
 export function AssistantPane() {
-  const { ctl, models } = useDramaAssistant();
+  const { ctl, models, failed, retry, canvasId } = useDramaAssistant();
+  if (failed)
+    return (
+      <div role="alert" className="flex flex-col items-center gap-2 px-6 py-16 text-center text-sm">
+        小镜模型加载失败
+        <Button size="sm" variant="outline" onClick={retry}>
+          重试
+        </Button>
+      </div>
+    );
   if (models === null) {
     return (
       <div className="grid gap-3 p-4" aria-busy>
@@ -46,15 +57,18 @@ export function AssistantPane() {
     );
   }
   return (
-    <AgentPanel
-      variant="embedded"
-      label="短剧助手"
-      ctl={ctl}
-      models={models}
-      selection={NO_NODES}
-      nodes={NO_NODES}
-      refNodes={NO_NODES}
-      emptyCopy={EMPTY_COPY}
-    />
+    <ReactFlowProvider key={canvasId}>
+      <AgentPanel
+        variant="embedded"
+        features={{ mentions: false }}
+        label="短剧助手"
+        ctl={ctl}
+        models={models}
+        selection={NO_NODES}
+        nodes={NO_NODES}
+        refNodes={NO_NODES}
+        emptyCopy={EMPTY_COPY}
+      />
+    </ReactFlowProvider>
   );
 }

@@ -9,10 +9,19 @@ export function openCanvasWindow() {
   if (win) win.opener = null;
   return {
     /** 把空白窗口带去画布；没开成窗口时返回 false */
-    go(url: string) {
-      if (!win) return false;
-      win.location.href = url;
-      return true;
+    go(url: string, prepare?: (destination: Window) => void) {
+      if (!win || win.closed) return false;
+      try {
+        if (prepare) {
+          if (win.location.href !== "about:blank") return false;
+          prepare(win);
+        }
+        win.location.href = url;
+        return true;
+      } catch {
+        win.close();
+        return false;
+      }
     },
     /** 创建失败：关掉空白窗口，不留一个空标签页 */
     cancel() {

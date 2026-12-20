@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,9 +36,14 @@ type RunContext struct {
 	CollaborationEpoch uint64 `json:"collaboration_epoch,omitempty"`
 }
 
-// validate 检查上下文：身份字段必须齐，任务模式必须认识（空模式按全能创作）。
+// validate 校验平台会话。无画布会话必须使用明确的任务模式，不能借用外部工具的声明。
 func (rc RunContext) validate() error {
-	if rc.RunID == 0 || rc.UserID == 0 || rc.SessionID == 0 || (rc.Mode == model.AgentModeAdmin) != (rc.CanvasID == 0) {
+	if rc.Mode == model.AgentModePersonal && (rc.CanvasID != 0 || rc.CollaborationEpoch != 0 || len(rc.Selection) != 0) {
+		return errcode.ErrInvalidParams.WithMsg("独立对话不能指定画布、选中节点或协作权限")
+	}
+	withoutCanvas := rc.Mode == model.AgentModeAdmin || rc.Mode == model.AgentModePersonal
+	if rc.RunID == 0 || rc.UserID == 0 || rc.SessionID == 0 ||
+		(withoutCanvas != (rc.CanvasID == 0)) {
 		return errcode.ErrInvalidParams.WithMsg("运行上下文缺少 run_id、user_id、session_id 或 canvas_id")
 	}
 	if rc.Mode != "" && !model.ValidAgentMode(rc.Mode) {
@@ -75,14 +81,15 @@ func (b *AgentBridge) platformSession(rc RunContext) *bridgeSession {
 		}
 	}
 	p, ok := b.platformRuns[rc.RunID]
-	if !ok {
-		p = &platformRun{sess: &bridgeSession{runID: rc.RunID, userID: rc.UserID, sessionID: rc.SessionID, canvasID: rc.CanvasID}}
+	if !ok || p.sess.userID != rc.UserID || p.sess.sessionID != rc.SessionID || p.sess.canvasID != rc.CanvasID {
+		p = &platformRun{sess: &bridgeSession{runID: rc.RunID, userID: rc.UserID, sessionID: rc.SessionID, canvasID: rc.CanvasID, sharedRunState: &sharedRunState{}}}
 		b.platformRuns[rc.RunID] = p
 	}
 	p.lastUsed = now
 	// 模式、模型、选中节点以本次请求为准；计数和技能固定版本留在原来的对象上
-	p.sess.mode, p.sess.modelKey, p.sess.selection = firstNonEmpty(rc.Mode, model.AgentModeAll), rc.ModelKey, rc.Selection
-	return p.sess
+	sess := *p.sess
+	sess.mode, sess.modelKey, sess.selection = firstNonEmpty(rc.Mode, model.AgentModeAll), rc.ModelKey, rc.Selection
+	return &sess
 }
 
 // EndPlatformRun 释放一个运行在内存里的状态（联网次数、技能固定版本）。运行结束时由调用方通知；没通知也会在闲置过期后清掉。
@@ -140,6 +147,12 @@ func nestedParent(toolCallID string) string {
 func (b *AgentBridge) executePlatformTool(ctx context.Context, rc RunContext, spec *toolSpec, toolCallID, name string, args json.RawMessage) *ToolResult {
 	if spec == nil {
 		return rejectedPlatformTool(toolCallID, name, "未知的工具："+name)
+	}
+	if rc.Mode == model.AgentModePersonal && nestedParent(toolCallID) != "" {
+		return rejectedPlatformTool(toolCallID, name, "独立对话不允许通过脚本调用工具。")
+	}
+	if slices.Contains(b.disabledTools, name) {
+		return rejectedPlatformTool(toolCallID, name, "此工具已停用："+name)
 	}
 	sess := b.platformSession(rc)
 	if !spec.allowsMode(sess.mode) {

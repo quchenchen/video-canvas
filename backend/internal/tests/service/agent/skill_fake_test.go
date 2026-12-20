@@ -323,7 +323,7 @@ func (r *memSkillRepo) ListEnabled(context.Context) ([]repository.EnabledSkill, 
 		}
 		for _, v := range r.ready(id) {
 			if v.Version == *s.ActiveVersion {
-				out = append(out, repository.EnabledSkill{Name: s.Name, Title: s.Title, Description: v.Description, VersionID: v.ID, Version: v.Version})
+				out = append(out, repository.EnabledSkill{Name: s.Name, Title: s.Title, Description: v.Description, VersionID: v.ID, Version: v.Version, FrontmatterJSON: v.FrontmatterJSON})
 			}
 		}
 	}

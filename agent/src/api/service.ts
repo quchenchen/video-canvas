@@ -100,7 +100,7 @@ export class AgentApiService {
     await this.#platform(() => this.#o.platform.checkCanvas(userId, canvasId));
     return this.#o.store
       .listSessions(userId, canvasId)
-      .filter((s) => s.mode !== "admin")
+      .filter((s) => s.mode !== "admin" && s.mode !== "personal")
       .map((s) => sessionView(this.#o.codec, s));
   }
 
@@ -140,7 +140,28 @@ export class AgentApiService {
       .map((s) => sessionView(this.#o.codec, s));
   }
 
+  /** 独立对话与后台都没有画布，身份来自鉴权用户，作用域由入口固定。 */
+  listPersonalSessions(userId: string): SessionView[] {
+    return this.#o.store
+      .listSessions(userId, "0")
+      .filter((s) => s.mode === "personal")
+      .map((s) => sessionView(this.#o.codec, s));
+  }
+
+  async createPersonalSession(userId: string, req: CreateSessionRequest): Promise<SessionView> {
+    if (req.mode && req.mode !== "personal") throw Err.invalidParams("独立对话不支持指定其他模式");
+    return this.#withoutCanvas(userId, req, "personal");
+  }
+
   async createAdminSession(userId: string, req: CreateSessionRequest): Promise<SessionView> {
+    return this.#withoutCanvas(userId, req, "admin");
+  }
+
+  async #withoutCanvas(
+    userId: string,
+    req: CreateSessionRequest,
+    mode: "personal" | "admin",
+  ): Promise<SessionView> {
     const modelKey = await this.#pickModel(req.model_key ?? "");
     const title = cleanTitle(req.title ?? "", "");
     const s = this.#o.store.createSession({
@@ -148,7 +169,7 @@ export class AgentApiService {
       canvasId: "0",
       title: title || DEFAULT_TITLE,
       titleSource: title ? "user" : "draft",
-      mode: "admin",
+      mode,
       modelKey,
     });
     return sessionView(this.#o.codec, s);
@@ -164,6 +185,7 @@ export class AgentApiService {
     req: CreateSessionRequest,
   ): Promise<SessionView> {
     if (req.mode === "admin") throw Err.invalidParams("画布会话不能使用 admin 模式");
+    if (req.mode === "personal") throw Err.invalidParams("画布会话不能使用 personal 模式");
     await this.#platform(() =>
       this.#o.platform.checkCanvas(
         userId,
@@ -199,8 +221,8 @@ export class AgentApiService {
 
   /** 删除会话（软删除）。这个会话正占着画布时不允许，免得 Agent 往一个看不见的会话里继续写 */
   async deleteSession(userId: string, sessionId: string): Promise<void> {
-    this.#session(userId, sessionId);
-    if (this.#o.store.hasActiveSessionRun(sessionId)) throw Err.runActive();
+    const session = this.#session(userId, sessionId);
+    if (this.#o.store.hasActiveSessionRun(sessionId)) throw Err.runActive(session.mode);
     await this.#o.engine.cancelWatches(userId, sessionId).catch(() => {}); // 后台等待的监听任务一并收掉
     this.#o.store.deleteSession(userId, sessionId);
   }
@@ -294,6 +316,13 @@ export class AgentApiService {
       (sess.mode !== "admin" && req.mode === "admin")
     )
       throw Err.invalidParams("后台会话只能使用 admin 模式");
+    if (req.mode && (sess.mode === "personal") !== (req.mode === "personal"))
+      throw Err.invalidParams("独立对话与画布会话之间不能切换作用域");
+    if (
+      sess.mode === "personal" &&
+      (req.selection?.length || req.collaboration_epoch !== undefined)
+    )
+      throw Err.invalidParams("独立对话不能使用画布选区或协作代数");
     const message = req.message.trim();
     if (!message) throw Err.invalidParams("消息不能为空");
     if ((req.mode || sess.mode) === "drama")
@@ -305,7 +334,14 @@ export class AgentApiService {
       sess.mode === "admin"
         ? []
         : await this.#platform(() =>
-            this.#o.platform.checkMessage(userId, sess.canvasId, message, req.selection ?? []),
+            this.#o.platform.checkMessage(
+              userId,
+              sess.canvasId,
+              message,
+              req.selection ?? [],
+              undefined,
+              sess.mode,
+            ),
           );
     const modelKey = await this.#pickModel(req.agent_model_key || sess.modelKey);
     const attachments = await this.#checkAttachments(
@@ -341,7 +377,9 @@ export class AgentApiService {
     if (!msg) throw Err.invalidParams("消息不能为空");
     if (run.status !== "running" && run.status !== "waiting_approval") throw Err.state();
     if (run.mode !== "admin")
-      await this.#platform(() => this.#o.platform.checkMessage(userId, run.canvasId, msg, []));
+      await this.#platform(() =>
+        this.#o.platform.checkMessage(userId, run.canvasId, msg, [], undefined, run.mode),
+      );
     const checked = await this.#checkAttachments(
       userId,
       attachments,
@@ -372,6 +410,7 @@ export class AgentApiService {
    */
   async undo(userId: string, runId: string): Promise<UndoResult> {
     const run = this.#run(userId, runId);
+    if (run.mode === "personal") throw Err.invalidParams("独立对话没有可撤销的画布改动");
     if (isActive(run.status)) throw Err.state();
     const sess = this.#session(userId, run.sessionId);
     const res = await this.#platform(() =>

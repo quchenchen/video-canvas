@@ -51,7 +51,14 @@ func validCollaborationCreation(kind string, body map[string]json.RawMessage) bo
 		return validCollaborationEdgeBody(body)
 	}
 	data, err := collaborationMetadata(body["data"])
-	if err != nil || !validCollaborationField(kind, "position", body["position"]) || !validCollaborationField(kind, "data.label", data["label"]) {
+	if err != nil {
+		return false
+	}
+	// 客户端创建未分组节点时可能显式传入空的 parentId。
+	if isJSONNull(body["parentId"]) {
+		delete(body, "parentId")
+	}
+	if !validCollaborationField(kind, "position", body["position"]) || !validCollaborationField(kind, "data.label", data["label"]) {
 		return false
 	}
 	for key, value := range body {

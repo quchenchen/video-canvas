@@ -1,7 +1,7 @@
 import type { CanvasDetailDto, CanvasExportVersion, CanvasGraphDto } from "@/api/canvas/type";
 import type { CanvasVersion } from "@/utils/canvas/collaboration-version";
 import type { SaveStatus } from "@/utils/canvas/save-status";
-import type { DirectorScene } from "@/types";
+import type { DirectorScene, Stage3DState, Stage3DStoredState } from "@/types";
 import type { CollaborationGesture } from "@/utils/canvas/collaboration-session";
 
 export type CanvasGraphAdapterIO = {
@@ -50,10 +50,12 @@ export type CanvasGraphAdapter = {
     field: "data.prompt" | "data.text",
     value: string,
   ) => ((confirmed: string) => void) | undefined;
+  /** 同时记录旧场景和新版舞台的编辑起点，确认时按实际写入字段选择。 */
   beginSceneEdit?: (
     id: string,
     value: DirectorScene | undefined,
-  ) => ((confirmed: DirectorScene) => void) | undefined;
+    stage3d?: Stage3DStoredState,
+  ) => ((confirmed: DirectorScene, nextStage?: Stage3DState) => void) | undefined;
   sceneEditing?: {
     subscribe: (listener: () => void) => () => void;
     pending: (id: string) => boolean;

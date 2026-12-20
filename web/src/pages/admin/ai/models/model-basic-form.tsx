@@ -45,6 +45,7 @@ import {
 import {
   readModelProtocol,
   switchModelKind,
+  withDraftUpstream,
   withModelKind,
   withModelProtocol,
   type ModelProtocol,
@@ -151,9 +152,15 @@ export function ModelBasicForm({
               placeholder={t("ai.upstreamModelPlaceholder")}
               value={upstreamModel}
               aria-invalid={!!issueFor(issues, "channels[0].upstream_model")}
-              onChange={(event) =>
-                onChange((current) => withModelUpstream(current, event.target.value))
-              }
+              onChange={(event) => {
+                const value = event.target.value;
+                onChange((current) => withModelUpstream(current, value));
+              }}
+              onBlur={() => {
+                // 整个标识输入完成后才识别，避免输入带后缀的自定义模型时误套预设。
+                if (isNew && kind === "video")
+                  onChange((current) => withDraftUpstream(current, upstreamModel, plugins));
+              }}
             />
           </FormField>
           <FormField

@@ -51,8 +51,10 @@
       "avatarMissing": "The image for “{{name}}” is unavailable, or this mode does not support image references.",
       "voiceDropped": "The voice for “{{name}}” was omitted. Choose a mode that supports audio references."
     },
+    "refIdOutOfRange": "The ID for this {{kind}} reference is out of range. Remove or replace it.",
     "refLimit": "You can add up to {{max}} items for {{label}}. Remove the extras.",
     "needImage": "This mode requires at least one reference image.",
+    "i2vLimit": "Image-to-video accepts up to {{max}} reference images. Switch to Multimodal reference or remove the extra images.",
     "needRef": "Multimodal reference requires at least one reference.",
     "needSound": "Enable audio generation to use the character voice.",
     "prompt": {

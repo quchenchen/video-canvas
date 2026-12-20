@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import i18n from "i18next";
 
 import type { Capabilities } from "@/api/model/type";
 import { defaultCapabilities } from "@/utils/admin/model-template";
@@ -20,6 +21,7 @@ import {
   paramSummary,
   readParams,
   refKindsOf,
+  refMax,
   refPanelOp,
   resolveBindings,
   switchModelParams,
@@ -78,6 +80,23 @@ describe("生成方式与输入口", () => {
     expect(refKindsOf(video(), "t2v")).toEqual([]);
     expect(refKindsOf(video(), "i2v")).toEqual(["image"]);
     expect(refKindsOf(video(), "omni")).toEqual(["image", "audio"]); // 视频素材关闭
+  });
+
+  test("图生视频独立上限只约束图片，未配置沿用通用上限，也不能突破通用上限", () => {
+    const caps = video();
+    caps.refs.image.max = 30;
+    expect(refMax(caps, "image", "i2v")).toBe(30);
+    caps.refs.image.max_i2v = 0;
+    expect(refMax(caps, "image", "i2v")).toBe(30);
+    caps.refs.image.max_i2v = 2;
+    expect(refMax(caps, "image", "i2v")).toBe(2);
+    expect(refMax(caps, "image", "omni")).toBe(30);
+    expect(refMax(caps, "image", "i2i")).toBe(30);
+    expect(refMax(caps, "image")).toBe(30);
+    caps.refs.image.max = 1;
+    expect(refMax(caps, "image", "i2v")).toBe(1);
+    caps.refs.image.on = false;
+    expect(refMax(caps, "image", "i2v")).toBe(0);
   });
 
   test("refKindsOf：音频模型没有生成方式，开了图片参考就能引用图片（文本 + 图片生成音频）", () => {
@@ -233,6 +252,27 @@ describe("buildTaskInput", () => {
     expect(buildTaskInput(video(), { prompt: "x", duration: "8" }).input.duration).toBe(8);
   });
 
+  test("图生视频合并去重后最多带首尾两张，全能参考仍可用满 30 张", () => {
+    const caps = video();
+    caps.refs.image = { on: true, max: 30, max_i2v: 2, max_mb: 10 };
+    const params = { prompt: "x", op: "i2v", images: ["1", "2"] };
+    const bindings = { ...emptyB(), images: [link({ assetId: "1" })] };
+    expect(buildTaskInput(caps, params, bindings).errors).toEqual({});
+    params.images.push("3");
+    const over = buildTaskInput(caps, params, bindings);
+    expect(over.errors.images).toContain("最多 2 个");
+    expect(over.errors.images).toContain("全能参考");
+    expect(over.input.images).toEqual([1, 2, 3]);
+    params.images = Array.from({ length: 30 }, (_, i) => String(i + 1));
+    expect(buildTaskInput(caps, params, bindings, "omni").errors).toEqual({});
+    params.images.push("31");
+    expect(buildTaskInput(caps, params, bindings, "omni").errors.images).toContain("最多 30 个");
+    expect(buildTaskInput(caps, params, bindings).errors.images).not.toContain("全能参考");
+    caps.ops = ["i2v"];
+    params.images = ["1", "2", "3"];
+    expect(buildTaskInput(caps, params, bindings).errors.images).not.toContain("全能参考");
+  });
+
   test("图生：必须有图片；连线 + 手动添加合并去重，超上限报错", () => {
     expect(buildTaskInput(video(), { prompt: "x", op: "i2v" }).errors.images).toContain(
       "至少 1 张",
@@ -252,6 +292,48 @@ describe("buildTaskInput", () => {
       { ...emptyB(), images: [a, b] },
     );
     expect(over.errors.images).toContain("最多 2 个");
+  });
+
+  test("参考编号超出安全整数范围时拦截手动和连线素材，不提交取整后的编号", () => {
+    const built = buildTaskInput(
+      video(),
+      { prompt: "x", op: "omni", images: ["7", "9007199254740993"] },
+      { ...emptyB(), audios: [link({ sourceKind: "audio", assetId: "9007199254740992" })] },
+    );
+    expect(built.errors.images).toContain("参考图片编号");
+    expect(built.errors.audios).toContain("参考音频编号");
+    expect(built.input.images).toBeUndefined();
+    expect(built.input.audios).toBeUndefined();
+  });
+
+  test("英文界面的超限提示说明素材类型和解决方法", async () => {
+    const locale = i18n.language;
+    try {
+      await i18n.changeLanguage("en-US");
+      const built = buildTaskInput(video(), {
+        prompt: "x",
+        op: "omni",
+        images: ["9007199254740993"],
+      });
+      expect(built.errors.images).toBe(
+        "The ID for this image reference is out of range. Remove or replace it.",
+      );
+      expect(built.input.images).toBeUndefined();
+    } finally {
+      await i18n.changeLanguage(locale);
+    }
+  });
+
+  test("最大安全编号仍按数字提交，当前方式不收的参考不拦截", () => {
+    const built = buildTaskInput(video(), {
+      prompt: "x",
+      op: "i2v",
+      images: ["9007199254740991", 7],
+      audios: ["9007199254740993"],
+    });
+    expect(built.errors).toEqual({});
+    expect(built.input.images).toEqual([Number.MAX_SAFE_INTEGER, 7]);
+    expect(built.input.audios).toBeUndefined();
   });
 
   test("文生方式忽略已有的素材；还没出图的上游提交时跳过，不点名报错", () => {
@@ -549,6 +631,14 @@ describe("参考素材的共用规则（画布参考卡和首页输入卡片都�
     expect(acceptableRefKinds(undefined)).toEqual([]);
   });
 
+  test("上传前仅在图生视频下应用图片独立上限", () => {
+    const spec = { on: true, max: 30, max_i2v: 2, max_mb: 10 };
+    const file = { size: 100 };
+    expect(refUploadError(spec, "image", file, 2, "i2v")).toBe("参考图片最多 2 个");
+    expect(refUploadError(spec, "image", file, 2, "omni")).toBeNull();
+    expect(refUploadError(spec, "image", file, 2)).toBeNull();
+  });
+
   test("refUploadError：不收 / 已满 / 太大 / 可以", () => {
     const spec = { on: true, max: 2, max_mb: 1 };
     const small = { size: 100 };
@@ -561,5 +651,35 @@ describe("参考素材的共用规则（画布参考卡和首页输入卡片都�
       "单个参考图片不能超过 1 MB",
     );
     expect(refUploadError(spec, "image", small, 1)).toBeNull();
+  });
+});
+
+describe("buildTaskInput 大素材 ID", () => {
+  test("超出安全整数范围的参考素材明确报错，不静默取整", () => {
+    const manual = buildTaskInput(video(), {
+      prompt: "x",
+      op: "i2v",
+      images: ["9007199254740993"],
+    });
+    expect(manual.errors.images).toContain("参考图片编号超出可用范围");
+    expect(manual.input.images).toBeUndefined();
+
+    const linked = buildTaskInput(
+      video(),
+      { prompt: "x", op: "i2v" },
+      { ...emptyB(), images: [link({ assetId: "9007199254740993" })] },
+    );
+    expect(linked.errors.images).toContain("参考图片编号超出可用范围");
+    expect(linked.input.images).toBeUndefined();
+  });
+
+  test("安全范围内的编号仍按数字提交", () => {
+    const built = buildTaskInput(video(), {
+      prompt: "x",
+      op: "i2v",
+      images: ["9007199254740991"],
+    });
+    expect(built.errors).toEqual({});
+    expect(built.input.images).toEqual([9007199254740991]);
   });
 });

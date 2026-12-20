@@ -6,7 +6,12 @@ import { APIError, request } from "../client.ts";
 import { stringFlag } from "./args.ts";
 import { fetchCanvas } from "./canvas.ts";
 import { newCollaborationPlan, runCollaborationPlan } from "./collaboration-plan.ts";
-import { CollaborationError, type CollaborationChange } from "./collaboration.ts";
+import {
+  CollaborationError,
+  canvasWriteChannel,
+  type CollaborationChange,
+} from "./collaboration.ts";
+import { nextFreePosition } from "./node-placement.ts";
 import { askYes, baseOf, emit, requireInteractive, requireToken } from "./shared.ts";
 import type { Args, CanvasNode, Ctx, FlagValue, Graph, OpsResult } from "../types.ts";
 
@@ -36,6 +41,52 @@ function parsePoint(raw: FlagValue): { x: number; y: number } {
   return { x, y };
 }
 
+const NODE_SHORT_SIDE = 324;
+const GROUP_MIN_W = 200;
+const GROUP_MIN_H = 140;
+const DEFAULT_ASPECT = 16 / 9;
+
+function parseAspectRatio(value: unknown): number {
+  if (typeof value !== "string") return 0;
+  const match = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(value);
+  if (!match) return 0;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+    ? width / height
+    : 0;
+}
+
+/** 普通节点的画幅比例，规则与 canvasgraph/layout.go 的 nodeAspect 一致。 */
+function nodeAspectOf(node: CanvasNode): number {
+  const data = node.data ?? {};
+  if (data.kind === "audio") return 1;
+  const media = data.mediaAspect;
+  if (typeof media === "number" && Number.isFinite(media) && media > 0) return media;
+  const params = data.params;
+  if (params && typeof params === "object") {
+    for (const key of ["aspect_ratio", "ratio"]) {
+      const ratio = parseAspectRatio((params as Record<string, unknown>)[key]);
+      if (ratio > 0) return ratio;
+    }
+  }
+  return DEFAULT_ASPECT;
+}
+
+/** 节点预测尺寸：组取实际宽高（不小于最小尺寸），普通节点按短边 324 + 画幅计算，与 Go 布局一致。 */
+export function nodeSizeOf(node: CanvasNode): { width: number; height: number } {
+  if (node.type === "group") {
+    const width = typeof node.width === "number" && Number.isFinite(node.width) ? node.width : 0;
+    const height =
+      typeof node.height === "number" && Number.isFinite(node.height) ? node.height : 0;
+    return { width: Math.max(GROUP_MIN_W, width), height: Math.max(GROUP_MIN_H, height) };
+  }
+  const ratio = nodeAspectOf(node);
+  return ratio >= 1
+    ? { width: Math.round(NODE_SHORT_SIDE * ratio), height: NODE_SHORT_SIDE }
+    : { width: NODE_SHORT_SIDE, height: Math.round(NODE_SHORT_SIDE / ratio) };
+}
+
 /** 按 id 找节点；找不到直接报错，别把无效 id 提交给服务端。 */
 function nodeById(graph: Graph, id: string): CanvasNode {
   const node = (graph.nodes || []).find((n) => n && n.id === id);
@@ -53,6 +104,11 @@ function formatChanges(res: OpsResult): string {
     lines.push(`${mark} ${what} ${c.id}${fields}`);
   }
   if (lines.length === 1) lines.push("（没有实际改动）");
+  const mappings = Object.entries(res.id_map || {});
+  if (mappings.length) {
+    lines.push("节点 key → 节点 id：");
+    for (const [key, id] of mappings) lines.push(`  ${key} → ${id}`);
+  }
   for (const w of res.warnings || []) lines.push(`提醒：${w}`);
   return lines.join("\n");
 }
@@ -63,12 +119,26 @@ interface NodeOps {
   deleteNodeIds?: string[];
   changes: CollaborationChange[];
   lines: string[];
+  /** 基于旧图几何或重新挂组时要求基线版本一致，避免并发移动父组后被旧坐标覆盖。 */
+  requireBaseRevision?: boolean;
+  /** 协作通道本地分配的 key → 新建记录 id 映射，提交成功后回显并随计划保存。 */
+  idMap?: Record<string, string>;
 }
 
-async function commitNodeOps(
+/** 结构命令探测为个人画布后，只允许向个人通道提交。 */
+export async function commitPersonalStructure(
   ctx: Ctx,
   code: string,
-  build: (graph: Graph) => NodeOps,
+  build: (graph: Graph) => Omit<NodeOps, "changes">,
+): Promise<void> {
+  return commitNodeOps(ctx, code, (graph) => ({ ...build(graph), changes: [] }), true);
+}
+
+export async function commitNodeOps(
+  ctx: Ctx,
+  code: string,
+  build: (graph: Graph, channel: ReturnType<typeof canvasWriteChannel>) => NodeOps,
+  personalOnly = false,
 ): Promise<void> {
   requireInteractive(
     ctx,
@@ -77,24 +147,28 @@ async function commitNodeOps(
   );
 
   const canvas = await fetchCanvas(ctx, code);
-  const { collaboration_role: role, collaboration_epoch: epoch } = canvas;
-  if (role === "viewer") {
-    throw new CollaborationError(-1, "仅查看成员不能修改画布", 403, "permission_denied");
-  }
-  const graph: Graph = canvas.payload_json || { nodes: [], edges: [] };
-  const { ops, deleteNodeIds, changes, lines } = build(graph);
-  if (canvas.collaboration_active && (!role || !epoch)) {
+  if (personalOnly && canvas.collaboration_active)
     throw new CollaborationError(30018, "请重新读取当前协作会话", 409, "epoch_expired");
-  }
+  const channel = canvasWriteChannel(canvas);
+  const graph: Graph = canvas.payload_json || { nodes: [], edges: [] };
+  const { ops, deleteNodeIds, changes, lines, requireBaseRevision, idMap } = build(graph, channel);
   const plan =
-    canvas.collaboration_active && role && epoch
+    channel === "collaboration"
       ? await newCollaborationPlan(
           ctx,
-          { role, epoch, canvas },
+          {
+            role: canvas.collaboration_role!,
+            epoch: canvas.collaboration_epoch!,
+            canvas,
+            ...(canvas.collaboration_capabilities
+              ? { capabilities: canvas.collaboration_capabilities }
+              : {}),
+          },
           changes,
-          Boolean(deleteNodeIds?.length),
+          Boolean(deleteNodeIds?.length) || Boolean(requireBaseRevision),
         )
       : null;
+  if (plan && idMap) plan.idMap = idMap;
 
   ctx.stderr(`画布：${canvas.title}（${code}）当前版本 ${canvas.revision}`);
   ctx.stderr("将提交以下改动：");
@@ -102,7 +176,13 @@ async function commitNodeOps(
   await askYes(ctx, "确认执行？输入 yes 回车，其它任意输入取消：", "已取消，画布未修改");
   if (plan) {
     const commit = await runCollaborationPlan(ctx, plan);
-    emit(ctx, commit, `已确认操作 ${plan.opId}，版本 ${commit.revision}`);
+    const result = idMap ? { ...commit, id_map: idMap } : commit;
+    const human = [`已确认操作 ${plan.opId}，版本 ${commit.revision}`];
+    if (idMap) {
+      human.push("节点 key → 节点 id：");
+      for (const [key, id] of Object.entries(idMap)) human.push(`  ${key} → ${id}`);
+    }
+    emit(ctx, result, human.join("\n"));
     return;
   }
 
@@ -151,7 +231,7 @@ export async function canvasNodeAdd(ctx: Ctx, args: Args): Promise<void> {
         ? undefined
         : stringFlag(args.flags, "prompt", usage);
 
-  await commitNodeOps(ctx, code, () => {
+  await commitNodeOps(ctx, code, (graph) => {
     const op: Record<string, unknown> = { op: "create_node", tempId: "n1", kind };
     if (label) op.label = label;
     if (content !== undefined) op.prompt = content;
@@ -170,7 +250,7 @@ export async function canvasNodeAdd(ctx: Ctx, args: Args): Promise<void> {
         kind: "node",
         id: randomUUID(),
         action: "create",
-        value: { position: at ?? { x: 0, y: 0 }, data },
+        value: { position: at ?? nextFreePosition(graph), data },
       },
     ];
     return { ops: [op], changes, lines };

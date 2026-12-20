@@ -4,7 +4,7 @@ import type { AgentModelDto } from "@/api/agent/type";
 import type { Drama } from "@/api/drama/type";
 import {
   useAgentController,
-  useAgentModels,
+  useAgentModelCatalog,
   type AgentController,
 } from "@/hooks/use-agent-controller";
 import { subscribeLiveAgentEvents } from "@/store/agent";
@@ -13,6 +13,10 @@ import { dramaRefreshFor } from "@/utils/agent/drama";
 type DramaAssistant = {
   /** 可用的 Agent 模型；null 是还在加载 */
   models: AgentModelDto[] | null;
+  /** 模型读取失败与真实空目录分开展示。 */
+  failed: boolean;
+  retry: () => void;
+  canvasId: string;
   /** 和画布 Agent 同一个控制器，会话建在短剧画布上、mode 为 drama */
   ctl: AgentController;
 };
@@ -41,7 +45,7 @@ export function DramaAssistantProvider({
   refresh: () => Promise<void>;
   children: ReactNode;
 }) {
-  const models = useAgentModels();
+  const { models, failed, retry } = useAgentModelCatalog();
   const ctl = useAgentController({ canvasId: drama.canvasId, models: models ?? [], mode: "drama" });
 
   // refresh 每次详情更新都可能换引用，用 ref 让订阅只建一次
@@ -57,6 +61,9 @@ export function DramaAssistantProvider({
     [drama.canvasId],
   );
 
-  const value = useMemo(() => ({ models, ctl }), [ctl, models]);
+  const value = useMemo(
+    () => ({ models, ctl, failed, retry, canvasId: drama.canvasId }),
+    [ctl, models, failed, retry, drama.canvasId],
+  );
   return <DramaAssistantContext.Provider value={value}>{children}</DramaAssistantContext.Provider>;
 }

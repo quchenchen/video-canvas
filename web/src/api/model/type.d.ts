@@ -10,8 +10,12 @@ export interface RefSpec {
   on: boolean;
   /** 最多几个 */
   max: number;
+  /** 图生视频的额外图片上限，省略或为 0 时沿用 max。 */
+  max_i2v?: number;
   /** 单个最大多少 MB */
   max_mb: number;
+  /** 音频、视频分别累计，省略或 0 表示不限总秒数 */
+  max_total_seconds?: number;
 }
 
 /** 生成参数的取值类型 */

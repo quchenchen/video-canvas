@@ -41,7 +41,19 @@ func canvasReadRows(run *model.AgentRun, ids []string, revision uint64) []model.
 // requireReadNodes 在最新画布上检查整批操作的内容修改目标；同批已创建的临时引用不需要另读。
 // 检查在 mutate 的重放判断之后、事务提交之前执行，版本冲突重试时也会再次检查。
 func (s *AgentCanvasService) requireReadNodes(ctx context.Context, run *model.AgentRun, g *canvasgraph.Graph, ops []canvasgraph.Op) error {
-	targets := contentTargets(g, ops)
+	return s.requireReadTargets(ctx, run, contentTargets(g, ops), "canvas_get_state")
+}
+
+// requireDirectorRead 在修改已有导演台前确认本轮读过它的状态；新建导演台不需要先读。
+func (s *AgentCanvasService) requireDirectorRead(ctx context.Context, run *model.AgentRun, nodeID string) error {
+	if nodeID == "" {
+		return nil
+	}
+	return s.requireReadTargets(ctx, run, []string{nodeID}, "canvas_director_get_state")
+}
+
+// requireReadTargets 检查目标节点在本次运行里已有详情读取记录；tool 决定给模型的重读指引。
+func (s *AgentCanvasService) requireReadTargets(ctx context.Context, run *model.AgentRun, targets []string, tool string) error {
 	if len(targets) == 0 {
 		return nil
 	}
@@ -59,10 +71,13 @@ func (s *AgentCanvasService) requireReadNodes(ctx context.Context, run *model.Ag
 			unread = append(unread, id)
 		}
 	}
-	if len(unread) > 0 {
-		return errcode.ErrAgentNodeUnread.WithMsg("操作没有生效：以下节点尚未读取详情：" + strings.Join(unread, "、") + "。请先调用 canvas_get_state，传 nodeIds 读取这些节点的详情，再重试整批操作")
+	if len(unread) == 0 {
+		return nil
 	}
-	return nil
+	if tool == "canvas_director_get_state" {
+		return errcode.ErrAgentNodeUnread.WithMsg("操作没有生效：以下导演台尚未读取状态：" + strings.Join(unread, "、") + "。请先调用 canvas_director_get_state 读取导演台状态（或用 canvas_get_state 传 nodeId 读取导演台概要），再重试整批操作")
+	}
+	return errcode.ErrAgentNodeUnread.WithMsg("操作没有生效：以下节点尚未读取详情：" + strings.Join(unread, "、") + "。请先调用 canvas_get_state，传 nodeIds 读取这些节点的详情，再重试整批操作")
 }
 
 // contentTargets 按执行顺序解析目标：update_node 改内容/参数，set_group 改组名/颜色；纯成员调整属于布局。

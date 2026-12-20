@@ -194,12 +194,13 @@ type SkillDeleteCheck struct {
 	VersionCount int    `json:"version_count"`
 }
 
-// SkillBrief 是 Agent 目录和 @ 弹层里的一项：只含已启用技能的名字、显示名、说明。
+// SkillBrief 是 Agent 目录和 @ 弹层里的一项：含已启用技能的名字、显示名、说明与标签。
 type SkillBrief struct {
-	Name        string `json:"name"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Source      string `json:"source"`
+	Name        string   `json:"name"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Source      string   `json:"source"`
+	Tags        []string `json:"tags,omitempty"`
 }
 
 // SkillContent 是 skill_read 读到的技能正文与资源清单。

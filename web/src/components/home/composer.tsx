@@ -1,3 +1,4 @@
+import i18n from "i18next";
 import {
   useEffect,
   useLayoutEffect,
@@ -34,6 +35,7 @@ import { cn } from "@/lib/utils";
 import { useComposerStore } from "@/store/composer";
 import { useCreditsStore } from "@/store/credits";
 import { evaluateSend } from "@/utils/conversation/submission";
+import { currentOp } from "@/utils/tasks/capabilities";
 
 /** 输入框最多长到多高（px），再长就在框里滚动 */
 const MAX_HEIGHT = 240;
@@ -51,7 +53,7 @@ const BAR_BUTTON =
  * 发送一次提交一条生成记录（见 hooks/use-conversation-submit.ts）：
  * 发送键旁显示预估积分，余额不足、参考图没传完、提示词不合法时禁用并写明原因。
  * 创作页上的大卡片（page）静止时边框有一段光慢慢转圈，聚焦输入后淡出；对话页的 dock 不带。
- * 引用资产（@）要等素材列表接口，先禁用；Agent 只在画布里，这里没有。
+ * 引用资产（@）要等素材列表接口，先禁用。小镜在独立对话内使用。
  * @param placement page 是创作页里的大卡片；dock 是对话页贴在底部的那一份，菜单向上弹、输入框矮一点
  * @param target 记录提交到哪里：首页是 new（新建一段对话），对话页是当前对话
  */
@@ -63,6 +65,8 @@ export function Composer({
   target?: SubmitTarget;
 }) {
   const { t } = useTranslation("home");
+  const recipe = useComposerStore((s) => s.recipe);
+  const detachRecipe = useComposerStore((s) => s.detachRecipe);
   const mode = useComposerStore((state) => state.mode);
   const text = useComposerStore((state) => state.text);
   const refs = useComposerStore((state) => state.refs);
@@ -94,8 +98,8 @@ export function Composer({
   const current = CREATION_MODES.find((item) => item.id === mode) ?? CREATION_MODES[0];
 
   const state = useMemo(
-    () => evaluateSend({ model, text, params, refs, available, sending }),
-    [model, text, params, refs, available, sending],
+    () => evaluateSend({ model, text, params, refs, available, sending, recipe }),
+    [model, text, params, refs, available, sending, recipe],
   );
   const showCredits = model && state.creditsTotal > 0;
 
@@ -174,9 +178,38 @@ export function Composer({
           className="home-ring transition-opacity duration-240 group-focus-within/composer:opacity-0"
         />
       )}
+      {recipe && (
+        <div className="bg-muted text-foreground/80 col-span-full flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-xs">
+          <span>
+            {recipe.title}
+            {recipe.op === "i2v" &&
+              (recipe.imageCount === 1
+                ? i18n.t("home:galleryFlow.first")
+                : i18n.t("home:galleryFlow.frames"))}
+            {recipe.imageCount === 0 && i18n.t("home:galleryFlow.textOnly")}
+            {recipe.op === "i2i" && recipe.imageCount === 1 && i18n.t("home:galleryFlow.source")}
+            {(recipe.op === "i2i" || recipe.op === "omni") &&
+              recipe.imageCount === 2 &&
+              i18n.t("home:galleryFlow.pair")}
+          </span>
+          <button
+            type="button"
+            disabled={sending}
+            onClick={detachRecipe}
+            className="hover:text-foreground focus-visible:ring-ring/60 shrink-0 cursor-pointer rounded-md underline-offset-2 hover:underline focus-visible:ring-2"
+          >
+            {i18n.t("home:galleryFlow.clear")}
+          </button>
+        </div>
+      )}
       <ComposerRefs
         refs={refs}
         caps={model?.capabilities}
+        op={currentOp(
+          model?.capabilities,
+          params,
+          refs.some((ref) => ref.kind === "image"),
+        )}
         modelReady={!!model}
         onFiles={refTools.addFiles}
         onRetry={refTools.retry}

@@ -6,6 +6,7 @@ import {
   cancelAgentRun,
   createAdminAssistantSession,
   createAgentSession,
+  createPersonalSession,
   decideAgentApproval,
   deleteAgentSession,
   getAgentModels,
@@ -25,12 +26,31 @@ import type {
   SetAgentFeedbackReq,
 } from "@/api/agent/type";
 import { useAgentSettings } from "@/store/agent-settings";
-import { ADMIN_SESSION_SCOPE, useAgentStore } from "@/store/agent";
+import { ADMIN_SESSION_SCOPE, PERSONAL_SESSION_SCOPE, useAgentStore } from "@/store/agent";
 import { useCreditsStore } from "@/store/credits";
+import type { RefScope } from "@/utils/agent/card";
+import { ApiError } from "@/utils/requests/request";
 import { visibleSessions } from "@/utils/agent/drama";
 import { activeRunId, emptySession } from "@/utils/agent/session-state";
 import { buildRunStrip, buildStatusLine, buildTimeline } from "@/utils/agent/timeline";
 import { activeWatches, ensureNotificationPermission, summarizeWatches } from "@/utils/agent/watch";
+
+/** 只解释独立对话列表请求，不能把单条会话不存在误判为服务未升级。 */
+function personalListFailure(error: unknown) {
+  if (error instanceof ApiError) {
+    const { status, code } = error;
+    if (status === 401 || code === 10003 || code === 10006) return "登录已失效，请重新登录后再试。";
+    if (status === 403 || code === 10004) return "当前账号无权使用小镜的独立对话，请联系管理员。";
+    if (status === 404 || code === 10002)
+      return "找不到小镜的独立对话接口。请联系管理员确认已同步升级 Go 后端和 Agent 服务。";
+    if (code === "TIMEOUT" || status === 504) return "小镜请求超时，请稍后重试。";
+    if (code === "NETWORK_ERROR") return "无法连接到小镜，请检查网络连接后重试。";
+    if (status === 429 || code === 10005) return "请求过于频繁，请稍后重试。";
+    if (status >= 500 || code === 60005)
+      return "小镜服务暂不可用，请稍后重试。若仍然失败，请联系管理员检查 Agent 服务。";
+  }
+  return "暂时无法读取小镜的对话列表，请稍后重试。";
+}
 
 /** 没有会话时共用的空数组，免得每次渲染都是新引用 */
 const NO_SESSIONS: AgentSessionDto[] = [];
@@ -38,20 +58,33 @@ const NO_SESSIONS: AgentSessionDto[] = [];
 /** 输入框不再提供任务模式切换：画布按全能创作运行（后端的另外几种模式和接口保留）；短剧助手传 drama */
 const DEFAULT_MODE: AgentMode = "all";
 
-/** 可用的 Agent 模型：打开浮窗时拉一次；没有已发布的模型时入口按钮变淡 */
-export function useAgentModels(enabled = true) {
+/** 区分模型加载失败和确实没有模型。重试时允许保留已有会话与未发送的选择。 */
+export function useAgentModelCatalog(enabled = true) {
   const [models, setModels] = useState<AgentModelDto[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [version, setVersion] = useState(0);
+  const retry = useCallback(() => {
+    setFailed(false);
+    setVersion((n) => n + 1);
+  }, []);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
     void getAgentModels()
-      .then((list) => active && setModels(list))
-      .catch(() => active && setModels([]));
+      .then((list) => {
+        if (active) {
+          setModels(list);
+          setFailed(false);
+        }
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
     return () => {
       active = false;
     };
-  }, [enabled]);
-  return models;
+  }, [enabled, version]);
+  return { models, failed, retry };
 }
 
 /**
@@ -70,6 +103,7 @@ export function useAgentController({
   pageContext,
   prepareSend,
   enabled = true,
+  initialSessionId,
 }: {
   canvasId: string;
   models: AgentModelDto[];
@@ -81,8 +115,11 @@ export function useAgentController({
   pageContext?: AdminPageContext;
   prepareSend?: CanvasAgentAdapter["prepare"];
   enabled?: boolean;
+  /** 广场交接时使用新对话（null）或恢复之前的会话；省略则打开最近的对话。 */
+  initialSessionId?: string | null;
 }) {
   const admin = mode === "admin" && canvasId === ADMIN_SESSION_SCOPE;
+  const personal = mode === "personal" && canvasId === PERSONAL_SESSION_SCOPE;
   const settings = useAgentSettings();
   const allSessions = useAgentStore((s) => s.sessionsByCanvas[canvasId]) ?? NO_SESSIONS;
   const sessions = useMemo(() => visibleSessions(allSessions, mode), [allSessions, mode]);
@@ -101,6 +138,9 @@ export function useAgentController({
   /** 画布上的会话列表拿到了（成功或失败都算）：之前正文区不该闪出「空会话」 */
   const [loadedCanvas, setLoadedCanvas] = useState<string | null>(null);
   const listLoaded = loadedCanvas === canvasId;
+  const [listFailure, setListFailure] = useState<{ scope: string; message?: string } | null>(null);
+  const [listAttempt, setListAttempt] = useState(0);
+  const listFailed = listFailure?.scope === canvasId;
 
   const modelKey = models.some((m) => m.key === settings.modelKey)
     ? settings.modelKey
@@ -113,12 +153,12 @@ export function useAgentController({
       if (target) {
         const loading = useAgentStore.getState().loadLatest(target.id);
         // 后台助手没有生成任务，不需要拉后台等待
-        void (admin
+        void (admin || personal
           ? loading
           : loading.then(() => useAgentStore.getState().loadWatches(target.id)));
       }
     },
-    [admin],
+    [admin, personal],
   );
 
   // 打开画布：拉会话列表，默认接着最近的一个
@@ -126,31 +166,55 @@ export function useAgentController({
     if (!enabled) return;
     let active = true;
     const store = useAgentStore.getState();
-    void (admin ? store.loadAdminSessions() : store.loadSessions(canvasId))
+    void (
+      admin
+        ? store.loadAdminSessions()
+        : personal
+          ? store.loadPersonalSessions()
+          : store.loadSessions(canvasId)
+    )
       .then((list) => {
         if (!active) return;
+        setListFailure(null);
         setLoadedCanvas(canvasId);
-        openSession(visibleSessions(list, mode)[0] ?? null);
+        const visible = visibleSessions(list, mode);
+        openSession(
+          (initialSessionId === undefined
+            ? visible[0]
+            : visible.find((item) => item.id === initialSessionId)) ?? null,
+        );
       })
-      .catch(() => active && setLoadedCanvas(canvasId));
+      .catch((error: unknown) => {
+        if (active)
+          setListFailure({
+            scope: canvasId,
+            message: personal ? personalListFailure(error) : undefined,
+          });
+      });
     return () => {
       active = false;
     };
-  }, [admin, canvasId, enabled, mode, openSession]);
+  }, [admin, personal, canvasId, enabled, mode, openSession, initialSessionId, listAttempt]);
 
   /** 正在打开：会话列表或这个会话最近一页聊天记录还在加载（新建的会话没有历史，不算） */
   const opening =
-    !listLoaded || (sessionId !== null && !state.historyReady && state.loading === "latest");
+    (!listLoaded && !listFailed) ||
+    (sessionId !== null && !state.historyReady && state.loading === "latest");
   /** 最近一页聊天记录加载失败，等用户点重试 */
-  const openFailed = sessionId !== null && !state.historyReady && state.loadError;
+  const openFailed = listFailed || (sessionId !== null && !state.historyReady && state.loadError);
   /** 重试加载聊天记录：最近一页没加载出来就重取最近一页，否则重取更早的一页 */
   const reload = useCallback(() => {
+    if (listFailed) {
+      setListFailure(null);
+      setListAttempt((n) => n + 1);
+      return;
+    }
     if (!sessionId) return;
     const store = useAgentStore.getState();
     void (store.sessions[sessionId]?.historyReady
       ? store.loadOlder(sessionId)
       : store.loadLatest(sessionId));
-  }, [sessionId]);
+  }, [sessionId, listFailed]);
   /** 往上翻：取更早的一页 */
   const loadOlder = useCallback(() => {
     if (sessionId) void useAgentStore.getState().loadOlder(sessionId);
@@ -190,11 +254,13 @@ export function useAgentController({
     if (session) return session;
     const created = admin
       ? await createAdminAssistantSession({ model_key: modelKey || undefined })
-      : await createAgentSession(canvasId, { mode, model_key: modelKey || undefined });
+      : personal
+        ? await createPersonalSession({ model_key: modelKey || undefined })
+        : await createAgentSession(canvasId, { mode, model_key: modelKey || undefined });
     useAgentStore.getState().upsertSession(created);
     setSessionId(created.id);
     return created;
-  }, [admin, canvasId, mode, modelKey, session]);
+  }, [admin, personal, canvasId, mode, modelKey, session]);
 
   /** 对审批做决定；接口失败的提示由全局请求拦截器弹出，返回是否成功 */
   const decide = useCallback(
@@ -228,7 +294,7 @@ export function useAgentController({
   const send = useCallback(
     async (text: string, attachments?: AgentAttachmentReq[]) => {
       const message = text.trim() || (attachments?.length ? "请查看附件。" : "");
-      if (!enabled || !message || sendingRef.current) return false;
+      if (!enabled || opening || openFailed || !message || sendingRef.current) return false;
       sendingRef.current = true;
       setSending(true);
       try {
@@ -271,6 +337,8 @@ export function useAgentController({
       prepareSend,
       decide,
       enabled,
+      opening,
+      openFailed,
       ensureSession,
       getViewport,
       mode,
@@ -367,8 +435,8 @@ export function useAgentController({
   );
 
   return {
-    /** 展示卡片里的 ref 能去哪：后台助手跳后台页面，其余在画布里定位节点 */
-    scope: (admin ? "admin" : "canvas") as "admin" | "canvas",
+    /** 独立对话中的卡片只展示文字，不提供后台和画布的跳转。 */
+    scope: (admin ? "admin" : personal ? "personal" : "canvas") as RefScope,
     sessions,
     session,
     state,
@@ -384,6 +452,7 @@ export function useAgentController({
     sending,
     opening,
     openFailed,
+    openFailureMessage: listFailed ? listFailure.message : undefined,
     reload,
     hasMoreOlder: state.hasMoreOlder,
     loadingOlder: state.loading === "older",

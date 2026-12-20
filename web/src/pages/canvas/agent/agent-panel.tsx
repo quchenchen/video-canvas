@@ -1,7 +1,10 @@
 import {
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
+  type ComponentType,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -17,6 +20,10 @@ import {
   useReducedMotion,
 } from "motion/react";
 
+import { toast } from "sonner";
+import { Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
 import type { AgentModelDto } from "@/api/agent/type";
 import { GLASS_POPUP } from "@/components/admin-ui/glass";
 import { ASSISTANT_NAME } from "@/constants/agent";
@@ -26,9 +33,16 @@ import { DURATION, EASE_OUT } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { DOCK_WIDTH, useAgentSettings } from "@/store/agent-settings";
 import { usePetStore } from "@/store/pet";
+import {
+  acknowledgeSkillDelivery,
+  openSkillsForEditor,
+  readSkillDelivery,
+} from "@/store/skill-mount";
+import type { Chip } from "@/utils/agent/chips";
+import type { CompletedReply } from "@/utils/agent/run-footer";
 import { PET_MARGIN, panelSize, placePanel } from "@/utils/pet/placement";
 import { useAgentAttachments } from "@/hooks/use-agent-attachments";
-import { toAttachmentsPayload } from "@/utils/agent/attachments";
+import { toAttachmentsPayload, type TrayItem } from "@/utils/agent/attachments";
 
 import { AgentComposer, type ComposerFeatures } from "./agent-composer";
 import type { ContextRef } from "./context-chips";
@@ -42,6 +56,9 @@ import { WatchStrip } from "./watch-strip";
 import { MessageList } from "./message-list";
 import { RunStrip } from "./run-strip";
 import { SteerTray } from "./steer-tray";
+
+/** 仅在本页恢复未发送的输入。附件不会随技能流转到别的页面。 */
+export type AgentDraft = { text: string; items: TrayItem[] };
 
 /** 停靠后画布至少留这么宽，放不下就临时退回浮窗 */
 const MIN_CANVAS_WIDTH = 480;
@@ -83,12 +100,22 @@ export function AgentPanel({
   branded = variant === "floating",
   label = ASSISTANT_NAME,
   emptyCopy,
+  Welcome,
   features,
   placeholder,
   contextRefs,
   onRemoveContextRef,
   closeShortcut,
   mascot,
+  deliveryTarget,
+  acceptPlan,
+  deliveryDirectorNodeId,
+  initialDraft,
+  onLeave,
+  renderSkillActions,
+  renderReplyActions,
+  onChooseSkill,
+  skillOrigin = label,
 }: {
   ctl: AgentController;
   models: AgentModelDto[];
@@ -111,6 +138,8 @@ export function AgentPanel({
   label?: string;
   /** 空会话的文案，默认是画布 Agent 的 */
   emptyCopy?: AgentEmptyCopy;
+  /** 独立页面可将起步建议与编辑器居中排布。点击示例沿用原输入框的草稿和附件。 */
+  Welcome?: ComponentType<{ fill: (text: string) => void }>;
   /** 输入区的画布能力开关（附件、@ 节点、插入模型、技能），缺省全开；后台助手全部关掉 */
   features?: ComposerFeatures;
   /** 输入框占位文字，缺省是画布 Agent 的 */
@@ -122,6 +151,26 @@ export function AgentPanel({
   closeShortcut?: string;
   /** 趴在输入框上沿探头的形象（画布里桌宠活跃时是小镜）：靠右，只露出上半身，下半身被框沿挡住 */
   mascot?: ReactNode;
+  /** 从广场明确选择的目标。导演台和短剧助手只接收从本输入框发起的选择。 */
+  deliveryTarget?: string;
+  /** 仅接受用户刚刚在独立对话中点击的画布接续操作。普通技能仅预填。 */
+  acceptPlan?: (ticket: string) => boolean;
+  /** 已打开的确切导演台，普通编辑器不能消费指向它的技能。 */
+  deliveryDirectorNodeId?: string;
+  /** 原编辑器名称。 */
+  skillOrigin?: string;
+  /** 用户取消跨页操作时恢复原草稿。 */
+  initialDraft?: AgentDraft;
+  /** 同页导航时把未发送的内容交还给所属入口。 */
+  onLeave?: (draft: AgentDraft) => void;
+  /** 独立对话中，选择需要画布的技能时打开画布选择页。 */
+  onChooseSkill?: (chip: Chip, draft: AgentDraft) => boolean;
+  /** 基于选定回答继续创作。草稿单独传入，避免把未发送的内容混进方案。 */
+  renderReplyActions?: (reply: CompletedReply, draft: AgentDraft) => ReactNode;
+  /** 基于当前草稿可切换的创作入口。 */
+  renderSkillActions?: (
+    draft: AgentDraft,
+  ) => { sample?: { short: string; example: string }; links: ReactNode } | null;
 }) {
   const mobile = useIsMobile();
   const reduce = useReducedMotion();
@@ -134,11 +183,13 @@ export function AgentPanel({
   const docked = wantDock && canDock && !mobile && !embedded;
 
   const [text, setText] = useState("");
-  const attachments = useAgentAttachments();
+  const attachments = useAgentAttachments(initialDraft?.items);
   /** 当前模型能不能看图；没选模型时按会话默认（清单第一个）算 */
   const vision = (models.find((m) => m.key === ctl.modelKey) ?? models[0])?.vision ?? true;
   const [scrolled, setScrolled] = useState(false);
   const editor = useRef<AgentEditorHandle>(null);
+  /** 编辑器实例就绪后递增：SSR 下编辑器挂载后才创建，挂载技能要等它可用再插入 */
+  const [editorReady, setEditorReady] = useState(0);
   const bounds = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [scope, animate] = useAnimate<HTMLDivElement>();
@@ -175,6 +226,120 @@ export function AgentPanel({
     }
   }, [mobile, docked, petMode, x, y]);
 
+  const restored = useRef(false);
+  const loading = ctl.opening || ctl.openFailed;
+  const continuePlan = useEffectEvent(async (ticket: string, wasEmpty: boolean) => {
+    if (!acceptPlan?.(ticket)) return;
+    const input = editor.current;
+    const message = input?.getText();
+    // 独立新会话，只发送已授权的方案。不得夹带附件、覆盖新输入或给运行中的对话插话。
+    if (
+      !wasEmpty ||
+      !input ||
+      !message?.trim() ||
+      attachments.items.length ||
+      ctl.scope !== "canvas" ||
+      ctl.session ||
+      ctl.busy ||
+      ctl.sending ||
+      loading
+    ) {
+      toast.info("方案已带入，请检查当前对话后发送。");
+      return;
+    }
+    const ok = await ctl.send(message);
+    if (editor.current !== input) return;
+    if (ok) {
+      if (input.getText() === message) input.clear();
+    } else {
+      toast.warning("小镜没有接手成功，方案已留在输入框，请检查后再发送。");
+    }
+  });
+  useEffect(() => {
+    if (!editorReady || loading || !editor.current) return;
+    // Tiptap 创建 React 节点时需要 flushSync，等本轮 React 提交完成再插入。
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || !editor.current) return;
+      if (!restored.current) {
+        restored.current = true;
+        if (initialDraft?.text) editor.current.setText(initialDraft.text);
+      }
+      if (!deliveryTarget) return;
+      const transfer = readSkillDelivery(deliveryTarget);
+      const wasEmpty = !editor.current.getText().trim();
+      if (
+        transfer &&
+        !transfer.delivery.createDirectorIfMissing &&
+        transfer.delivery.directorNodeId === deliveryDirectorNodeId &&
+        editor.current.appendSkills(transfer.delivery)
+      ) {
+        acknowledgeSkillDelivery(transfer);
+        void continuePlan(transfer.id, wasEmpty);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [deliveryTarget, deliveryDirectorNodeId, editorReady, loading, initialDraft]);
+
+  const keepDraft = useEffectEvent(() => {
+    if (!restored.current || loading || !onLeave) return;
+    onLeave({ text: editor.current?.getText() ?? text, items: attachments.items });
+  });
+  useLayoutEffect(() => () => keepDraft(), []);
+
+  // 面板隐藏、会话切换或导演台换节点后，旧窗口不能把选择送到另一个输入框。
+  const contextId = contextRefs?.[0]?.id;
+  const stopSelection = useRef<(() => void) | null>(null);
+  useLayoutEffect(
+    () => () => {
+      stopSelection.current?.();
+      stopSelection.current = null;
+    },
+    [
+      ctl.session?.id,
+      ctl.scope,
+      contextId,
+      deliveryTarget,
+      deliveryDirectorNodeId,
+      editorReady,
+      loading,
+      skillOrigin,
+    ],
+  );
+  const openPlaza = () => {
+    if (loading || !editorReady) {
+      toast.info("请等对话加载完成后再选择技能");
+      return;
+    }
+    try {
+      stopSelection.current?.();
+      stopSelection.current = openSkillsForEditor(
+        {
+          kind: deliveryDirectorNodeId
+            ? "director"
+            : ctl.scope === "personal"
+              ? "personal"
+              : "editor",
+          label: skillOrigin,
+        },
+        (delivery) => {
+          if (delivery.directorNodeId && delivery.directorNodeId !== deliveryDirectorNodeId)
+            return false;
+          if (
+            delivery.skills.some((skill) => skill.name === "sculta-3d") &&
+            !deliveryDirectorNodeId
+          )
+            return false;
+          return editor.current?.appendSkills(delivery) ?? false;
+        },
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "无法打开技能广场");
+    }
+  };
+
   // 桌宠挪了位置（或窗口变化）：浮窗回到桌宠旁边；退出桌宠模式时恢复记住的位置
   useEffect(() => {
     if (petMode) {
@@ -207,8 +372,9 @@ export function AgentPanel({
     const ok = await ctl.send(message, toAttachmentsPayload(attachments.items));
     // 发出去了才清空输入框和托盘；没发出去（接口报错）保留原文和图片，用户可以改了再发
     if (ok) {
-      editor.current?.clear();
-      attachments.clear();
+      // 等待服务端回执时，用户可能已开始编辑下一条消息或新增附件。
+      if (editor.current?.getText() === message) editor.current.clear();
+      for (const item of attachments.items) attachments.remove(item.id);
     }
     return ok;
   };
@@ -222,7 +388,6 @@ export function AgentPanel({
     void ctl.stop();
   };
 
-  const loading = ctl.opening || ctl.openFailed;
   const empty = ctl.timeline.length === 0 && !ctl.busy && !loading;
   /** 还没被 Agent 读到的插话，排在输入框顶部 */
   const steerQueue = ctl.timeline.flatMap((item) =>
@@ -245,6 +410,12 @@ export function AgentPanel({
         ? { opacity: 0, y: 24 }
         : { opacity: 0, scale: 0.96 };
 
+  const actions = renderSkillActions?.({ text, items: attachments.items });
+  const sample = actions?.sample;
+  const fillStarter = (text: string) => {
+    editor.current?.appendSkills({ skills: [], text });
+    editor.current?.focus();
+  };
   const body = (
     <>
       <AgentHeader
@@ -262,16 +433,17 @@ export function AgentPanel({
       {/* 后台等待生成的监听条：头部下方，审批和输入时都看得到；没有进行中的批时不出现 */}
       {ctl.watch && <WatchStrip summary={ctl.watch} onCancel={() => void ctl.cancelWatch()} />}
       {loading ? (
-        <AgentLoading failed={ctl.openFailed} onRetry={ctl.reload} />
-      ) : empty ? (
-        <AgentEmpty
-          copy={emptyCopy}
-          branded={branded}
-          onStarter={(t) => {
-            editor.current?.setText(t);
-            editor.current?.focus();
-          }}
+        <AgentLoading
+          failed={ctl.openFailed}
+          message={ctl.openFailureMessage}
+          onRetry={ctl.reload}
         />
+      ) : empty ? (
+        Welcome ? (
+          <Welcome fill={fillStarter} />
+        ) : (
+          <AgentEmpty copy={emptyCopy} branded={branded} onStarter={fillStarter} />
+        )
       ) : (
         <MessageList
           key={ctl.session?.id ?? "new"}
@@ -280,10 +452,21 @@ export function AgentPanel({
           nodes={nodes}
           refNodes={refNodes}
           onScrolled={setScrolled}
+          renderReplyActions={
+            renderReplyActions
+              ? (reply) => renderReplyActions(reply, { text, items: attachments.items })
+              : undefined
+          }
         />
       )}
       {/* 审批和提问是消息流里的交互卡片，输入框始终可用：等回答时发消息，视为新消息，这张卡被跳过 */}
-      <div className={cn("relative mx-3 mb-3 shrink-0", mascot && "mt-9")}>
+      <div
+        className={cn(
+          "relative mx-3 shrink-0",
+          empty && Welcome ? "mb-auto pb-4" : "mb-3",
+          mascot && "mt-9",
+        )}
+      >
         {/* 探头的形象：消息列表底部让出它露出来的高度（mt-9），不盖住最后几行；裁掉框沿以下的部分 */}
         {mascot && (
           <div
@@ -291,6 +474,21 @@ export function AgentPanel({
             className="pointer-events-none absolute right-5 bottom-full h-11 [clip-path:inset(-48px_-24px_0_-24px)]"
           >
             {mascot}
+          </div>
+        )}
+        {actions && (
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            {sample && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => editor.current?.appendSkills({ skills: [], text: sample.example })}
+              >
+                <Plus />
+                试用示例 · {sample.short}
+              </Button>
+            )}
+            {actions.links}
           </div>
         )}
         <div className="agent-composer overflow-hidden" style={{ borderRadius: 18 }}>
@@ -308,7 +506,7 @@ export function AgentPanel({
               onSend={() => void send(text)}
               onStop={() => void ctl.stop()}
               busy={ctl.busy}
-              sending={ctl.sending}
+              sending={ctl.sending || loading}
               models={models}
               modelKey={ctl.modelKey}
               context={ctl.context}
@@ -322,6 +520,14 @@ export function AgentPanel({
               placeholder={placeholder}
               contextRefs={contextRefs}
               onRemoveContextRef={onRemoveContextRef}
+              onEditorReady={() => setEditorReady((n) => n + 1)}
+              onOpenSkillPlaza={(features?.skills ?? true) ? openPlaza : undefined}
+              onChooseSkill={(chip, draft) => {
+                if (onChooseSkill?.(chip, { text: draft, items: attachments.items })) return true;
+                if (chip.id !== "sculta-3d" || deliveryDirectorNodeId) return false;
+                toast.info("请打开 3D 导演台，在台内选择此技能，或从技能广场选择目标导演台");
+                return true;
+              }}
             />
           </div>
         </div>

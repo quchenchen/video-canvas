@@ -28,6 +28,10 @@ func (b *AgentBridge) requireAdminRun(ctx context.Context, rc RunContext) error 
 }
 
 func (b *AgentBridge) authorizePlatformRun(ctx context.Context, rc RunContext) error {
+	if rc.Mode == model.AgentModePersonal {
+		// 身份与画布字段已由 rc.validate 核验，独立对话不读取任何画布。
+		return rc.validate()
+	}
 	if rc.Mode == model.AgentModeAdmin {
 		return b.requireAdminRun(ctx, rc)
 	}

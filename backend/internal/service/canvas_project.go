@@ -18,6 +18,7 @@ import (
 
 type CanvasProjectRepo interface {
 	Create(ctx context.Context, p *model.CanvasProject) error
+	GetMetadataByID(ctx context.Context, userID, id uint64) (*model.CanvasProject, error)
 	GetByID(ctx context.Context, userID, id uint64) (*model.CanvasProject, error)
 	List(ctx context.Context, userID uint64, keyword string, offset, limit int) ([]model.CanvasProjectItem, int64, error)
 	// Update 按归属与版本更新，返回本次写入的快照，不包含随后其它请求的修改。
@@ -33,7 +34,8 @@ type CanvasProjectService struct {
 	// bc 把节点级编辑的差异推给用户的其它在线端（浏览器）；nil 表示不推。
 	bc ws.Broadcaster
 	// modelOps 提供模型支持的生成方式，节点级编辑据此校验 mode；nil 表示不校验。
-	modelOps CanvasModelOpsSource
+	modelOps  CanvasModelOpsSource
+	nodeAsset NodeAssetLookup
 }
 
 // CanvasProjectOption 是画布服务的可选依赖。
@@ -97,13 +99,27 @@ func (s *CanvasProjectService) Create(ctx context.Context, userID uint64, req *m
 	return p, nil
 }
 
-// Get 查询画布详情，只能查到当前用户自己的画布。
-func (s *CanvasProjectService) Get(ctx context.Context, userID, id uint64) (*model.CanvasProject, error) {
-	// 按 id + user_id 查询，别人的画布和不存在的画布统一返回「画布不存在」，避免暴露画布是否存在
+// GetMetadata 查询已保存的状态，不能触发打开短剧画布时的文稿和片段同步。
+func (s *CanvasProjectService) GetMetadata(ctx context.Context, userID, id uint64) (*model.CanvasProject, error) {
+	p, err := s.repo.GetMetadataByID(ctx, userID, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, errcode.ErrCanvasNotFound
+	}
+	return p, err
+}
+
+// GetSnapshot 按归属读取已保存的画布，不触发打开短剧时的文稿与片段同步。
+func (s *CanvasProjectService) GetSnapshot(ctx context.Context, userID, id uint64) (*model.CanvasProject, error) {
 	p, err := s.repo.GetByID(ctx, userID, id)
 	if errors.Is(err, repository.ErrNotFound) {
 		return nil, errcode.ErrCanvasNotFound
 	}
+	return p, err
+}
+
+// Get 查询画布详情，只能查到当前用户自己的画布。
+func (s *CanvasProjectService) Get(ctx context.Context, userID, id uint64) (*model.CanvasProject, error) {
+	p, err := s.GetSnapshot(ctx, userID, id)
 	if err != nil || p.DramaID == nil {
 		return p, err
 	}
@@ -162,6 +178,9 @@ func (s *CanvasProjectService) Update(ctx context.Context, userID, id uint64, re
 	if len(req.PayloadJSON) > 0 {
 		if !isJSONObject(req.PayloadJSON) {
 			return nil, errcode.ErrCanvasPayload
+		}
+		if err := s.checkCanvasStage(ctx, userID, id, req); err != nil {
+			return nil, err
 		}
 		fields["payload_json"] = datatypes.JSON(req.PayloadJSON)
 	}

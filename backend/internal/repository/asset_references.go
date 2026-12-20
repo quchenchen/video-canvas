@@ -19,7 +19,14 @@ const assetReferencePath = `$.nodes[*] ? (
   @.data.importedOutputs[*].assetId == $ids[*] || @.data.importedOutputs[*].assetId == $numeric_ids[*] ||
   @.data.character.voice.assetId == $ids[*] || @.data.character.voice.assetId == $numeric_ids[*] ||
   @.data.params.audios[*] == $ids[*] || @.data.params.audios[*] == $numeric_ids[*] ||
-  @.data.timeline.tracks[*].clips[*].host.assetId == $ids[*] || @.data.timeline.tracks[*].clips[*].host.assetId == $numeric_ids[*]
+  @.data.timeline.tracks[*].clips[*].host.assetId == $ids[*] || @.data.timeline.tracks[*].clips[*].host.assetId == $numeric_ids[*] ||
+  @.data.scene.thumb.assetId == $ids[*] || @.data.scene.thumb.assetId == $numeric_ids[*] ||
+  @.data.stage3d.thumb.assetId == $ids[*] || @.data.stage3d.thumb.assetId == $numeric_ids[*] ||
+  @.data.stage3d.glbAssetId == $ids[*] || @.data.stage3d.glbAssetId == $numeric_ids[*] ||
+  @.data.stage3d.backdropAssetId == $ids[*] || @.data.stage3d.backdropAssetId == $numeric_ids[*] ||
+  @.data.stage3d.props[*].glbAssetId == $ids[*] || @.data.stage3d.props[*].glbAssetId == $numeric_ids[*] ||
+  @.data.stage3d.cameras[*].lastCaptureAssetId == $ids[*] || @.data.stage3d.cameras[*].lastCaptureAssetId == $numeric_ids[*] ||
+  @.data.stage3d.snapshots[*].assetId == $ids[*] || @.data.stage3d.snapshots[*].assetId == $numeric_ids[*]
 )`
 
 // CanvasesUsingAssetReferences 返回该用户未删除画布中可能引用指定素材的当前内容。

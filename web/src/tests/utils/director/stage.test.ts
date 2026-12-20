@@ -1,6 +1,18 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { Box3, type Mesh, PerspectiveCamera, Vector3 } from "three";
+import {
+  Box3,
+  BoxGeometry,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  SRGBColorSpace,
+  Texture,
+  TextureLoader,
+  Vector3,
+} from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import type { DirectorScene } from "@/types";
 import { loadFigureModel, resetFigureModel } from "@/utils/director/figure";
@@ -189,5 +201,194 @@ describe("相机套用机位状态", () => {
     expect(front.y).toBeCloseTo(0.5, 6);
     expect(camera.fov).toBe(35);
     expect(camera.aspect).toBeCloseTo(16 / 9, 6);
+  });
+});
+
+describe("GLB 道具模板缓存", () => {
+  test("不同舞台拿到独立模型实例，互不抢占父节点", async () => {
+    const modelScene = new Group();
+    const mesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial());
+    mesh.name = "glb-mesh";
+    modelScene.add(mesh);
+    const load = spyOn(GLTFLoader.prototype, "loadAsync").mockResolvedValue({
+      scene: modelScene,
+    } as never);
+    const url = `https://cdn.test/${crypto.randomUUID()}.glb`;
+    try {
+      const s = addProp(scene(), () => "p1").scene;
+      const glb = { ...s.props[0], shape: "glb" as const, glbAssetId: "asset-1" };
+      s.props[0] = glb;
+      const visuals = { assetUrls: { "asset-1": url } };
+      const first = createStage({ helpers: true });
+      const second = createStage({ helpers: true });
+      first.sync(s, poseAt(s), { visuals });
+      await first.whenReady();
+      second.sync(s, poseAt(s), { visuals });
+      await second.whenReady();
+      const nodeA = first.objectOf("p1")!.getObjectByName("glb-mesh");
+      const nodeB = second.objectOf("p1")!.getObjectByName("glb-mesh");
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(nodeA).toBeDefined();
+      expect(nodeB).toBeDefined();
+      expect(nodeA).not.toBe(nodeB);
+      expect(nodeA?.parent?.parent?.parent?.parent).toBe(first.objectOf("p1"));
+      expect(nodeB?.parent?.parent?.parent?.parent).toBe(second.objectOf("p1"));
+      // 第三个舞台继续加载后，前两个舞台模型仍在各自根下
+      const third = createStage({ helpers: true });
+      third.sync(s, poseAt(s), { visuals });
+      await third.whenReady();
+      expect(nodeA?.parent?.parent?.parent?.parent).toBe(first.objectOf("p1"));
+      expect(nodeB?.parent?.parent?.parent?.parent).toBe(second.objectOf("p1"));
+      first.dispose();
+      expect(second.objectOf("p1")!.getObjectByName("glb-mesh")).toBeDefined();
+      second.dispose();
+      third.dispose();
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  test("同一模板挂到多个舞台时材质独立，释放一个舞台不毁掉另一个的材料", async () => {
+    const modelScene = new Group();
+    const mesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial());
+    mesh.name = "shared-material-mesh";
+    modelScene.add(mesh);
+    const load = spyOn(GLTFLoader.prototype, "loadAsync").mockResolvedValue({
+      scene: modelScene,
+    } as never);
+    const url = `https://cdn.test/${crypto.randomUUID()}.glb`;
+    try {
+      const s = addProp(scene(), () => "p1").scene;
+      s.props[0] = { ...s.props[0], shape: "glb", glbAssetId: "asset-2" };
+      const visuals = { assetUrls: { "asset-2": url } };
+      const first = createStage({ helpers: true });
+      const second = createStage({ helpers: true });
+      first.sync(s, poseAt(s), { visuals });
+      await first.whenReady();
+      second.sync(s, poseAt(s), { visuals });
+      await second.whenReady();
+      const meshA = first.objectOf("p1")!.getObjectByName("shared-material-mesh") as Mesh;
+      const meshB = second.objectOf("p1")!.getObjectByName("shared-material-mesh") as Mesh;
+      expect(meshA.material).not.toBe(meshB.material);
+      expect(meshA.geometry).toBe(meshB.geometry);
+      first.dispose();
+      const disposed = spyOn(meshB.material as MeshStandardMaterial, "dispose");
+      second.dispose();
+      expect(disposed).toHaveBeenCalled();
+      disposed.mockRestore();
+    } finally {
+      load.mockRestore();
+    }
+  });
+});
+
+describe("GLB 尺寸同步、缓存释放与背景色彩空间", () => {
+  test("已加载的 GLB 改宽高深后实例跟着缩放，不重复加载模型", async () => {
+    const modelScene = new Group();
+    const mesh = new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial());
+    mesh.name = "glb-resize-mesh";
+    modelScene.add(mesh);
+    const load = spyOn(GLTFLoader.prototype, "loadAsync").mockResolvedValue({
+      scene: modelScene,
+    } as never);
+    const url = `https://cdn.test/${crypto.randomUUID()}.glb`;
+    try {
+      const s = addProp(scene(), () => "p1").scene;
+      s.props[0] = {
+        ...s.props[0],
+        shape: "glb",
+        glbAssetId: "asset-resize",
+        w: 2,
+        h: 3,
+        d: 4,
+      };
+      const visuals = { assetUrls: { "asset-resize": url } };
+      const stage = createStage({ helpers: true });
+      stage.sync(s, poseAt(s), { visuals });
+      await stage.whenReady();
+      const instanceOf = () => {
+        const found = stage.objectOf("p1")!.getObjectByName("glb-resize-mesh")!;
+        let current = found;
+        while (current.parent && current.parent !== stage.objectOf("p1")) current = current.parent;
+        return current;
+      };
+      let size = new Box3().setFromObject(instanceOf()).getSize(new Vector3());
+      expect([size.x, size.y, size.z]).toEqual([2, 3, 4]);
+      expect(new Box3().setFromObject(instanceOf()).min.y).toBeCloseTo(0, 6);
+
+      s.props[0] = { ...s.props[0], w: 1, h: 2, d: 5 };
+      stage.sync(s, poseAt(s), { visuals });
+      await stage.whenReady();
+      expect(load).toHaveBeenCalledTimes(1);
+      size = new Box3().setFromObject(instanceOf()).getSize(new Vector3());
+      expect(size.x).toBeCloseTo(1, 5);
+      expect(size.y).toBeCloseTo(2, 5);
+      expect(size.z).toBeCloseTo(5, 5);
+      stage.dispose();
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  test("移除 GLB 道具后模板缓存释放资源，再次使用会重新加载", async () => {
+    const load = spyOn(GLTFLoader.prototype, "loadAsync").mockImplementation(
+      async () =>
+        ({
+          scene: new Group().add(
+            Object.assign(new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial()), {
+              name: "glb-release-mesh",
+            }),
+          ),
+        }) as never,
+    );
+    const url = `https://cdn.test/${crypto.randomUUID()}.glb`;
+    try {
+      const s = addProp(scene(), () => "p1").scene;
+      s.props[0] = { ...s.props[0], shape: "glb", glbAssetId: "asset-release" };
+      const visuals = { assetUrls: { "asset-release": url } };
+      const stage = createStage({ helpers: true });
+      stage.sync(s, poseAt(s), { visuals });
+      await stage.whenReady();
+      const loadedGeometry = stage.objectOf("p1")!.getObjectByName("glb-release-mesh") as Mesh;
+      const dispose = spyOn(loadedGeometry.geometry, "dispose");
+      s.props = [];
+      stage.sync(s, poseAt(s), { visuals });
+      expect(dispose).toHaveBeenCalled();
+      dispose.mockRestore();
+
+      const s2 = addProp(scene(), () => "p2").scene;
+      s2.props[0] = { ...s2.props[0], shape: "glb", glbAssetId: "asset-release" };
+      const stage2 = createStage({ helpers: true });
+      stage2.sync(s2, poseAt(s2), { visuals });
+      await stage2.whenReady();
+      expect(load).toHaveBeenCalledTimes(2);
+      stage2.dispose();
+      stage.dispose();
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  test("上传的背景图纹理按 sRGB 解码后再作为颜色贴图", async () => {
+    const texture = new Texture();
+    const load = spyOn(TextureLoader.prototype, "load").mockImplementation(((
+      _url: string,
+      onLoad?: (texture: Texture) => void,
+    ) => {
+      onLoad?.(texture);
+      return texture;
+    }) as never);
+    try {
+      const s = scene();
+      const stage = createStage({ helpers: true });
+      stage.sync(s, poseAt(s), {
+        visuals: { backdropUrl: "https://cdn.test/bg.jpg", backdropAssetId: "bg" },
+      });
+      await stage.whenReady();
+      expect(texture.colorSpace).toBe(SRGBColorSpace);
+      stage.dispose();
+    } finally {
+      load.mockRestore();
+    }
   });
 });

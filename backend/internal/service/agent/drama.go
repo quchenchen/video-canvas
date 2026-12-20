@@ -38,7 +38,7 @@ type AgentDramaSegments interface {
 // CheckCanvasMode 校验会话模式及画布归属；drama仅允许绑定存活短剧的专属画布。
 func (b *AgentBridge) CheckCanvasMode(ctx context.Context, userID, canvasID uint64, mode string) error {
 	// 1. 保持旧模式的归属校验和错误语义；未知模式不传给Agent服务。
-	if mode != "" && !model.ValidAgentMode(mode) {
+	if mode == model.AgentModePersonal || (mode != "" && !model.ValidAgentMode(mode)) {
 		return errcode.ErrInvalidParams.WithMsg("任务模式不认识")
 	}
 	if mode != model.AgentModeDrama {

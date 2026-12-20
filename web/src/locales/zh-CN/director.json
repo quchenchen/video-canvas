@@ -1,4 +1,21 @@
 {
+  "move": {
+    "tracks": "关键帧轨",
+    "mode": "A→B 运镜",
+    "from": "起点 A",
+    "to": "终点 B",
+    "choose": "选择机位",
+    "swap": "交换起止机位",
+    "duration": "运镜时长",
+    "play": "播放运镜",
+    "pause": "暂停运镜",
+    "reset": "回到起点",
+    "seek": "运镜预览进度",
+    "need": "至少需要两个机位。请在取景窗添加机位。",
+    "missing": "请重新选择两个不同的机位。",
+    "hint": "在取景窗预览，画幅跟随起点。运镜仅本次使用，保留原关键帧。",
+    "invalid": "等待选择机位"
+  },
   "cameraPresets": {
     "fixed": {
       "label": "固定",
@@ -102,7 +119,12 @@
     "wall": "墙",
     "stairs": "楼梯",
     "car": "汽车",
-    "tree": "树"
+    "tree": "树",
+    "floor": "地面",
+    "desk": "办公桌",
+    "pillar": "立柱",
+    "arch": "拱门",
+    "glb": "GLB 模型"
   },
   "propCategories": {
     "geometry": "几何体",
@@ -115,6 +137,9 @@
   },
   "title": "导演台",
   "nodeBody": {
+    "readOnly": "舞台只读",
+    "unsupported": "当前编辑器不支持该存档版本。请用兼容版本打开，原场景已保留。",
+    "unreadable": "无法读取场景。原存档已保留，请从备份恢复。",
     "intro": "在 3D 空间中设计角色、机位与镜头",
     "enter": "进入导演台"
   },
@@ -165,5 +190,14 @@
   "figures": {
     "male": "男性",
     "female": "女性"
+  },
+  "panels": {
+    "assets": "资产",
+    "sidebar": "图层与属性",
+    "timeline": "展开时间轴",
+    "collapse": "收起时间轴",
+    "more": "更多工具",
+    "preview": "机位预览",
+    "failed": "3D 视口不可用，请关闭导演台后重试。"
   }
 }

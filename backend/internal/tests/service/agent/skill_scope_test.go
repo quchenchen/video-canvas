@@ -2,6 +2,7 @@ package agent_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"video-canvas/internal/model"
@@ -158,4 +159,103 @@ func TestSkillService_ConfirmImportWithScope(t *testing.T) {
 			t.Fatalf("非法请求不应建技能: %v", err)
 		}
 	})
+}
+
+func TestSkillService_CatalogTags(t *testing.T) {
+	e := newSkillEnv(t)
+	ctx := context.Background()
+
+	all, err := e.svc.Enabled(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var director *SkillBrief
+	for i := range all {
+		if all[i].Name == "director" {
+			director = &all[i]
+			break
+		}
+	}
+	if director == nil || !strings.Contains(strings.Join(director.Tags, ","), "画布提效") {
+		t.Fatalf("内置技能应带标签: %+v", director)
+	}
+
+	raw := "---\nname: tagged\ndescription: 带标签的技能\ntags: [短剧, 反转]\n---\n正文\n"
+	v := mustImport(t, e, 1, zipOf(t, map[string]string{"SKILL.md": raw}))
+	if _, err := e.svc.ConfirmImport(ctx, 1, v.ID, SkillScope{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	all, err = e.svc.Enabled(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range all {
+		if b.Name == "tagged" {
+			if got := strings.Join(b.Tags, ","); got != "短剧,反转" {
+				t.Fatalf("导入技能的标签 = %q", got)
+			}
+			return
+		}
+	}
+	t.Fatal("导入技能应出现在目录")
+}
+
+// 导入技能的标签在广场目录和小镜搜索里应是同一份，停用后也应一起消失。
+func TestSkillService_SearchImportedTags(t *testing.T) {
+	for _, tc := range []struct {
+		name, tags string
+	}{
+		{"标签数组", "[冷开场, ' 断点剪接 ', 冷开场, 42, '']"},
+		{"中英文逗号", "'冷开场， 断点剪接, 冷开场 , '"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSkillEnv(t)
+			ctx := context.Background()
+			raw := "---\nname: tagged\ndescription: 导入的剪辑方法\ntags: " + tc.tags + "\n---\n正文\n"
+			v := mustImport(t, e, 1, zipOf(t, map[string]string{"SKILL.md": raw}))
+			if _, err := e.svc.ConfirmImport(ctx, 1, v.ID, SkillScope{Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			hits, err := e.svc.Search(ctx, "断点剪接")
+			if err != nil || len(hits) != 1 || hits[0].Name != "tagged" || strings.Join(hits[0].Tags, ",") != "冷开场,断点剪接" {
+				t.Fatalf("应按导入标签精确定位技能，标签保序去重：%+v, err=%v", hits, err)
+			}
+			hits[0].Tags[1] = "污染"
+			if again, err := e.svc.Search(ctx, "断点剪接"); err != nil || len(again) != 1 || again[0].Name != "tagged" {
+				t.Fatalf("搜索返回的标签不应污染目录：%+v, err=%v", again, err)
+			}
+			if _, err := e.svc.SetEnabled(ctx, 1, "tagged", false); err != nil {
+				t.Fatal(err)
+			}
+			if hits, err := e.svc.Search(ctx, "断点剪接"); err != nil || len(hits) != 0 {
+				t.Fatalf("停用后仍能按标签搜到：%+v, err=%v", hits, err)
+			}
+		})
+	}
+}
+
+// 首次加载与命中缓存返回的每一层切片都应独立。
+func TestSkillService_CatalogTagsAreIsolated(t *testing.T) {
+	e := newSkillEnv(t)
+	ctx := context.Background()
+	for i := range 3 {
+		all, err := e.svc.Enabled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, item := range all {
+			if item.Name != "director" {
+				continue
+			}
+			found = true
+			if len(item.Tags) == 0 || item.Tags[0] == "污染" {
+				t.Fatalf("第 %d 次读取，目录标签已丢失或被污染", i+1)
+			}
+			item.Tags[0] = "污染"
+		}
+		if !found {
+			t.Fatal("缺少内置导演技能")
+		}
+	}
 }

@@ -953,3 +953,25 @@ test("codemode：脚本里的工具失败，脚本能 catch；脚本出错时模
       assert.match(textOf(r as never), /缺少 ops/);
     },
   ));
+
+test("独立对话即使拿到已注册的画布工具，重放和脚本嵌套调用也不能执行", () =>
+  withEnv(
+    [
+      callTools(
+        { id: "read", name: "canvas_get_state" },
+        { id: "apply", name: "canvas_apply_ops" },
+        { id: "generate", name: "generate_media" },
+        { id: "script/ask", name: "ask_user", args: { question: "不应出现" } },
+      ),
+      fauxAssistantMessage("收到"),
+    ],
+    {},
+    async (e) => {
+      e.h.host.runOf = () => ({ id: run.id, rc: { ...rc, mode: "personal", canvas_id: "0" } });
+      assert.equal((await e.ask()).status, "done");
+      assert.deepEqual(e.f.seen, []);
+      assert.deepEqual(e.h.approvals, []);
+      assert.deepEqual(e.h.begun, []);
+      assert.match(JSON.stringify(e.m.seen[1]), /此工具不能在独立对话中使用/);
+    },
+  ));

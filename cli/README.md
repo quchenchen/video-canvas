@@ -41,6 +41,8 @@ vc skill install --to <技能目录>  # 只装到指定目录（可重复给）
 vc skill path                     # 第一行是随包技能目录；--json 给脚本
 ```
 
+使用技能前，可运行 `vc skill check [画布编号] [--model KEY] [--json]`。它会检查随包技能、媒体工具和登录状态，按需核对画布权限及模型各生成方式的有效参考类型。未指定的项目会标为跳过。检查不会安装技能、修改画布或提交生成。
+
 升级 CLI 之后重新执行 `vc skill install`，它会整个替换旧版本。`skill/` 是随包发布的正文，改它等于改用户拿到的东西；
 `cli-docs.md` 是站点文档，两者分工不同。
 
@@ -84,8 +86,12 @@ vc login --base https://你的站点
 
 ```bash
 vc whoami     # 验证令牌是否仍然有效
+vc status     # 显示当前站点、登录状态和可用积分
+vc doctor     # 检查凭据、站点健康和本机媒体工具
 vc logout     # 只清本机凭据
 ```
+
+排查问题时可运行 `vc doctor --json`。每项远程检查最多等待 5 秒，不会自动登录、安装依赖或更改配置。缺少可选工具为 `warn`，站点不可用或会话过期为 `fail`。诊断执行完成时退出码为 0，脚本应读取 `data.ok` 和 `data.items`。仅需确认账号时使用 `vc status --json`，查看 `data.logged_in` 和 `data.session_expired`。这两条命令拒绝带用户信息、查询串或片段的接口地址。
 
 - **令牌绑定登录时的站点**：`--base` / `VC_API_BASE` 指向别的站点时，命令会直接拒绝并提示重新 `login`，
   保存的令牌不会被发给没登录过的站点。
@@ -150,7 +156,14 @@ vc canvas resume <code> --run <操作编号> --json
 - 持续监听输出当前节点运行的 `generation-progress`，包括节点 ID、运行版本和百分比。任务终态以 `change` 或 `snapshot` 中的确认状态为准。
 - `canvas presence` 采样其他在线成员，按账号合并网页与终端。加 `--follow` 才会输出指定队友共享的选中节点和视角。跟随不可用时，终端输出空视角。CLI 心跳和跟随输出均不修改画布。
 - `canvas node list/get/move` 用于定位与移动节点。`canvas edge add/rm` 和 `canvas group add/set/rm` 用于连线及分组。写入使用读取结果的 `--epoch` 和 `--revision`。
-- `canvas node refs <画布> <节点>` 分别显示入边和手选参考。用 `--input <JSON文件> --epoch E --revision N` 替换手选参考。格式为 `{"images":[{"assetId":"123"}]}`，也支持 `videos`、`audios`。`canvas node duplicate` 复制文本和媒体节点的输入配置与入边。`canvas node arrange <画布> <节点...> --mode row|column|grid` 整理所选节点。复制和布局都要求观察版本及代数。
+- 个人画布用 `vc canvas node duplicate <画布> <节点> [--at x,y]` 复制文本、图片、视频或音频节点。保留当前提示词、手写文本、有效参考和入边，排除任务、生成结果和出边。省略坐标时在原节点右侧寻找空位。核对位置及入边后在终端确认，不提交生成。协作画布仍须提供 `--epoch` 和 `--revision`。
+
+- 协作画布的 `canvas node refs <画布> <节点>` 分别显示入边和手选参考。用 `--input <JSON文件> --epoch E --revision N` 替换手选参考。格式为 `{"images":[{"assetId":"123"}]}`，也支持 `videos`、`audios`。`canvas node duplicate` 复制文本和媒体节点的输入配置与入边。`canvas node arrange <画布> <节点...> --mode row|column|grid` 整理所选节点。复制和布局都要求观察版本及代数。
+
+- 个人画布用 `node move` 移动或更换所属分组，`--group none` 移出分组。用 `node arrange` 排列 2 到 30 个普通节点。用 `canvas group add <画布编号> --label 名称` 创建分组，服务端自动分配编号。用 `canvas group set <画布编号> <分组编号>` 配合 `--label` 或 `--at` 改名或移动。组框随成员自动调整，解组请在网页中操作。操作前须在终端确认。协作写入仍须指定 `--epoch` 和 `--revision`。
+
+- 个人画布用 `vc canvas node refs <画布> <节点> --json` 分别查看连线来源与手动参考。提供 `--input 文件` 会整体替换手动参考，未列出的类型会清空，`{}` 清空全部。不会断开连线。先核对变更，再在终端确认。协作写入仍须提供 `--epoch` 和 `--revision`。
+
 - `canvas character|director|storyboard get/set` 可读写单个结构化节点。`set` 需要 JSON 文件和 `get` 返回的确认版本。`canvas output list/select` 可查看并选择节点候选。
 - `canvas storyboard shot list/add/set/move/rm` 按镜头 ID 操作。写入须带 `list` 返回的 `--epoch E --revision N`，编辑用 `--input <JSON文件>`，排序用 `--index <镜号>`，删除需要终端确认。不同镜头或同镜头的不同字段可以并行提交。同字段被修改、目标已删除或重排基准已改变时，CLI 返回冲突，需要重读。
 - `canvas storyboard split --script-file <文件> --mode append|replace --max-credits N` 提交拆分镜，覆盖需要终端确认。用 `canvas storyboard status/wait <画布> <任务>` 对账。请求结果不确定时沿用原参数和幂等键。
@@ -160,6 +173,7 @@ vc canvas resume <code> --run <操作编号> --json
 - `canvas director scene get <画布> <节点>` 读取场景和观察版本。`canvas director scene apply <画布> <节点> --epoch E --revision N --input edit.json` 按对象 ID 修改，文件示例为 `{"action":"set","collection":"props","id":"wall","fields":{"x":4}}`。支持 `characters`、`props`、`cameras`，同一属性冲突时先重读。关键帧按所属对象的 `keys` 字段提交。删除需要终端确认，仍被引用的角色或活动机位须先解除引用。
 - `asset library list` 查看个人资产库。使用 `canvas asset attach/replace/collect` 在媒体节点挂载、替换或收藏授权素材。
 - `asset download <素材ID> [--canvas <画布>] -o <文件>` 流式下载个人或画布授权素材。使用 `--canvas` 会复核画布授权和当前引用。目标文件必须未被占用。
+- `canvas media inspect <画布> <节点>` 探测当前版本。也可用 `canvas media inspect --asset ID [--canvas <画布>]` 指定素材。需要本机 ffprobe，临时下载上限 200 MiB。
 - `canvas media frame <画布> <视频节点> --epoch E --revision N --which first|last -o frame.png` 支持首尾帧。用 `--at-ms <毫秒>` 指定时间。`canvas media trim <画布> <视频或音频节点> --epoch E --revision N --from-ms N --to-ms N -o clip.mp4` 修剪视频，音频目标扩展名用 `.m4a`。两条命令需要本机安装 FFmpeg，读取授权素材并输出到新建本地文件。
 - `canvas media grid <画布> <图片节点> --epoch E --revision N -o tiles` 默认均分为 3×3，使用 `--rows` 和 `--columns` 指定行列，或传入 `--input cuts.json` 自定义切线，如 `{"xs":[0.3],"ys":[0.75]}`。需要 FFmpeg。结果按行写入新建的本地目录，并返回每张 PNG 的尺寸、路径和来源版本。
 - `canvas media annotate <画布> <图片节点> --epoch E --revision N --input strokes.json -o marked.png` 使用本机 FFmpeg。笔画文件示例为 `{"strokes":[{"color":"#FF0000","width":3,"points":[[0.25,0.5],[0.75,0.5]]}]}`。坐标从左上角起按图片宽高归一化到 `[0,1]`，`width` 用原图像素。结果包含来源版本并写入新建的本地 PNG。
@@ -178,6 +192,32 @@ vc canvas resume <code> --run <操作编号> --json
 
 当前命令范围和验收证据见 [协作规格](../docs/design/画布实时协作/01-CLI协作规格.md#实现与验证)。
 
+## 批量搭建画布
+
+把节点、连线与分组写进同一个 JSON 文件，例如 `workflow.json`。
+
+```json
+{
+  "nodes": [
+    { "key": "s", "kind": "script", "text": "雨后，电车驶入站台。" },
+    { "key": "i", "kind": "image", "prompt": "湿润的站台，远处的电车" }
+  ],
+  "edges": [{ "source": "s", "target": "i" }],
+  "groups": [{ "key": "g", "label": "开场", "members": ["s", "i"] }]
+}
+```
+
+```bash
+vc canvas workflow build <画布编号> --input workflow.json --dry-run --json
+vc canvas workflow build <画布编号> --input workflow.json
+```
+
+先预览布局、引用关系和批次限制。预览支持 `--input -` 从标准输入读取。正式提交会重读画布，请在终端核对变更后输入 `yes`。命令只搭建画布，不提交生成任务。
+
+- 至少提供一个新节点。节点、连线和组总计最多 30 项。个人画布自动计算组框尺寸，请省略组的 `width` 和 `height`。协作画布还会校验展开后的变更数与字节数。
+- 节点与组的 `key` 在本次输入中唯一。连线和组成员可引用节点 key 或画布已有节点 ID。省略 `position` 时按依赖排布。成功后可按 key 查找实际 ID。
+- 支持 `script`、`image`、`video`、`audio`、`character` 与空白 `storyboard`。角色卡须提供 `character.name`，可选 `look`、`description` 和 `voicePrompt`。
+
 ## 节点级编辑
 
 只提交差异，由服务端按与 Agent 相同的图语义应用，CLI 不自己拼图。**每次都要在终端里确认**：
@@ -189,7 +229,7 @@ vc canvas node set <code> <节点id> --label "新标题"
 vc canvas node rm <code> <节点id> [更多节点id...]
 ```
 
-- 能建的种类只有 `script` / `image` / `video` / `audio`；角色卡、分镜表、成片、导演台要在画面上建。
+- 单个 `node add` 支持 `script` / `image` / `video` / `audio`；角色卡和空白分镜表可用 `workflow build` 创建。
 - 文本节点的正文用 `--text`（服务端写进节点正文），其它节点的提示词用 `--prompt`；值以 `-` 开头也可以直接写
   （`--text "- 列表项"`）。
 - `rm` 会连带清理连线、分镜里的挂接、成片顺序，由服务端统一处理；重复给同一个 id 只算一次。

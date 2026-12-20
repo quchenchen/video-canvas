@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useDirectorStore } from "@/store/director";
 import type { CameraPose } from "@/types";
 import { activeCameraOf } from "@/utils/director/camera-view";
-import { ASPECT_RATIO } from "@/utils/director/export";
+import { aspectRatioOf, aspectLabel } from "@/utils/director/export";
 import { fitFrame } from "@/utils/director/layout";
 
 /**
@@ -34,7 +34,7 @@ export function CameraFrame() {
   }, [camId]);
 
   if (!camId || !camera) return null;
-  const frame = fitFrame(box.width, box.height, ASPECT_RATIO[camera.aspect]);
+  const frame = fitFrame(box.width, box.height, aspectRatioOf(camera.aspect));
 
   return (
     <div ref={hostRef} className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -50,7 +50,7 @@ export function CameraFrame() {
           }}
         >
           <span className="bg-background/70 text-foreground absolute top-2 left-2 rounded px-1.5 py-0.5 text-[11px] tabular-nums">
-            {camera.name} · {camera.aspect} · FOV {fov}°
+            {camera.name} · {aspectLabel(camera.aspect)} · FOV {fov}°
           </span>
           {unrecorded && (
             <span className="text-status-running bg-background/70 absolute top-2 left-1/2 -translate-x-1/2 rounded px-1.5 py-0.5 text-[11px]">

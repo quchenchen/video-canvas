@@ -83,3 +83,19 @@ export function placeBeside(input: {
   }
   return { x, y };
 }
+
+/** 在指定起点下方寻找不重叠的位置。 */
+export function availableNodePosition(
+  origin: { x: number; y: number },
+  size: { width: number; height: number },
+  nodes: FlowNode[],
+) {
+  const { x } = origin;
+  let { y } = origin;
+  const taken = nodes.map((node) => ({ ...absolutePosition(node, nodes), ...sizeOfNode(node) }));
+  taken.sort((a, b) => a.y - b.y);
+  for (const rect of taken) {
+    if (overlaps({ x, y, ...size }, rect)) y = rect.y + rect.height + AVOID_GAP;
+  }
+  return { x, y };
+}

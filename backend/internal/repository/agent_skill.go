@@ -27,12 +27,13 @@ var versionHeadOmit = []string{"body_text", "files_json", "frontmatter_json"}
 
 // EnabledSkill 是一个已启用、且生效版本已就绪的技能，给 Agent 目录和 @ 弹层用。
 type EnabledSkill struct {
-	Name        string
-	Title       string
-	Description string
-	VersionID   uint64
-	Version     int
-	HasScripts  bool
+	Name            string
+	Title           string
+	Description     string
+	VersionID       uint64
+	Version         int
+	HasScripts      bool
+	FrontmatterJSON datatypes.JSON
 }
 
 // ReserveSkillInput 是为一个新版本预留版本号所需的信息。
@@ -245,7 +246,7 @@ func (r *AgentSkillRepository) DeleteSkill(ctx context.Context, skillID uint64) 
 func (r *AgentSkillRepository) ListEnabled(ctx context.Context) ([]EnabledSkill, error) {
 	var out []EnabledSkill
 	err := r.db.WithContext(ctx).Table("agent_skills AS s").
-		Select("s.name AS name, s.title AS title, v.description AS description, v.id AS version_id, v.version AS version, v.has_scripts AS has_scripts").
+		Select("s.name AS name, s.title AS title, v.description AS description, v.id AS version_id, v.version AS version, v.has_scripts AS has_scripts, v.frontmatter_json AS frontmatter_json").
 		Joins("JOIN agent_skill_versions v ON v.skill_id = s.id AND v.version = s.active_version AND v.state = ?", model.SkillVersionReady).
 		Where("s.enabled = ?", true).Order("s.name").Scan(&out).Error
 	return out, err

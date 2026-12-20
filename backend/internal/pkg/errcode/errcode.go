@@ -154,6 +154,14 @@ var (
 	ErrModelEnabled       = def(50031, "模型还在上线，先下线再删除", http.StatusConflict)
 )
 
+// 导演台 Sculta 预设建模 59xxx
+var (
+	ErrScultaUnavailable = New(59001, "当前服务未启用 Sculta，可先用内置道具或导入 GLB", http.StatusServiceUnavailable)
+	ErrScultaBuild       = New(59002, "Sculta 建模失败，请检查服务版本或改用内置道具", http.StatusBadGateway)
+	ErrScultaTimeout     = New(59003, "Sculta 建模超时，请稍后重试", http.StatusGatewayTimeout)
+	ErrScultaCanceled    = New(59004, "已取消 Sculta 建模", http.StatusRequestTimeout)
+)
+
 // 存储配置 / 浏览器直传 51xxx
 var (
 	ErrStorageNotFound        = def(51001, "存储不存在", http.StatusNotFound)

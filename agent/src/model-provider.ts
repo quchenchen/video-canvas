@@ -113,6 +113,8 @@ export interface ModelRegistryOptions {
   baseUrl: string;
   serviceToken: string;
   contexts: RunContexts;
+  /** 仅给本轮对话请求附加临时参考，抛错会阻止实际请求；摘要、命名和活动说明不经过这里。 */
+  onMainPayload?: (conversationId: string, payload: unknown, signal?: AbortSignal) => Promise<void>;
   /** 每次模型请求收到响应头时调用，带上 Go 给的调用 id */
   onCall?: (info: ModelCallInfo) => void;
   /** 模型代理回了错误（HTTP 4xx/5xx）时调用。OpenAI 格式的错误体只有文字，业务错误码在响应头里 */
@@ -153,10 +155,14 @@ export function createModelRegistry(opts: ModelRegistryOptions) {
         return res;
       },
       // 更早的图片省略掉；对象存储里的图片只有地址：工具结果和附件把地址放在 data 里，发出前还原成真正的地址
-      onPayload: async (payload: unknown, model: Model<Api>) =>
-        restoreImageUrls(
+      onPayload: async (payload: unknown, model: Model<Api>) => {
+        const outgoing = restoreImageUrls(
           pruneOldImages((await o.onPayload?.(payload, model)) ?? payload, KEEP_IMAGE_MESSAGES),
-        ),
+        );
+        if (conv && purposeOf(o.headers?.[PURPOSE_HEADER]) === "main")
+          await opts.onMainPayload?.(conv, outgoing, o.signal);
+        return outgoing;
+      },
       onResponse: async (res: ProviderResponse, model: Model<Api>) => {
         const callId = res.headers[CALL_ID_HEADER];
         if (callId)

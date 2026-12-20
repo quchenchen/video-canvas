@@ -105,7 +105,7 @@ func (b *AgentBridge) ResolveApproval(ctx context.Context, rc RunContext, kind s
 	if err := rc.validate(); err != nil {
 		return nil, err
 	}
-	if _, ok := approvalTools[kind]; !ok {
+	if _, ok := approvalTools[kind]; !ok || (rc.Mode == model.AgentModePersonal && kind != model.ApprovalAsk) {
 		return nil, errcode.ErrInvalidParams.WithMsg("审批种类不对")
 	}
 	if !json.Valid(payload) {
@@ -161,7 +161,7 @@ func (b *AgentBridge) ExecuteApproval(ctx context.Context, rc RunContext, kind s
 			return nil, err
 		}
 	}
-	if _, ok := approvalTools[kind]; !ok {
+	if _, ok := approvalTools[kind]; !ok || (rc.Mode == model.AgentModePersonal && kind != model.ApprovalAsk) {
 		return nil, errcode.ErrInvalidParams.WithMsg("审批种类不对")
 	}
 	if approvalID == 0 {

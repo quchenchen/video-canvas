@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/datatypes"
 
+	"video-canvas/internal/canvasdoc"
 	"video-canvas/internal/model"
 )
 
@@ -22,6 +23,8 @@ type collaborationFields struct {
 	previousBoardRev uint64
 	previousScene    json.RawMessage
 	previousSceneRev uint64
+	// protected 是读入时的 kind / scene / stage3d 原文，用于保存前确认没有旧写路径改写已升级舞台或恢复副本。
+	protected map[string]json.RawMessage
 }
 
 const collaborationOutputField = "data.activeOutputId"
@@ -129,10 +132,10 @@ func validCollaborationField(kind, name string, value json.RawMessage) bool {
 		return kind == "node" && validCollaborationParams(value)
 	case collaborationFiledImages:
 		return kind == "node" && validCollaborationFiledImages(value)
-	case "data.character", "data.scene", "data.storyboard", collaborationTimelineField, collaborationManualReferences:
+	case "data.character", "data.scene", "data.storyboard", collaborationTimelineField, collaborationManualReferences, collaborationStage3DField:
 		return kind == "node" && validCollaborationStructured(name, value)
 	case collaborationAssetField:
-		return kind == "node" && collaborationAssetID(value) != 0
+		return kind == "node" && validCollaborationAssetID(value)
 	case collaborationOutputField:
 		return kind == "node" && validCollaborationRecordID(collaborationString(value))
 	case collaborationGenerationInputField:
@@ -231,6 +234,19 @@ func validCollaborationText(value json.RawMessage, limit int) bool {
 		len(*text) <= limit && !strings.ContainsRune(*text, 0)
 }
 
+func isJSONNull(value json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(value), []byte("null"))
+}
+
+func validCollaborationAssetID(value json.RawMessage) bool {
+	var text string
+	if json.Unmarshal(value, &text) != nil {
+		return false
+	}
+	id, err := strconv.ParseUint(text, 10, 64)
+	return err == nil && id > 0 && strconv.FormatUint(id, 10) == text
+}
+
 func decodeCollaborationFields(body, versions []byte) (*collaborationFields, error) {
 	fields := &collaborationFields{}
 	if err := json.Unmarshal(body, &fields.body); err != nil {
@@ -247,6 +263,7 @@ func decodeCollaborationFields(body, versions []byte) (*collaborationFields, err
 	if fields.data == nil {
 		fields.data = make(map[string]json.RawMessage)
 	}
+	fields.protected = snapshotStage3DFields(fields.data)
 	fields.previousBoard = fields.get(collaborationStoryboardField)
 	fields.previousBoardRev = fields.versions[collaborationStoryboardField]
 	fields.previousScene = fields.get(collaborationSceneField)
@@ -398,8 +415,10 @@ func (fields *collaborationFields) equal(name string, value json.RawMessage) boo
 		return equalCollaborationField(fields.data["prompt"], value) && equalCollaborationField(fields.promptParams()["prompt"], value)
 	}
 	if isCollaborationStructured(name) {
-		current, err := rewriteCollaborationReferences(name, fields.get(name), func(ref collaborationObject, address, _ string) error {
-			delete(ref, address)
+		current, err := rewriteCollaborationReferences(name, fields.get(name), func(ref collaborationReference) error {
+			if ref.Parent == nil {
+				delete(ref.Object, ref.Address)
+			}
 			return nil
 		})
 		return err == nil && equalCollaborationField(current, value)
@@ -407,7 +426,22 @@ func (fields *collaborationFields) equal(name string, value json.RawMessage) boo
 	return equalCollaborationField(fields.get(name), value)
 }
 
+// snapshotStage3DFields 复制迁移保护关心的字段原文，记录保存前用来确认旧写路径没有改写已升级舞台/恢复副本。
+func snapshotStage3DFields(data map[string]json.RawMessage) map[string]json.RawMessage {
+	snapshot := make(map[string]json.RawMessage, 3)
+	for _, key := range []string{"kind", "scene", "stage3d"} {
+		if raw, exists := data[key]; exists {
+			snapshot[key] = append(json.RawMessage(nil), raw...)
+		}
+	}
+	return snapshot
+}
+
 func (fields *collaborationFields) save(record *model.CanvasCollaborationRecord, revision uint64) error {
+	// 0. 节点已有 stage3d 后，任何字段编辑（含撤销/导演台对象操作）都不能删除/降级舞台或改写旧 scene。
+	if err := canvasdoc.CheckStage3DFieldUpdate(fields.protected, fields.data); err != nil {
+		return err
+	}
 	fields.trackStoryboardVersions(fields.previousBoard, revision)
 	fields.trackDirectorVersions(revision)
 	if len(fields.data) > 0 || fields.body["data"] != nil {

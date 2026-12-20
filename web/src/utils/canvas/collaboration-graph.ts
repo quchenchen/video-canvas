@@ -48,6 +48,12 @@ const structuredFields = {
   storyboard: "data.storyboard",
   cut: "data.timeline",
 } as const;
+/** 已升级到 Stage3D 的导演台节点：完整舞台作为版本化协作字段，不再写旧 data.scene 恢复副本 */
+const directorStage3DField = "data.stage3d";
+const structuredFieldNames = new Set<string>([
+  ...Object.values(structuredFields),
+  directorStage3DField,
+]);
 type GraphNode = CanvasGraphDto["nodes"][number];
 type GraphEdge = CanvasGraphDto["edges"][number];
 
@@ -57,7 +63,11 @@ function collaborationKind(node: GraphNode) {
 
 function structuredField(node: GraphNode) {
   if (node.type !== "canvas") return undefined;
-  return structuredFields[node.data.kind as keyof typeof structuredFields];
+  const kind = node.data.kind as keyof typeof structuredFields;
+  if (kind === "director") {
+    return node.data.stage3d !== undefined ? directorStage3DField : structuredFields.director;
+  }
+  return structuredFields[kind];
 }
 
 function editableFields(node: GraphNode) {
@@ -87,10 +97,10 @@ export function collaborationPreviewChanges(
     const node = local.get(change.id);
     if (node?.type !== "canvas" || change.kind !== "node") return change;
     const field = structuredField(node);
-    const key = field?.slice(5) as "character" | "storyboard" | "scene" | "timeline" | undefined;
+    const key = field?.startsWith("data.") ? field.slice(5) : undefined;
     const preview: Record<string, unknown> = {};
     if (key && field && (change.action === "create" || change.fields?.[field] !== undefined))
-      preview[field] = node.data[key];
+      preview[field] = (node.data as unknown as Record<string, unknown>)[key];
     if (change.action === "create" || change.fields?.[referenceField] !== undefined)
       preview[referenceField] = manualReferences(node.data, true);
     if (change.action === "create") {
@@ -223,7 +233,8 @@ function readField(node: GraphNode, field: string) {
   const record = field.startsWith("data.") ? node.data : node;
   const key = field.startsWith("data.") ? field.slice(5) : field;
   const value = (record as unknown as Record<string, unknown>)[key];
-  return field === structuredField(node) ? canonicalStructuredValue(value) : value;
+  // 按字段名判断是否结构化字段：老字段在已升级节点上也要能规范化比较
+  return structuredFieldNames.has(field) ? canonicalStructuredValue(value) : value;
 }
 
 function manualReferences(data: ReferenceData, preview = false): ManualReferences {
@@ -375,6 +386,15 @@ function applyNodeFields(node: GraphNode, fields: Record<string, unknown>): Grap
   const next: Record<string, unknown> = { ...node };
   const data: Record<string, unknown> = { ...node.data };
   for (const [field, value] of Object.entries(fields)) {
+    // 已升级到 Stage3D 的节点：旧 data.scene 是只读恢复副本，不能被协作增量改写或删除
+    if (
+      field === "data.scene" &&
+      node.type === "canvas" &&
+      node.data.kind === "director" &&
+      node.data.stage3d !== undefined
+    )
+      continue;
+    if (field === "data.stage3d" && (value === null || value === undefined)) continue;
     if (field === outputField && node.type === "canvas" && !Object.hasOwn(fields, "data.src")) {
       if (typeof value === "string") Object.assign(data, selectOutput(node.data, value));
     } else if (field === referenceField && node.type === "canvas") {

@@ -12,9 +12,15 @@ import { cn } from "@/lib/utils";
 import { useAgentSettings } from "@/store/agent-settings";
 import type { AgentAttachments } from "@/hooks/use-agent-attachments";
 import { attachmentBlockReason } from "@/utils/agent/attachments";
+import { parseMessage } from "@/utils/agent/chips";
 import type { RefNode } from "@/utils/agent/selection-refs";
 
-import { AgentEditor, type AgentEditorHandle, type NodeOption } from "./agent-editor";
+import {
+  AgentEditor,
+  type AgentEditorHandle,
+  type NodeOption,
+  type SkillChoice,
+} from "./agent-editor";
 import { AttachPopover } from "./attach-popover";
 import { AttachmentTray } from "./attachment-tray";
 import { ContextChips, type ContextRef } from "./context-chips";
@@ -135,6 +141,9 @@ export function AgentComposer({
   placeholder,
   contextRefs,
   onRemoveContextRef,
+  onOpenSkillPlaza,
+  onChooseSkill,
+  onEditorReady,
 }: {
   /** 编辑器里现在的消息文本 */
   text: string;
@@ -169,13 +178,23 @@ export function AgentComposer({
   /** 页面上下文引用（后台助手）：编辑区上方的可移除 chip；缺省没有 */
   contextRefs?: readonly ContextRef[];
   onRemoveContextRef?: (id: string) => void;
+  /** 打开技能广场（挂载后可完成特定任务）；不传则技能弹层不显示入口 */
+  onOpenSkillPlaza?: () => void;
+  /** 需要切换工作台的技能。 */
+  onChooseSkill?: SkillChoice;
+  /** 输入编辑器实例就绪（挂载技能 chip 依赖它） */
+  onEditorReady?: () => void;
 }) {
   const canAttach = features?.attachments ?? true;
   const canMention = features?.mentions ?? true;
   const canPickModel = features?.models ?? true;
   const canSkill = features?.skills ?? true;
   const handle = editorRef as { current: AgentEditorHandle | null };
-  const empty = !text.trim() && (!canAttach || attachments.items.length === 0);
+  const empty =
+    (!canAttach || attachments.items.length === 0) &&
+    parseMessage(text).every((part) =>
+      part.kind === "text" ? !part.text.trim() : part.chip.type === "skill",
+    );
   const stopMode = busy && empty;
   /** 托盘里的图片让发送不能点的原因（上传中、失败、模型不能看图）；停止不受影响 */
   const blocked = stopMode ? null : attachmentBlockReason(attachments.items, vision);
@@ -210,6 +229,8 @@ export function AgentComposer({
         onImages={canAttach ? attachments.add : undefined}
         mentions={canMention}
         skills={canSkill}
+        onChooseSkill={onChooseSkill}
+        onReady={onEditorReady}
       />
       {/* 插入工具保持图标宽度，让当前模型名有空间完整显示。 */}
       <div className="flex min-w-0 flex-nowrap items-center gap-0.5">
@@ -227,7 +248,12 @@ export function AgentComposer({
         {(canPickModel || canSkill) && (
           <div role="group" aria-label="插入工具" className="flex shrink-0 items-center gap-0.5">
             {canPickModel && <ModelPopover onPick={(chip) => handle.current?.insertChip(chip)} />}
-            {canSkill && <SkillPopover onPick={(chip) => handle.current?.insertChip(chip)} />}
+            {canSkill && (
+              <SkillPopover
+                onPick={(chip) => handle.current?.insertChip(chip)}
+                onOpenPlaza={onOpenSkillPlaza}
+              />
+            )}
           </div>
         )}
         <span className="min-w-1 flex-1" />

@@ -37,6 +37,12 @@ func TestAdmin_KnowsCanvasWorkHappensOnCanvas(t *testing.T) {
 	}
 }
 
+func TestAdminI2VLimit(t *testing.T) {
+	if !strings.Contains(prompts.Admin([]byte(`{}`)), "max_i2v") {
+		t.Fatal("后台助手需说明图生视频的图片上限")
+	}
+}
+
 func TestAdmin_PrepareRequestLimitMatchesHost(t *testing.T) {
 	got := prompts.Admin([]byte(`{}`))
 	want := fmt.Sprintf("buildPrepareRequests 一次最多返回 %d 个请求描述", pluginproto.MaxPrepareRequests)
@@ -54,5 +60,23 @@ func TestAdmin_ManagementScope(t *testing.T) {
 	}
 	if strings.Contains(got, "不操作用户、支付或存储") {
 		t.Fatal("残留旧能力限制")
+	}
+}
+
+func TestReferenceDurationAdmin(t *testing.T) {
+	text := prompts.Admin([]byte(`{}`))
+	for _, term := range []string{"max_total_seconds", "分别累计", "未知时长"} {
+		if !strings.Contains(text, term) {
+			t.Errorf("后台助手需说明参考时长规则 %s", term)
+		}
+	}
+}
+
+func TestAdmin_PluginTakeoverIsOperatorOnly(t *testing.T) {
+	got := prompts.Admin([]byte(`{}`))
+	for _, v := range []string{"同名上传插件", "运维确认", "归档", "未结束任务"} {
+		if !strings.Contains(got, v) {
+			t.Fatalf("后台应说明接管边界 %q", v)
+		}
 	}
 }

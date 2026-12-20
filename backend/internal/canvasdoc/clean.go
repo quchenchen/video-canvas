@@ -8,6 +8,8 @@ import "fmt"
 var foreignKeys = map[string]bool{
 	"assetId": true, "src": true, "taskId": true, "pendingTaskIds": true, "voiceTaskId": true,
 	"errorTaskRef": true, "characterId": true, "activeOutputId": true, "labelCache": true,
+	// Stage3D 的其余素材 ID 字段在导出时换成 *Hash，导入/共享文件里出现原字段即非法
+	"glbAssetId": true, "backdropAssetId": true, "lastCaptureAssetId": true,
 }
 
 // CheckDocumentClean 扫描导入文档的节点和连线（任意层级，包括 data.params、data.scene 这类自由区域），

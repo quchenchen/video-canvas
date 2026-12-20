@@ -55,6 +55,11 @@ func (p *platformStub) CheckAttachments(context.Context, uint64, []string) ([]ag
 	return nil, nil
 }
 
+func (p *platformStub) CheckPersonalMessage(context.Context, uint64, string, []string) error {
+	p.calls++
+	return nil
+}
+
 func (p *platformStub) CheckMessage(context.Context, uint64, uint64, string, []string) ([]string, error) {
 	p.calls++
 	return nil, nil

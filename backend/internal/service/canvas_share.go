@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -105,6 +106,8 @@ func canvasShareError(err error) error {
 		return errcode.ErrCanvasDeliveryBusy
 	case errors.Is(err, provider.ErrAssetNotFound), errors.Is(err, ErrAssetUnreadable), errors.Is(err, ErrAssetNotFoundByHash):
 		return errcode.ErrAssetNotFound.WithText("errors.canvas.missingMedia", "画布引用的素材缺失或不可读取", nil)
+	case errors.Is(err, canvasdoc.ErrStage3DTransfer):
+		return stageTransferError()
 	case errors.Is(err, canvasdoc.ErrInvalid):
 		return errcode.ErrCanvasPayload.WithText("errors.canvas.undeliverableMedia", "画布中有无法独立交付的内容，请检查素材引用", nil)
 	default:
@@ -203,12 +206,17 @@ func canvasSharedViewWith(row *model.CanvasProject, project func([]byte, func(st
 	if err != nil {
 		return nil, canvasShareError(err)
 	}
+	assetURLs := make(map[string]string, len(graph.assets))
 	for asset, ref := range graph.assets {
 		ref.asset = &model.Asset{ID: asset}
 		ref.url = "/api/v1/canvas-media/" + idcodec.Encode(row.ID) + "/" + idcodec.Encode(asset)
+		assetURLs[strconv.FormatUint(asset, 10)] = ref.url
 	}
 	view := row.View()
 	view.PayloadJSON, err = graph.payload(raw)
+	if err == nil {
+		view.PayloadJSON, err = canvasdoc.AttachStage3DAssetURLs(view.PayloadJSON, assetURLs)
+	}
 	return view, err
 }
 

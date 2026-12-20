@@ -1,6 +1,6 @@
 import type { Capabilities, ModelInfo, ParamField } from "@/api/model/type";
 import { ratioParam } from "@/utils/canvas/node-frame";
-import { matchOption, PROMPT_FORMATS } from "@/utils/tasks/capabilities";
+import { matchOption, PROMPT_FORMATS, refMax } from "@/utils/tasks/capabilities";
 
 /** 短剧分镜单段时长的合法范围与缺省（契约 §10 的 max_seconds） */
 export const STORYBOARD_SECONDS = { min: 4, max: 60, fallback: 15 } as const;
@@ -73,7 +73,12 @@ export function modelSummary(info: ModelInfo): string {
   const parts: string[] = [];
   const format = PROMPT_FORMATS.find((item) => item.value && item.value === caps.prompt_format);
   if (format) parts.push(format.label);
-  if (caps.refs?.image?.on) parts.push(`参考图 ≤${caps.refs.image.max}`);
+  if (caps.refs?.image?.on) {
+    const max = refMax(caps, "image");
+    const i2v = caps.ops?.includes("i2v") ? refMax(caps, "image", "i2v") : max;
+    if (i2v < max && caps.ops?.includes("omni")) parts.push(`图生 ≤${i2v} · 全能参考 ≤${max}`);
+    else parts.push(`参考图 ≤${i2v}`);
+  }
   if (caps.refs?.audio?.on) parts.push("参考音频");
   const max = modelMaxSeconds(caps);
   if (max !== null) parts.push(`≤${max}s`);

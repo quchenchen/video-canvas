@@ -21,7 +21,7 @@
   },
   {
     "name": "canvas_apply_ops",
-    "description": "对画布做一批编辑，一次最多 30 项，整批要么全部生效要么都不生效（失败时会列出每一项的问题）。可以新建节点和组、改标题提示词模型参数、连线、移动、增减组成员。修改已有节点的内容或参数前，须先调用 canvas_get_state 读取其详情（传 nodeIds 或 groupId）；本轮自建节点可直接修改。修改组名或颜色须用 nodeIds 读取组本身。产物字段（图片、视频地址）不能写；已有产物的重做请新建节点。连线规则：文本→全部（含分镜表）；分镜表→图片/视频（线只表示来源，下游不读它的内容）；图片和角色卡→图片/视频/音频；视频→视频；音频→视频。人物用角色卡（kind 为 character）：create_node 时写 character（至少 name），prompt 写主图（三视图）的提示词；改人物设定用 update_node 写 character，只改给了的字段。提示词里要用已连线的素材时写 @[素材名](节点id)（节点id 必须是真实 id，且该节点已连线到本节点），提交生成时会展开成素材编号，不要手写“图1”“图2”；本批新建的节点没有真实 id，要引用就先建好再用 update_node 写提示词。视频节点要用 mode 选对生成方式（文生 / 图生 / 全能参考），方式和已连的参考素材对不上时，结果里的 warnings 会提醒，按提醒改正。用户要分镜表（一行一个镜头的表格）时建 kind 为 storyboard 的节点，从剧本文本节点连线过来，把镜头写进 storyboard；改「第 N 镜」先读分镜表详情确认镜号，再用 edits 按镜号改。",
+    "description": "对画布做一批编辑。导演台节点的舞台存档和旧场景恢复副本不能用此工具覆盖，遇到存档冲突时先重新读取画布。一次最多 30 项，整批要么全部生效要么都不生效（失败时会列出每一项的问题）。可以新建节点和组、改标题提示词模型参数、连线、移动、增减组成员。修改已有节点的内容或参数前，须先调用 canvas_get_state 读取其详情（传 nodeIds 或 groupId）；本轮自建节点可直接修改。修改组名或颜色须用 nodeIds 读取组本身。产物字段（图片、视频地址）不能写；已有产物的重做请新建节点。连线规则：文本→全部（含分镜表）；分镜表→图片/视频（线只表示来源，下游不读它的内容）；图片和角色卡→图片/视频/音频；视频→视频；音频→视频。人物用角色卡（kind 为 character）：create_node 时写 character（至少 name），prompt 写主图（三视图）的提示词；改人物设定用 update_node 写 character，只改给了的字段。提示词里要用已连线的素材时写 @[素材名](节点id)（节点id 必须是真实 id，且该节点已连线到本节点），提交生成时会展开成素材编号，不要手写“图1”“图2”；本批新建的节点没有真实 id，要引用就先建好再用 update_node 写提示词。视频节点要用 mode 选对生成方式（文生 / 图生 / 全能参考），方式和已连的参考素材对不上时，结果里的 warnings 会提醒，按提醒改正。用户要分镜表（一行一个镜头的表格）时建 kind 为 storyboard 的节点，从剧本文本节点连线过来，把镜头写进 storyboard；改「第 N 镜」先读分镜表详情确认镜号，再用 edits 按镜号改。",
     "parameters": {
       "type": "object",
       "required": [
@@ -71,7 +71,7 @@
               },
               "id": {
                 "type": "string",
-                "description": "目标节点或组的 id（update_node / set_group / move），也可以是前面操作的 tempId"
+                "description": "create_group 可指定唯一的新组 id，省略时自动生成。update_node / set_group / move 可引用已有 id 或前面操作的 tempId"
               },
               "kind": {
                 "anyOf": [
@@ -104,7 +104,7 @@
               },
               "label": {
                 "type": "string",
-                "description": "标题，最多 40 字"
+                "description": "标题（create_group / set_group 是组名），最多 40 字"
               },
               "prompt": {
                 "type": "string",
@@ -163,6 +163,14 @@
                 "type": "string",
                 "description": "组名颜色，取值同 color"
               },
+              "width": {
+                "type": "number",
+                "description": "create_group / set_group 可选的组框宽度，范围 0 到 1000000。同批增减成员时保留指定值"
+              },
+              "height": {
+                "type": "number",
+                "description": "create_group / set_group 可选的组框高度，范围 0 到 1000000。同批增减成员时保留指定值"
+              },
               "memberIds": {
                 "type": "array",
                 "items": {
@@ -216,161 +224,161 @@
                 "description": "角色卡（kind 为 character）的人物数据：create_node 必填，update_node 只改给了的字段"
               },
               "storyboard": {
-                  "type": "object",
-                  "properties": {
-                    "shots": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "scene": {
-                            "type": "string",
-                            "description": "画面描述：这个镜头里发生了什么，最多 1000 字；新镜头必填"
-                          },
-                          "shot": {
-                            "type": "string",
-                            "enum": [
-                              "大远景",
-                              "远景",
-                              "全景",
-                              "中景",
-                              "中近景",
-                              "近景",
-                              "特写",
-                              "大特写"
-                            ],
-                            "description": "景别；新镜头不写是中景"
-                          },
-                          "camera": {
-                            "type": "string",
-                            "enum": [
-                              "固定",
-                              "推",
-                              "拉",
-                              "摇",
-                              "移",
-                              "跟",
-                              "升",
-                              "降",
-                              "环绕",
-                              "变焦",
-                              "甩镜",
-                              "手持",
-                              "航拍"
-                            ],
-                            "description": "运镜；新镜头不写是固定"
-                          },
-                          "action": {
-                            "type": "string",
-                            "description": "动作 / 走位：角色动作、移动路线、朝向，最多 1000 字"
-                          },
-                          "dialogue": {
-                            "type": "string",
-                            "description": "对白，旁白写成「OS：……」，最多 1000 字"
-                          },
-                          "duration": {
-                            "type": "number",
-                            "description": "时长（秒），1–60，最多 1 位小数，越界会被修正；新镜头不写是 3"
-                          }
+                "type": "object",
+                "properties": {
+                  "shots": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "scene": {
+                          "type": "string",
+                          "description": "画面描述：这个镜头里发生了什么，最多 1000 字；新镜头必填"
                         },
-                        "additionalProperties": false
+                        "shot": {
+                          "type": "string",
+                          "enum": [
+                            "大远景",
+                            "远景",
+                            "全景",
+                            "中景",
+                            "中近景",
+                            "近景",
+                            "特写",
+                            "大特写"
+                          ],
+                          "description": "景别；新镜头不写是中景"
+                        },
+                        "camera": {
+                          "type": "string",
+                          "enum": [
+                            "固定",
+                            "推",
+                            "拉",
+                            "摇",
+                            "移",
+                            "跟",
+                            "升",
+                            "降",
+                            "环绕",
+                            "变焦",
+                            "甩镜",
+                            "手持",
+                            "航拍"
+                          ],
+                          "description": "运镜只填一个主运动，新镜头不写是固定。角度、速度、路径和落点按需写在 scene"
+                        },
+                        "action": {
+                          "type": "string",
+                          "description": "动作 / 走位：角色动作、移动路线、朝向，最多 1000 字"
+                        },
+                        "dialogue": {
+                          "type": "string",
+                          "description": "对白，旁白写成「OS：……」，最多 1000 字"
+                        },
+                        "duration": {
+                          "type": "number",
+                          "description": "时长（秒），1–60，最多 1 位小数，越界会被修正；新镜头不写是 3"
+                        }
                       },
-                      "description": "整表替换：按镜号顺序给出全部镜头，原有镜头全部换掉（新建分镜表、从剧本拆分镜时用）"
+                      "additionalProperties": false
                     },
-                    "edits": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "required": [
-                          "op"
-                        ],
-                        "properties": {
-                          "op": {
-                            "type": "string",
-                            "enum": [
-                              "update",
-                              "insert",
-                              "delete",
-                              "move"
-                            ],
-                            "description": "update 改第 no 镜（只改 set 里给了的字段）；insert 在第 after 镜后插入新镜头（after 为 0 插到最前）；delete 删第 no 镜；move 把第 no 镜挪到第 to 镜的位置"
-                          },
-                          "no": {
-                            "type": "integer",
-                            "description": "update / delete / move：第几镜"
-                          },
-                          "after": {
-                            "type": "integer",
-                            "description": "insert：插在第几镜后面，0 是最前面"
-                          },
-                          "to": {
-                            "type": "integer",
-                            "description": "move：挪到第几镜"
-                          },
-                          "set": {
-                            "type": "object",
-                            "properties": {
-                              "scene": {
-                                "type": "string",
-                                "description": "画面描述：这个镜头里发生了什么，最多 1000 字；新镜头必填"
-                              },
-                              "shot": {
-                                "type": "string",
-                                "enum": [
-                                  "大远景",
-                                  "远景",
-                                  "全景",
-                                  "中景",
-                                  "中近景",
-                                  "近景",
-                                  "特写",
-                                  "大特写"
-                                ],
-                                "description": "景别；新镜头不写是中景"
-                              },
-                              "camera": {
-                                "type": "string",
-                                "enum": [
-                                  "固定",
-                                  "推",
-                                  "拉",
-                                  "摇",
-                                  "移",
-                                  "跟",
-                                  "升",
-                                  "降",
-                                  "环绕",
-                                  "变焦",
-                                  "甩镜",
-                                  "手持",
-                                  "航拍"
-                                ],
-                                "description": "运镜；新镜头不写是固定"
-                              },
-                              "action": {
-                                "type": "string",
-                                "description": "动作 / 走位：角色动作、移动路线、朝向，最多 1000 字"
-                              },
-                              "dialogue": {
-                                "type": "string",
-                                "description": "对白，旁白写成「OS：……」，最多 1000 字"
-                              },
-                              "duration": {
-                                "type": "number",
-                                "description": "时长（秒），1–60，最多 1 位小数，越界会被修正；新镜头不写是 3"
-                              }
-                            },
-                            "additionalProperties": false
-                          }
-                        },
-                        "additionalProperties": false
-                      },
-                      "description": "逐行修改，按顺序执行；no / after / to 都是镜号（从 1 起），按这一步执行前的顺序算"
-                    }
+                    "description": "整表替换：按镜号顺序给出全部镜头，原有镜头全部换掉（新建分镜表、从剧本拆分镜时用）"
                   },
-                  "additionalProperties": false,
-                  "description": "分镜表（kind 为 storyboard）的镜头：create_node 可选（不写是空表），update_node 用 shots 整表替换或 edits 逐行改，两者都给时先替换再改。分镜表只能写标题、位置和这一项，不能写提示词、模型和参数"
-                }
+                  "edits": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "op"
+                      ],
+                      "properties": {
+                        "op": {
+                          "type": "string",
+                          "enum": [
+                            "update",
+                            "insert",
+                            "delete",
+                            "move"
+                          ],
+                          "description": "update 改第 no 镜（只改 set 里给了的字段）；insert 在第 after 镜后插入新镜头（after 为 0 插到最前）；delete 删第 no 镜；move 把第 no 镜挪到第 to 镜的位置"
+                        },
+                        "no": {
+                          "type": "integer",
+                          "description": "update / delete / move：第几镜"
+                        },
+                        "after": {
+                          "type": "integer",
+                          "description": "insert：插在第几镜后面，0 是最前面"
+                        },
+                        "to": {
+                          "type": "integer",
+                          "description": "move：挪到第几镜"
+                        },
+                        "set": {
+                          "type": "object",
+                          "properties": {
+                            "scene": {
+                              "type": "string",
+                              "description": "画面描述：这个镜头里发生了什么，最多 1000 字；新镜头必填"
+                            },
+                            "shot": {
+                              "type": "string",
+                              "enum": [
+                                "大远景",
+                                "远景",
+                                "全景",
+                                "中景",
+                                "中近景",
+                                "近景",
+                                "特写",
+                                "大特写"
+                              ],
+                              "description": "景别；新镜头不写是中景"
+                            },
+                            "camera": {
+                              "type": "string",
+                              "enum": [
+                                "固定",
+                                "推",
+                                "拉",
+                                "摇",
+                                "移",
+                                "跟",
+                                "升",
+                                "降",
+                                "环绕",
+                                "变焦",
+                                "甩镜",
+                                "手持",
+                                "航拍"
+                              ],
+                              "description": "运镜只填一个主运动，新镜头不写是固定。角度、速度、路径和落点按需写在 scene"
+                            },
+                            "action": {
+                              "type": "string",
+                              "description": "动作 / 走位：角色动作、移动路线、朝向，最多 1000 字"
+                            },
+                            "dialogue": {
+                              "type": "string",
+                              "description": "对白，旁白写成「OS：……」，最多 1000 字"
+                            },
+                            "duration": {
+                              "type": "number",
+                              "description": "时长（秒），1–60，最多 1 位小数，越界会被修正；新镜头不写是 3"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "description": "逐行修改，按顺序执行；no / after / to 都是镜号（从 1 起），按这一步执行前的顺序算"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "分镜表（kind 为 storyboard）的镜头：create_node 可选（不写是空表），update_node 用 shots 整表替换或 edits 逐行改，两者都给时先替换再改。分镜表只能写标题、位置和这一项，不能写提示词、模型和参数"
+              }
             },
             "additionalProperties": false
           },
@@ -381,7 +389,7 @@
   },
   {
     "name": "canvas_arrange",
-    "description": "整理布局：把一个组的成员或一组节点排成一行、一列或网格。只排列节点或组内成员，不会移动组本身；要挪组用 canvas_apply_ops 的 move。",
+    "description": "整理布局：把一个组的成员或一组节点排成一行、一列、网格，或按连线上下游自动分列（auto）。只排列节点或组内成员，不会移动组本身；要挪组用 canvas_apply_ops 的 move。",
     "parameters": {
       "type": "object",
       "required": [
@@ -412,9 +420,13 @@
             {
               "type": "string",
               "const": "grid"
+            },
+            {
+              "type": "string",
+              "const": "auto"
             }
           ],
-          "description": "row 横排 / column 竖排 / grid 网格"
+          "description": "row 横排 / column 竖排 / grid 网格 / auto 按连线上下游自动分列（源节点在左，同列从上到下）"
         }
       }
     }
@@ -606,7 +618,7 @@
   },
   {
     "name": "model_list",
-    "description": "列出已发布的生成模型（图片、视频或音频）及其能力和价格摘要：支持的生成方式、参考素材、参数和可选值。建节点前用它挑模型、写对参数。",
+    "description": "列出已发布的生成模型（图片、视频或音频）及其能力和价格摘要：支持的生成方式、参考素材、参数和可选值。建节点前用它挑模型、写对参数。若返回 ref_limits，按各类 max_total_seconds 分别核对参考视频和音频的总秒数。若有 ref_limits.image.max_i2v，图生视频按此上限使用图片，全能参考仍按 image.max。空列表只表示该类媒体当前没有可用模型，仍可先设计方案和搭建画布。",
     "parameters": {
       "type": "object",
       "required": [
@@ -669,7 +681,7 @@
   },
   {
     "name": "task_get",
-    "description": "查询一个生成任务的状态、进度、失败原因和产物。taskId 是节点数据里记录的任务 id，或批准生成后结果里的 task_id。",
+    "description": "查询一个生成任务的状态、进度、失败原因和产物。上游明确拒绝受理并提示队列已满时，任务可能回到 pending 等待空位。请沿用原任务 ID 查询，不要重复提交。taskId 是节点数据里记录的任务 id，或批准生成后结果里的 task_id。",
     "parameters": {
       "type": "object",
       "required": [
@@ -697,7 +709,7 @@
   },
   {
     "name": "skill_read",
-    "description": "读一个技能的完整方法说明；技能带资源文件时，正文末尾会列出清单，再传 file 读其中的文本文件。用户消息里的 @[名字](skill:key) 就是在指定要用的技能，key 即技能名。系统提示词里有「可用技能」目录时，做相关的事之前先读对应技能。",
+    "description": "读取技能的完整方法说明。正文末尾如有运行时能力提示，按本轮可用工具执行并说明限制。技能带资源文件时，正文末尾会列出清单，再传 file 读其中的文本文件。用户消息里的 @[名字](skill:key) 就是在指定要用的技能，key 即技能名。系统提示词里有「可用技能」目录时，做相关的事之前先读对应技能。本轮已加载的技能无需重复读取。独立对话需要搭建画布时优先引导用户通过站内入口继续。",
     "parameters": {
       "type": "object",
       "required": [

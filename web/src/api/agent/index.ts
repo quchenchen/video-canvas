@@ -49,6 +49,23 @@ export const createAgentSession = (canvasId: string, data: CreateAgentSessionReq
   service.post<AgentSessionDto>(`/canvas/${canvasId}/agent/sessions`, data);
 
 /**
+ * 读取当前用户与小镜的独立对话，按最近更新时间排序。
+ * @returns 独立对话列表
+ */
+export const listPersonalSessions = async (): Promise<AgentSessionDto[]> =>
+  (await service.get<AgentSessionDto[] | null>("/agent/personal/sessions", undefined, {
+    silent: true,
+  })) ?? [];
+
+/**
+ * 为本人创建与小镜的独立对话，作用域由服务端独立校验。
+ * @param data 会话标题及模型
+ * @returns 创建的独立对话
+ */
+export const createPersonalSession = (data: Pick<CreateAgentSessionReq, "title" | "model_key">) =>
+  service.post<AgentSessionDto>("/agent/personal/sessions", { ...data, mode: "personal" });
+
+/**
  * 列出本人的后台助手会话（mode = admin），最近更新的在前；需要 admin 或 super_admin
  * @returns 会话列表
  */

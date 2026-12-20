@@ -10,6 +10,7 @@ import {
   getAgentWatches,
   listAdminAssistantSessions,
   listAgentSessions,
+  listPersonalSessions,
   setAgentFeedback,
 } from "@/api/agent";
 import type {
@@ -51,9 +52,11 @@ export function subscribeLiveAgentEvents(listener: LiveListener): () => void {
 
 /**
  * 后台助手会话在 sessionsByCanvas 里的作用域 key：后台助手会话不绑画布，服务端给的 canvas_id 恒为 "0"，
- * 所以 upsertSession / removeSession / session.titled 对它们天然生效，不需要另一份列表
+ * 独立对话同样没有画布，但必须保持独立的列表和标题事件路由。
  */
 export const ADMIN_SESSION_SCOPE = "0";
+/** 独立对话专用的本地作用域，不会和十六进制画布编号重合。 */
+export const PERSONAL_SESSION_SCOPE = "personal";
 
 /** 一页回放最多拉多少页，防止服务端异常时死循环 */
 const MAX_REPLAY_PAGES = 50;
@@ -67,6 +70,8 @@ type AgentStore = {
   loadSessions: (canvasId: string) => Promise<AgentSessionDto[]>;
   /** 加载本人的后台助手会话（存在 ADMIN_SESSION_SCOPE 下） */
   loadAdminSessions: () => Promise<AgentSessionDto[]>;
+  /** 加载本人与小镜的独立对话。 */
+  loadPersonalSessions: () => Promise<AgentSessionDto[]>;
   /** 把会话放进列表（新建、改名后） */
   upsertSession: (session: AgentSessionDto) => void;
   /** 从列表里去掉会话（删除后） */
@@ -117,12 +122,19 @@ export const useAgentStore = create<AgentStore>((set, get) => ({
     return list;
   },
 
+  loadPersonalSessions: async () => {
+    const list = (await listPersonalSessions()).filter((session) => session.mode === "personal");
+    set((s) => ({ sessionsByCanvas: { ...s.sessionsByCanvas, [PERSONAL_SESSION_SCOPE]: list } }));
+    return list;
+  },
+
   upsertSession: (session) =>
     set((s) => {
-      const list = s.sessionsByCanvas[session.canvas_id] ?? [];
+      const scope = session.mode === "personal" ? PERSONAL_SESSION_SCOPE : session.canvas_id;
+      const list = s.sessionsByCanvas[scope] ?? [];
       const rest = list.filter((x) => x.id !== session.id);
       return {
-        sessionsByCanvas: { ...s.sessionsByCanvas, [session.canvas_id]: [session, ...rest] },
+        sessionsByCanvas: { ...s.sessionsByCanvas, [scope]: [session, ...rest] },
       };
     }),
 
@@ -142,10 +154,14 @@ export const useAgentStore = create<AgentStore>((set, get) => ({
     // 会话标题变了（开始运行时的草稿、首轮结束后模型命名的结果）：改会话列表里的标题，不属于会话的事件流
     if (event.type === "session.titled") {
       const title = typeof event.data?.title === "string" ? event.data.title.trim() : "";
-      /** 后台助手会话不绑画布：Go 推送和回放里零画布编成 null，归到后台作用域 */
-      const scope = event.canvas_id || ADMIN_SESSION_SCOPE;
       if (title)
         set((s) => {
+          // 两类独立会话都没有画布编号，按用户已加载的会话归属更新。
+          const scope = s.sessionsByCanvas[PERSONAL_SESSION_SCOPE]?.some(
+            (item) => item.id === event.session_id,
+          )
+            ? PERSONAL_SESSION_SCOPE
+            : event.canvas_id || ADMIN_SESSION_SCOPE;
           const list = s.sessionsByCanvas[scope];
           if (!list?.some((x) => x.id === event.session_id)) return s;
           return {

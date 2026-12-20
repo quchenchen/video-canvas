@@ -1,12 +1,15 @@
 import i18n from "i18next";
 
 import type {
+  CameraKey,
   CameraPose,
+  CharacterKey,
   DirectorCamera,
   DirectorCharacter,
   DirectorProp,
   DirectorScene,
   FigureModel,
+  KeyEase,
   PoseId,
   PropShape,
 } from "@/types";
@@ -179,6 +182,7 @@ export function addCharacter(
   scene: DirectorScene,
   newId: NewId,
   model: FigureModel = "male",
+  pose: PoseId = "stand",
 ): { scene: DirectorScene; id: string } {
   assertCanAdd(scene, "character");
   const names = scene.characters.map((c) => c.name);
@@ -193,7 +197,7 @@ export function addCharacter(
     name: characterName(letter ?? n + 1),
     color: CHARACTER_COLORS.find((c) => !used.includes(c)) ?? CHARACTER_COLORS[0],
     model,
-    pose: "stand",
+    pose,
     scale: 1,
     x: (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 1.2,
     z: 0,
@@ -331,26 +335,129 @@ export function sceneSizeError(scene: DirectorScene): string | null {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const hasIds = (value: unknown) =>
-  Array.isArray(value) && value.every((item) => isRecord(item) && typeof item.id === "string");
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+const keyEase = (value: unknown): KeyEase => (value === "linear" ? "linear" : "smooth");
+
+/** 人物关键帧必须带非负时间和完整的站位/朝向；坏帧剔除并按时间排好。 */
+export function normalizeCharacterKeys(value: unknown): CharacterKey[] {
+  if (!Array.isArray(value)) return [];
+  const keys: CharacterKey[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    if (
+      !isFiniteNumber(item.t) ||
+      item.t < 0 ||
+      !isFiniteNumber(item.x) ||
+      !isFiniteNumber(item.z) ||
+      !isFiniteNumber(item.yaw)
+    ) {
+      continue;
+    }
+    keys.push({ ...(item as unknown as CharacterKey), ease: keyEase(item.ease) });
+  }
+  return keys.sort((a, b) => a.t - b.t);
+}
+
+/** 机位关键帧必须带非负时间和完整的站位/视角；坏帧剔除并按时间排好。 */
+export function normalizeCameraKeys(value: unknown): CameraKey[] {
+  if (!Array.isArray(value)) return [];
+  const keys: CameraKey[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    if (
+      !isFiniteNumber(item.t) ||
+      item.t < 0 ||
+      !isFiniteNumber(item.x) ||
+      !isFiniteNumber(item.y) ||
+      !isFiniteNumber(item.z) ||
+      !isFiniteNumber(item.yaw) ||
+      !isFiniteNumber(item.pitch) ||
+      !isFiniteNumber(item.fov)
+    ) {
+      continue;
+    }
+    keys.push({ ...(item as unknown as CameraKey), ease: keyEase(item.ease) });
+  }
+  return keys.sort((a, b) => a.t - b.t);
+}
+
+function hasCharacterShape(item: unknown): boolean {
+  return (
+    isRecord(item) &&
+    typeof item.id === "string" &&
+    isFiniteNumber(item.x) &&
+    isFiniteNumber(item.z) &&
+    isFiniteNumber(item.yaw) &&
+    isFiniteNumber(item.scale)
+  );
+}
+
+function hasPropShape(item: unknown): boolean {
+  return (
+    isRecord(item) &&
+    typeof item.id === "string" &&
+    isFiniteNumber(item.x) &&
+    isFiniteNumber(item.z) &&
+    isFiniteNumber(item.yaw) &&
+    isFiniteNumber(item.w) &&
+    isFiniteNumber(item.h) &&
+    isFiniteNumber(item.d)
+  );
+}
+
+function hasCameraShape(item: unknown): boolean {
+  return (
+    isRecord(item) &&
+    typeof item.id === "string" &&
+    isFiniteNumber(item.x) &&
+    isFiniteNumber(item.y) &&
+    isFiniteNumber(item.z) &&
+    isFiniteNumber(item.yaw) &&
+    isFiniteNumber(item.pitch) &&
+    isFiniteNumber(item.fov)
+  );
+}
 
 /**
  * 读档时校验场景：结构不对返回 undefined（节点按没有场景处理），
- * 时长夹到合法范围、关键帧按时间排好，其余字段原样保留。
+ * 时长夹到合法范围、关键帧按时间排好并剔除坏帧，校验机位引用，其余字段原样保留。
  */
 export function normalizeScene(raw: unknown): DirectorScene | undefined {
-  if (!isRecord(raw) || raw.version !== 1 || typeof raw.duration !== "number") return undefined;
-  if (!hasIds(raw.characters) || !hasIds(raw.props) || !hasIds(raw.cameras)) return undefined;
+  if (!isRecord(raw) || raw.version !== 1 || !isFiniteNumber(raw.duration)) return undefined;
+  if (
+    !Array.isArray(raw.characters) ||
+    !Array.isArray(raw.props) ||
+    !Array.isArray(raw.cameras) ||
+    !raw.characters.every(hasCharacterShape) ||
+    !raw.props.every(hasPropShape) ||
+    !raw.cameras.every(hasCameraShape)
+  ) {
+    return undefined;
+  }
   const scene = structuredClone(raw) as unknown as DirectorScene;
-  const sorted = <K extends { t: number }>(keys: unknown) =>
-    (Array.isArray(keys) ? (keys as K[]) : []).slice().sort((a, b) => a.t - b.t);
   scene.duration = clampDuration(scene.duration);
-  scene.characters.forEach((c) => {
-    c.keys = sorted(c.keys);
+  const characterIds = new Set(scene.characters.map((character) => character.id));
+  scene.characters.forEach((character) => {
+    character.keys = normalizeCharacterKeys(character.keys);
     // 旧场景没有 model，或读到不认识的值：按男性
-    if (c.model !== "male" && c.model !== "female") c.model = "male";
+    if (character.model !== "male" && character.model !== "female") character.model = "male";
   });
-  scene.cameras.forEach((c) => (c.keys = sorted(c.keys)));
-  if (typeof scene.activeCameraId !== "string") scene.activeCameraId = scene.cameras[0]?.id ?? "";
+  scene.cameras.forEach((camera) => {
+    camera.keys = normalizeCameraKeys(camera.keys);
+    if (
+      camera.lookAt !== undefined &&
+      (typeof camera.lookAt !== "string" || !characterIds.has(camera.lookAt))
+    ) {
+      delete camera.lookAt;
+    }
+  });
+  if (
+    typeof scene.activeCameraId !== "string" ||
+    !scene.cameras.some((camera) => camera.id === scene.activeCameraId)
+  ) {
+    scene.activeCameraId = scene.cameras[0]?.id ?? "";
+  }
   return scene;
 }

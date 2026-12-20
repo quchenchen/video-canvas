@@ -523,6 +523,22 @@ export class AgentStore {
     return runOf(row);
   }
 
+  /** 仅平台确认过的技能名和版本号，重启后仍能固定同一版。正文不落库，也不从前端接收版本。 */
+  skillVersions(runId: string): Record<string, string> {
+    const row = this.#get("SELECT skill_versions FROM agent_runs WHERE id = ?", dec(runId));
+    if (!row) throw new NotFoundError("运行");
+    return JSON.parse(String(row.skill_versions));
+  }
+
+  saveSkillVersions(runId: string, versions: Record<string, string>): void {
+    const changed = this.#run(
+      "UPDATE agent_runs SET skill_versions = ? WHERE id = ?",
+      JSON.stringify(versions),
+      dec(runId),
+    );
+    if (!changed) throw new NotFoundError("运行");
+  }
+
   /** 按 id 读运行，不看用户（Go 的后台只读用；面向用户的读取用 getRun） */
   getRunById(runId: string): Run {
     const row = this.#get("SELECT * FROM agent_runs WHERE id = ?", dec(runId));
@@ -569,11 +585,12 @@ export class AgentStore {
   }
 
   /** 某画布上占着位置的活跃运行，没有返回 undefined */
-  activeRun(canvasId: string, userId = "0"): Run | undefined {
+  activeRun(canvasId: string, userId = "0", mode = "admin"): Run | undefined {
     const row = this.#get(
-      "SELECT * FROM agent_runs WHERE canvas_id = ? AND (canvas_id > 0 OR user_id = ?) AND status IN ('queued','running','waiting_approval','waiting_input')",
+      "SELECT * FROM agent_runs WHERE canvas_id = ? AND (canvas_id > 0 OR (user_id = ? AND mode = ?)) AND status IN ('queued','running','waiting_approval','waiting_input')",
       dec(canvasId),
       dec(userId),
+      mode,
     );
     return row ? runOf(row) : undefined;
   }

@@ -107,6 +107,11 @@ func (f *fakePlatform) CheckAttachments(_ context.Context, userID uint64, ids []
 	return f.attachments, nil
 }
 
+func (f *fakePlatform) CheckPersonalMessage(_ context.Context, userID uint64, msg string, sel []string) error {
+	f.checkedUser, f.checkedMsg, f.checkedSel = userID, msg, sel
+	return f.err
+}
+
 func (f *fakePlatform) CheckMessage(_ context.Context, userID, canvasID uint64, msg string, sel []string) ([]string, error) {
 	f.checkedUser, f.checkedCanvas, f.checkedMsg, f.checkedSel = userID, canvasID, msg, sel
 	if f.err != nil {
@@ -928,5 +933,44 @@ func TestPlatformHandler_ChatCompletions_AttachesAgentRunForLogs(t *testing.T) {
 	}
 	if api.logPurpose != "agent."+agentsvc.ModelPurposeSummary {
 		t.Errorf("应声明调用用途：%q", api.logPurpose)
+	}
+}
+
+func TestPersonalCheckMessage(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"user_id":"1","mode":"personal","canvas_id":"0","message":"@[选角](skill:character-casting-turnaround)"}`, 200},
+		{`{"user_id":"1","mode":"personal","canvas_id":"7","message":"a"}`, 400},
+		{`{"user_id":"1","canvas_id":"0","message":"a"}`, 400},
+		{`{"user_id":"1","mode":"personal","message":"a"}`, 400},
+	} {
+		api := &fakePlatform{}
+		w := platformCall(newPlatformRouter(api), http.MethodPost, "/internal/platform/v1/messages/check", tc.body, nil)
+		if w.Code != tc.want || (tc.want == 200 && (api.checkedUser != 1 || api.checkedCanvas != 0 || !strings.Contains(w.Body.String(), `"selection":[]`))) {
+			t.Errorf("请求 %s 返回 %d %s", tc.body, w.Code, w.Body)
+		}
+	}
+	api := &fakePlatform{err: errcode.ErrInvalidParams.WithMsg("独立对话无法读取节点")}
+	w := platformCall(newPlatformRouter(api), http.MethodPost, "/internal/platform/v1/messages/check", `{"user_id":"1","canvas_id":"0","mode":"personal","message":"@[a](node:1)"}`, nil)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "独立对话") {
+		t.Errorf("未返回业务提示 %d %s", w.Code, w.Body)
+	}
+}
+
+func TestPrepareInterjection_UsesServerSkillVersions(t *testing.T) {
+	api := &fakePlatform{setup: &agentsvc.RunSetup{SkillContext: "正文", SkillVersions: map[string]string{"demo": "1152921504606846988"}}}
+	w := platformCall(newPlatformRouter(api), http.MethodPost, "/internal/platform/v1/runs/prepare", `{"message":"@[技能](skill:demo)","interjection":true,"skill_versions":{"demo":"1152921504606846988"}}`, map[string]string{"X-Agent-Context": ctxHeader(goodCtx)})
+	if w.Code != 200 || !api.prepReq.Interjection || api.prepReq.SkillVersions["demo"] != "1152921504606846988" || !strings.Contains(w.Body.String(), `"skill_context":"正文"`) || !strings.Contains(w.Body.String(), `"skill_versions":{"demo":"1152921504606846988"}`) {
+		t.Errorf("缺少插话的技能正文或版本: %+v %s", api.prepReq, w.Body)
+	}
+}
+
+func TestPlatformHandler_RejectsExternalBypass(t *testing.T) {
+	api := &fakePlatform{setup: &agentsvc.RunSetup{}}
+	w := platformCall(newPlatformRouter(api), http.MethodPost, "/internal/platform/v1/runs/prepare", `{"message":"x"}`, map[string]string{"X-Agent-Context": ctxHeader(`{"run_id":"1","user_id":"1","session_id":"2","canvas_id":"0","no_canvas":true}`)})
+	if w.Code != 400 || api.prepReq.Message != "" {
+		t.Fatalf("平台会话禁止沿用外部 MCP 的无画布声明 %d %s", w.Code, w.Body)
 	}
 }

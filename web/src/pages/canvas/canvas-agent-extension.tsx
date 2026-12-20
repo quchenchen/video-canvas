@@ -13,7 +13,8 @@ import { cornerLayout } from "@/utils/pet/assets-status";
 import { watchTitlePrefix } from "@/utils/agent/watch";
 import { canvasPageTitle } from "@/utils/page-title";
 
-import { AgentDock, useAgentHost } from "./agent-host";
+import { AgentDock } from "./agent-host";
+import { useAgentHost } from "./agent-host-context";
 import { AgentLauncher } from "./chrome/agent-launcher";
 import { PetLayer } from "./pet/pet-layer";
 

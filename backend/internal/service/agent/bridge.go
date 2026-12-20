@@ -94,8 +94,13 @@ type bridgeSession struct {
 	runID, userID, sessionID, canvasID uint64
 	modelKey, mode                     string
 	selection                          []string
-	skillPins                          map[string]uint64 // 技能名 → 这次运行已固定的版本 id；只在内存里
-	webCalls                           atomic.Int32      // 这个运行里联网工具已调用的次数（搜索和抓取共用上限）
+	*sharedRunState
+}
+
+// sharedRunState 仅共享同一运行中的计数和版本，单次请求的权限与模式不能被其他并发请求改写。
+type sharedRunState struct {
+	skillPins map[string]uint64 // 技能名 → 这次运行已固定的版本 id；只在内存里
+	webCalls  atomic.Int32      // 这个运行里联网工具已调用的次数（搜索和抓取共用上限）
 }
 
 // AgentBridge 是 Agent 服务调用 Go 平台能力的实现（平台 API，见 platform*.go）：模型代理和计费、画布读写、

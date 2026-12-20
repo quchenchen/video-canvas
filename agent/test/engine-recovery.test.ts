@@ -427,3 +427,28 @@ test("重启前交给 Pi 的插话：重启后续跑时靠插话 id 找回提交
       assert.equal(f.store.getRun("1", run.id).status, "succeeded");
     },
   ));
+
+test("显式技能在进程重启后按当前运行重新预读，不从 Pi 持久化记录复用正文", () =>
+  withFiles(
+    {
+      turns: [{ tools: [{ id: "state", name: "canvas_get_state" }] }, { text: "接上了" }],
+      tools: { canvas_get_state: hangFirst() },
+      setup: { skill_versions: { casting: "982233720368547758" } },
+      skillContext: (message) => (message.includes("(skill:casting)") ? "恢复正文标记" : ""),
+    },
+    async (f) => {
+      const { child, runId } = await f.spawnChild("start", "@[定妆](skill:casting) 整理选角");
+      await until(() => toolCalls(f).length === 1);
+      await kill(child);
+      const engine = await f.openEngine({ resumeWindowMs: 60_000 });
+      await engine.idle();
+      assert.equal(f.store.getRun("1", runId).status, "succeeded");
+      assert.equal(f.go.modelRequests.length, 2);
+      for (const req of f.go.modelRequests)
+        assert.equal(JSON.stringify(req.body.messages).match(/恢复正文标记/g)?.length, 1);
+      const reloaded = f.go.seen.find(
+        (s) => s.path.endsWith("/runs/prepare") && s.body.interjection,
+      );
+      assert.deepEqual(reloaded?.body.skill_versions, { casting: "982233720368547758" });
+    },
+  ));

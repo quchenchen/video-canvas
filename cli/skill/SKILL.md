@@ -32,6 +32,8 @@ agent_created: true
 
 ```bash
 vc --version          # 需要 Node 22.18+；没有这个命令就先装（见下）
+vc status --json      # 先核对站点、登录状态和可用积分
+vc doctor --json      # 排查连接或本机依赖时查看 data.ok 和 data.items
 vc whoami             # 令牌是否有效，失效会立刻报错
 vc credits            # 余额 / 冻结 / 可用：花钱之前先看
 ```
@@ -63,6 +65,8 @@ vc canvas get <画布编号>                 # 详情：标题、版本、节点
 vc canvas graph <画布编号> -o /tmp/graph.json   # 只要 nodes/edges：这是可以写回的形态
 ```
 
+在确定目标画布和模型后，可先用 `vc skill check <画布编号> --model <模型key> --json`。只按实际检查的权限行动。查看者不能回填，编辑者的生成授权与成片权限分开判断。临时任务不回填，改用临时任务前先确认用户意图。预检通过也不代表已获扣费授权。
+
 **新建与导入要人确认**：`canvas create`、`canvas import` 会在账号下新增画布，而 CLI 不能删画布。
 命令会先打印要建什么，再等终端输入 `yes`；`--json` 与非交互终端一律拒绝（退出码 2），取消是退出码 4。
 **不要伪造 pty 去骗过确认，也不要把这两条写进无人值守脚本**——那等于替用户做不可逆的事。
@@ -74,6 +78,8 @@ vc canvas graph <画布编号> -o /tmp/graph.json   # 只要 nodes/edges：这�
 
 活跃协作画布先用 `vc canvas status <画布编号>` 核对角色、代数和版本。用 `canvas watch --jsonl` 跟进队友修改，恢复游标时同时提供 `--since` 和 `--epoch`。用 `canvas presence` 查看在线队友，收到跟随请求时用 `canvas watch --follow <用户名或成员ID>`。协作画布用 `canvas plan` 与 `canvas apply` 写入差异。遇到未知结果先用 `canvas op status` 查询，再按需 `canvas resume`。
 
+协作画布按连线分列时，使用 `vc canvas node arrange <画布> <节点...> --mode auto --epoch N --revision N`，只传需要整理的普通节点，不传组框。
+
 协作生成须给出团队本次授权的 `--max-credits`。多个请求共用额度时同时使用 `--budget-key` 和 `--budget-credits`，恢复时保留原参数、上限和 `--idempotency-key`。高影响共享操作和撤销由用户在终端确认。命令组合和受限自动化凭据见 [CLI 参考](references/commands.md#实时协作)。
 
 ## 三、素材：唯一花钱、也唯一产出东西的一步
@@ -83,11 +89,13 @@ vc canvas graph <画布编号> -o /tmp/graph.json   # 只要 nodes/edges：这�
 
 ```bash
 vc model list --kind image|video|audio|text   # key 才是要填的东西
-vc model show <模型key>                        # 生成方式、参数名/可选值/范围、参考素材上限、计价
+vc model show <模型key>                        # 生成方式、参数名/可选值/范围、参考素材上限（含图生视频单独上限）、计价
 vc credits                                     # 余额 / 冻结 / 可用
 ```
 
 用户提到的模型不在清单里，就如实说「当前站点没有这个模型」，并给出 `model list` 里的候选。
+
+检查画幅、时长、音轨时用 `vc canvas media inspect <画布> <节点> --json`，先对照返回的 `assetId`。已知素材编号可直接用 `--asset ID`。封面不算视频流，探测结果不能保证完整解码。
 
 **本地文件先上传再引用**：`generate` 的 `--ref-*` 只认纯数字素材 id，不认本地路径。手里有图片 / 视频 / 音频文件时先传：
 
@@ -128,6 +136,8 @@ vc generate video --model MODEL --ref-image 123 --require-filed-image 123 --prom
 
 `--require-filed-image` 可重复填写，素材 ID 必须出现在这次实际使用的图片中。所选渠道备案可用后才能严格生成。未指定生成方式时，严格生成默认使用全能参考 `omni`，锁帧请求使用 `i2v`。
 
+模型声明 `max_total_seconds` 时，分别核对参考视频和音频的总时长。未知时长不能当作已经验证通过。
+
 **首帧 / 尾帧用专用参数**：只给 `--ref-image` 时走的是「参考生成」——图片影响风格与内容，但不锁首帧。
 要锁帧用 `--first-frame` / `--last-frame`（内部就是 keyframe 模式，第一张为首帧、第二张为尾帧）：
 
@@ -166,7 +176,15 @@ vc generate video --model <模型> --prompt "..." --canvas <画布> --node <节�
 
 ## 四、画布：决定片子长什么样
 
-素材回到节点上之后，这一步改内容、调位置、增删片段。两条路：
+素材回到节点上之后，这一步改内容、调位置、增删片段。可按改动范围选择命令。
+
+要一次搭建多个节点、连线或分组，先用 `vc canvas workflow build <画布编号> --input workflow.json --dry-run --json` 核对布局和批次上限。节点、连线与分组合计最多 30 项，个人画布省略组框尺寸，角色卡须填 `character.name`。文件格式见命令参考。用户确认后由本人在终端去掉 `--dry-run --json` 重新核对并输入 `yes`。记录返回的 key 与节点 ID 对应关系。搭建画布不代表授权生成。
+
+个人画布用 `vc canvas node duplicate <画布> <节点> [--at x,y]` 复制文本、图片、视频或音频节点。保留当前提示词、手写文本、有效参考和入边，排除任务、生成结果和出边。省略坐标时在原节点右侧寻找空位。核对位置及入边后在终端确认，不提交生成。协作画布仍须提供 `--epoch` 和 `--revision`。
+
+个人画布用 `node move` 移动或更换所属分组，`--group none` 移出分组。用 `node arrange` 排列 2 到 30 个普通节点。用 `canvas group add <画布编号> --label 名称` 创建分组，服务端自动分配编号。用 `canvas group set <画布编号> <分组编号>` 配合 `--label` 或 `--at` 改名或移动。组框随成员自动调整，解组请在网页中操作。操作前须在终端确认。协作写入仍须指定 `--epoch` 和 `--revision`。
+
+个人画布用 `vc canvas node refs <画布> <节点> --json` 分别查看连线来源与手动参考。提供 `--input 文件` 会整体替换手动参考，未列出的类型会清空，`{}` 清空全部。不会断开连线。先核对变更，再在终端确认。协作写入仍须提供 `--epoch` 和 `--revision`。
 
 要改一两个节点，用节点级编辑（只提交差异，服务端用与 Agent 相同的图语义执行）：
 
@@ -176,8 +194,10 @@ vc canvas node set <画布编号> <节点id> --label "新标题"
 vc canvas node rm <画布编号> <节点id>          # 连带清理连线、分镜挂接、成片顺序
 ```
 
-同样**必须由人在终端确认**，没有 `--yes`、不能与 `--json` 同用。能建的种类只有 `script` / `image` /
-`video` / `audio`；角色卡、分镜表、成片、导演台要填内嵌结构，回网页建。
+协作画布的 `canvas node add` 省略 `--at` 时，新节点放在顶层内容右侧，和已有组框或节点相隔 120。空画布从原点开始。需要精确落位时传 `--at x,y`。个人画布仍由服务端安排。
+
+同样**必须由人在终端确认**，没有 `--yes`、不能与 `--json` 同用。单个 `node add` 支持 `script` / `image` /
+`video` / `audio`；角色卡和空白分镜表可用 `workflow build` 创建。
 
 要整图重排（批量换模型、程序化布局），走 `graph` → 本地改 → `save`。**`--revision` 必填**，
 它就是 `canvas graph` 输出里的版本——「我这份图取自哪一版」：

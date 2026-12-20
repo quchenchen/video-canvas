@@ -545,3 +545,124 @@ func TestBuild_RejectsUnregisteredAssetField(t *testing.T) {
 		t.Fatal("残留 assetId 时应当返回错误")
 	}
 }
+
+func TestBuild_Stage3DThumbRewrittenAndRestored(t *testing.T) {
+	h1 := strings.Repeat("a", 64)
+	h2 := strings.Repeat("b", 64)
+	payload := []byte(`{"nodes":[{"id":"d1","type":"canvas","position":{"x":0,"y":0},"data":{"kind":"director","label":"导演台","scene":{"version":1,"duration":5,"activeCameraId":"cam","characters":[],"props":[],"cameras":[],"thumb":{"assetId":"9001","url":"/files/u/thumb.png"}},"stage3d":{"version":1,"duration":5,"activeCameraId":"cam","actors":[],"cameras":[],"props":[],"presetId":"p1","thumb":{"assetId":"9002","url":"/files/u/stage.png"}}}}],"edges":[]}`)
+	assets := map[string]canvasdoc.AssetEntry{
+		"9001": {Hash: h1, Info: canvasdoc.AssetInfo{Kind: "image"}},
+		"9002": {Hash: h2, Info: canvasdoc.AssetInfo{Kind: "image"}},
+	}
+	refs, err := canvasdoc.CollectRefs(payload)
+	if err != nil {
+		t.Fatalf("CollectRefs 返回错误: %v", err)
+	}
+	if !reflect.DeepEqual(refs.AssetIDs, []string{"9001", "9002"}) {
+		t.Errorf("AssetIDs = %v，期望两个缩略图素材", refs.AssetIDs)
+	}
+	doc, report, err := canvasdoc.Build(canvasdoc.ExportInput{
+		Title:      "导演台",
+		Payload:    payload,
+		Assets:     assets,
+		AppVersion: "0.9.0",
+		Now:        time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build 返回错误: %v", err)
+	}
+	if report.SkippedAssets != 0 {
+		t.Errorf("SkippedAssets = %d，期望 0", report.SkippedAssets)
+	}
+	if err := doc.Validate(canvasdoc.DefaultLimits()); err != nil {
+		t.Fatalf("导出的文档没通过 Validate: %v", err)
+	}
+	data := nodeData(t, doc, "d1")
+	scene := data["scene"].(map[string]any)
+	if scene["thumbHash"] != h1 {
+		t.Errorf("scene.thumbHash = %v", scene["thumbHash"])
+	}
+	stage := data["stage3d"].(map[string]any)
+	if stage["thumbHash"] != h2 {
+		t.Errorf("stage3d.thumbHash = %v", stage["thumbHash"])
+	}
+	if stage["presetId"] != "p1" || stage["version"] == nil {
+		t.Errorf("stage3d 的其余字段应原样保留: %v", stage)
+	}
+	for _, key := range []string{"scene", "stage3d"} {
+		container, _ := data[key].(map[string]any)
+		if _, ok := container["thumb"]; ok {
+			t.Errorf("%s.thumb 应当被删除", key)
+		}
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, banned := range []string{`/files/`, `"assetId"`, `"url"`, `"thumb"`} {
+		if strings.Contains(string(raw), banned) {
+			t.Errorf("导出文档里出现了 %s", banned)
+		}
+	}
+	restoredRaw, _, err := canvasdoc.Restore(canvasdoc.RestoreInput{
+		Doc: doc,
+		Assets: map[string]canvasdoc.RestoredAsset{
+			h1: {ID: "101", URL: "/api/v1/assets/101"},
+			h2: {ID: "102", URL: "/api/v1/assets/102"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Restore 返回错误: %v", err)
+	}
+	var restored struct {
+		Nodes []map[string]any `json:"nodes"`
+	}
+	if err := json.Unmarshal(restoredRaw, &restored); err != nil {
+		t.Fatal(err)
+	}
+	restoredData := restored.Nodes[0]["data"].(map[string]any)
+	restoredScene := restoredData["scene"].(map[string]any)
+	restoredStage := restoredData["stage3d"].(map[string]any)
+	wantSceneThumb := map[string]any{"assetId": "101", "url": "/api/v1/assets/101"}
+	wantStageThumb := map[string]any{"assetId": "102", "url": "/api/v1/assets/102"}
+	if !reflect.DeepEqual(restoredScene["thumb"], wantSceneThumb) {
+		t.Errorf("scene.thumb = %v，期望 %v", restoredScene["thumb"], wantSceneThumb)
+	}
+	if !reflect.DeepEqual(restoredStage["thumb"], wantStageThumb) {
+		t.Errorf("stage3d.thumb = %v，期望 %v", restoredStage["thumb"], wantStageThumb)
+	}
+	if restoredStage["presetId"] != "p1" {
+		t.Errorf("stage3d.presetId = %v", restoredStage["presetId"])
+	}
+	if _, ok := restoredStage["thumbHash"]; ok {
+		t.Error("还原后不应残留 stage3d.thumbHash")
+	}
+}
+
+func TestBuild_Stage3DUnresolvedThumbIsDropped(t *testing.T) {
+	h1 := strings.Repeat("a", 64)
+	payload := []byte(`{"nodes":[{"id":"d1","type":"canvas","position":{"x":0,"y":0},"data":{"kind":"director","label":"导演台","scene":{"version":1,"duration":5,"activeCameraId":"cam","characters":[],"props":[],"cameras":[],"thumb":{"assetId":"9001","url":"/files/u/thumb.png"}},"stage3d":{"version":1,"duration":5,"activeCameraId":"cam","actors":[],"cameras":[],"props":[],"thumb":{"assetId":"9002","url":"/files/u/stage.png"}}}}],"edges":[]}`)
+	doc, report, err := canvasdoc.Build(canvasdoc.ExportInput{
+		Title:      "导演台",
+		Payload:    payload,
+		Assets:     map[string]canvasdoc.AssetEntry{"9001": {Hash: h1, Info: canvasdoc.AssetInfo{Kind: "image"}}},
+		AppVersion: "0.9.0",
+		Now:        time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Build 返回错误: %v", err)
+	}
+	if report.SkippedAssets != 1 {
+		t.Errorf("SkippedAssets = %d，期望 1", report.SkippedAssets)
+	}
+	if err := doc.Validate(canvasdoc.DefaultLimits()); err != nil {
+		t.Fatalf("导出的文档没通过 Validate: %v", err)
+	}
+	stage := nodeData(t, doc, "d1")["stage3d"].(map[string]any)
+	if _, ok := stage["thumbHash"]; ok {
+		t.Error("读不到的 stage3d 缩略图不应产生 thumbHash")
+	}
+	if _, ok := stage["thumb"]; ok {
+		t.Error("stage3d.thumb 应当被删除")
+	}
+}

@@ -42,6 +42,7 @@ type Handlers struct {
 	// 长任务生成相关
 	GenerationTask      *handler.GenerationTaskHandler // 任务提交 / 对账 / 取消 / 积分 / webhook
 	WS                  *handler.WSHandler             // 用户级 WebSocket 推送
+	Sculta              *handler.ScultaHandler         // 导演台预设建模
 	Asset               *handler.AssetHandler          // 素材上传与查询
 	AssetLibrary        *handler.AssetLibraryHandler   // 资产库：文件夹、库归属、生成历史
 	VirtualHuman        *handler.VirtualHumanHandler   // 真人库：方舟虚拟人像库备案
@@ -246,6 +247,8 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		agent := auth.Group("/agent")
 		agent.GET("/skills", h.AgentSkill.UserList) // 已启用技能的目录（@ 弹层），技能库在 Go
 		agent.GET("/models", fwd)
+		agent.GET("/personal/sessions", fwd)
+		agent.POST("/personal/sessions", fwd)
 		agent.PATCH("/sessions/:sid", fwd)
 		agent.DELETE("/sessions/:sid", fwd)
 		agent.GET("/sessions/:sid/events", fwd)          // ?after=序号&limit=
@@ -281,6 +284,10 @@ func New(mode, jwtSecret string, h Handlers) *gin.Engine {
 		auth.GET("/credits", h.GenerationTask.Credits)
 		auth.GET("/models", h.AIModel.List)
 		auth.POST("/assets", h.Asset.Upload)
+		if h.Sculta != nil {
+			auth.GET("/assets/sculta/status", h.Sculta.Status)
+			auth.POST("/assets/sculta/build", h.Sculta.Build)
+		}
 		auth.POST("/assets/upload-intents", h.Asset.CreateUploadIntent)          // 申请上传：直传凭证，或告知走后端中转
 		auth.POST("/assets/upload-intents/:id/complete", h.Asset.CompleteUpload) // 直传完成后登记素材
 		auth.GET("/assets/generated", h.AssetLibrary.ListGenerated)              // 生成历史；静态段优先于 /assets/:id

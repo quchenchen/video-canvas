@@ -1,4 +1,5 @@
 import {
+  Box3,
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
@@ -12,17 +13,31 @@ import {
   LineBasicMaterial,
   LineDashedMaterial,
   LineSegments,
+  LoadingManager,
   Mesh,
+  type Material,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   type Object3D,
   type PerspectiveCamera,
   PlaneGeometry,
+  SRGBColorSpace,
+  type Texture,
+  TextureLoader,
   Vector3,
 } from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 
-import type { CameraPose, CharacterPose, DirectorScene } from "@/types";
+import type {
+  CameraPose,
+  CharacterPose,
+  DirectorScene,
+  Stage3DPoseJoints,
+  Stage3DVec3,
+} from "@/types";
 
-import { ASPECT_RATIO } from "./export";
+import { aspectRatioOf } from "./export";
 import { createFigure, figureModelStatus } from "./figure";
 import { buildPropObject } from "./prop-object";
 import { DEG, sampleCamera, sampleCharacter } from "./sample";
@@ -38,6 +53,169 @@ const IDLE = 0x7c7c88;
 /** 对象在某一时刻的样子：编辑器传「播放头时刻 + 临时姿态」，导出传逐帧采样 */
 export type PoseLookup = (id: string) => CharacterPose | CameraPose | undefined;
 
+/** 舞台独有视觉设置（灯光预设/主光角度/环境光/网格/背景/资产地址） */
+export type StageVisuals = {
+  lightingPreset?: "studio" | "cyber" | "golden";
+  keyLightAngle?: number;
+  ambientIntensity?: number;
+  showGrid?: boolean;
+  backdropUrl?: string;
+  backdropAssetId?: string;
+  assetUrls?: Record<string, string>;
+  /** 人物关节微调（按人物 id；null/缺省表示无微调） */
+  actorJoints?: Record<string, Stage3DPoseJoints | null>;
+  /** 资产重试计数：变化时强制重新加载对应背景/GLB */
+  retryNonce?: Record<string, number>;
+  /** 背景/GLB 加载失败或成功时通知编辑器显示分区内错误与重试 */
+  onAssetError?: (assetId: string, kind: "glb" | "backdrop") => void;
+  onAssetReady?: (assetId: string, kind: "glb" | "backdrop") => void;
+};
+
+type GlbCacheEntry = {
+  /** 每被一个舞台道具/条引用计数一次；降到 0 时释放模板并从缓存移除 */
+  refs: number;
+  template: Group | null;
+  promise: Promise<Group | null>;
+};
+
+/** 已加载 GLB 模板缓存：按 URL 引用计数，最后一个使用者释放后连同几何体/纹理一起销毁 */
+const glbCache = new Map<string, GlbCacheEntry>();
+
+/** 释放模板自己的几何体、材质与贴图（不碰克隆实例的共享几何体标记） */
+function disposeGlbResources(root: Object3D) {
+  const geometries = new Set<BufferGeometry>();
+  const materials = new Set<Material>();
+  const textures = new Set<Texture>();
+  root.traverse((node) => {
+    const mesh = node as Mesh;
+    if (!mesh.isMesh) return;
+    if (mesh.geometry) geometries.add(mesh.geometry);
+    for (const material of [mesh.material].flat()) {
+      if (!material) continue;
+      materials.add(material);
+      for (const value of Object.values(material)) {
+        if (value && (value as Texture).isTexture) textures.add(value as Texture);
+      }
+    }
+  });
+  for (const texture of textures) texture.dispose();
+  for (const material of materials) material.dispose();
+  for (const geometry of geometries) geometry.dispose();
+  root.removeFromParent();
+  root.clear();
+}
+
+/**
+ * 测量新导入模型的三维包围盒，包含文件内的节点变换。后续仍使用场景保存的目标尺寸。
+ * 仅在服务端通过 GLB 自包含校验后调用，解析期间只允许访问内嵌贴图产生的临时 blob。
+ */
+export async function measureGlb(file: Blob): Promise<Stage3DVec3> {
+  const manager = new LoadingManager().setURLModifier((url) => {
+    if (!url.startsWith("blob:")) throw new Error("GLB 不能包含外部资源");
+    return url;
+  });
+  const { scene } = await new GLTFLoader(manager)
+    .parseAsync(await file.arrayBuffer(), "")
+    .catch(() => {
+      throw new Error("无法解析 GLB，请检查模型和内嵌素材");
+    });
+  try {
+    const size = new Box3().setFromObject(scene).getSize(new Vector3()).toArray();
+    if (!size.every((n) => Number.isFinite(n) && n > 0)) throw new Error("GLB 模型尺寸无效");
+    return size;
+  } finally {
+    disposeGlbResources(scene);
+  }
+}
+
+/** 把 GLB 场景整理为单位立方体模板（底面贴地、水平居中）：实例只需按宽高深缩放 */
+function buildGlbTemplate(scene: Object3D): Group | null {
+  const box = new Box3().setFromObject(scene);
+  const extent = box.getSize(new Vector3());
+  if (extent.x <= 0 || extent.y <= 0 || extent.z <= 0) return null;
+  const center = box.getCenter(new Vector3());
+  scene.position.set(-center.x, -box.min.y, -center.z);
+  const normalized = new Group();
+  normalized.add(scene);
+  normalized.scale.set(1 / extent.x, 1 / extent.y, 1 / extent.z);
+  const template = new Group();
+  template.add(normalized);
+  return template;
+}
+
+/** 读/建缓存模板并加一次引用；失败不缓存，重试时重新拉取 */
+function acquireGlb(url: string): { promise: Promise<Group | null> } {
+  let entry = glbCache.get(url);
+  if (!entry) {
+    const created: GlbCacheEntry = {
+      refs: 0,
+      template: null,
+      promise: Promise.resolve(null),
+    };
+    created.promise = new GLTFLoader()
+      .loadAsync(url)
+      .then((gltf) => {
+        const template = buildGlbTemplate(gltf.scene);
+        if (!template) {
+          if (glbCache.get(url) === created) glbCache.delete(url);
+          return null;
+        }
+        // 加载期间最后一个引用已释放/缓存已被替换：直接销毁刚解析出的模板
+        if (glbCache.get(url) !== created) {
+          disposeGlbResources(template);
+          return null;
+        }
+        created.template = template;
+        return template;
+      })
+      .catch(() => {
+        if (glbCache.get(url) === created) glbCache.delete(url);
+        return null;
+      });
+    glbCache.set(url, created);
+    entry = created;
+  }
+  entry.refs++;
+  return { promise: entry.promise };
+}
+
+/** 释放一次 GLB 模板引用；最后一个引用释放后立即清理缓存与模型资源 */
+function releaseGlb(url: string) {
+  const entry = glbCache.get(url);
+  if (!entry) return;
+  entry.refs = Math.max(0, entry.refs - 1);
+  if (entry.refs > 0) return;
+  glbCache.delete(url);
+  if (entry.template) {
+    disposeGlbResources(entry.template);
+    entry.template = null;
+  }
+}
+
+/** 从缓存模板克隆一个独立实例：骨架安全，材质按实例独立，几何体仍共享模板 */
+function cloneGlbTemplate(template: Group): Group {
+  const instance = cloneSkinned(template) as Group;
+  const materials = new Map<Material, Material>();
+  const cloneMaterial = (material: Material): Material => {
+    let next = materials.get(material);
+    if (!next) {
+      next = material.clone();
+      materials.set(material, next);
+    }
+    return next;
+  };
+  instance.traverse((node) => {
+    const mesh = node as Mesh;
+    if (!mesh.isMesh) return;
+    mesh.userData.directorSharedGeometry = true;
+    const material = mesh.material;
+    mesh.material = Array.isArray(material)
+      ? material.map((item) => cloneMaterial(item))
+      : cloneMaterial(material);
+  });
+  return instance;
+}
+
 type Entry = {
   key: string;
   group: Group;
@@ -45,6 +223,14 @@ type Entry = {
   frustum?: LineSegments;
   /** 道具的零件组：宽、高、深就是缩放它 */
   body?: Object3D;
+  glbKey?: string;
+  glbFailedKey?: string;
+  glbGroup?: Group;
+  glbLoading?: boolean;
+  /** 当前持有的 GLB 模板缓存引用对应的 URL */
+  glbRefUrl?: string;
+  /** 最近一次同步的道具尺寸：模板加载回来时按最新尺寸缩放 */
+  glbSize?: readonly [number, number, number];
 };
 
 /** 舞台：按场景数据搭灰模、道具、机位和轨迹，主视口、小窗和离屏导出共用，保证所见即所导 */
@@ -59,13 +245,15 @@ export type DirectorStage = {
   sync: (
     scene: DirectorScene,
     poseOf: PoseLookup,
-    options?: { selectedId?: string | null },
+    options?: { selectedId?: string | null; visuals?: StageVisuals },
   ) => void;
   objectOf: (id: string) => Group | undefined;
   /** 从点中的网格往上找对象 id */
   idOf: (object: Object3D) => string | undefined;
   /** 能点选的对象 */
   pickables: () => Object3D[];
+  /** 等背景纹理与 GLB 道具加载结束（成功或失败都算结束），离屏试拍/导出首帧前用 */
+  whenReady: () => Promise<void>;
   dispose: () => void;
 };
 
@@ -74,10 +262,18 @@ function disposeTree(object: Object3D) {
   object.removeFromParent();
   object.traverse((node) => {
     const mesh = node as Mesh;
-    mesh.geometry?.dispose();
+    if (!mesh.userData?.directorSharedGeometry) mesh.geometry?.dispose();
     const material = mesh.material;
     if (material) for (const item of [material].flat()) item.dispose();
   });
+}
+
+/** 放下一个道具/机位条目：释放它可能持有的 GLB 模板引用与克隆实例 */
+function disposeEntry(entry: Entry) {
+  if (entry.glbRefUrl) releaseGlb(entry.glbRefUrl);
+  entry.glbRefUrl = undefined;
+  entry.glbLoading = false;
+  disposeTree(entry.group);
 }
 
 /** 机位模型：机身 + 镜头 + 视锥线框，前方是本地 -z */
@@ -145,7 +341,8 @@ export function applyCameraPose(camera: PerspectiveCamera, pose: CameraPose, asp
  */
 export function createStage(options: { helpers: boolean }): DirectorStage {
   const root = new Group();
-  root.add(new HemisphereLight(0xe4e8ff, 0x1c1c20, 1.15));
+  const hemi = new HemisphereLight(0xe4e8ff, 0x1c1c20, 1.15);
+  root.add(hemi);
   const sun = new DirectionalLight(0xffffff, 1.7);
   sun.position.set(5, 10, 6);
   sun.castShadow = true;
@@ -189,15 +386,85 @@ export function createStage(options: { helpers: boolean }): DirectorStage {
   const content = new Group();
   const helpers = new Group();
   helpers.visible = options.helpers;
-  root.add(guides, content, helpers);
+  const backdrop = new Mesh(new PlaneGeometry(48, 28), new MeshBasicMaterial({ color: 0x25252e }));
+  backdrop.position.set(0, 9, -12);
+  backdrop.visible = false;
+  root.add(backdrop, guides, content, helpers);
+  let backdropKey = "";
+  const textureLoader = new TextureLoader();
+  const applyVisuals = (visuals?: StageVisuals) => {
+    const preset = visuals?.lightingPreset ?? "studio";
+    const table = {
+      studio: { hemi: 0xe4e8ff, sun: 0xffffff, hemiI: 1.15, sunI: 1.7 },
+      cyber: { hemi: 0xbfd4ff, sun: 0x9fd8ff, hemiI: 0.75, sunI: 1.35 },
+      golden: { hemi: 0xffe8c8, sun: 0xffd3a0, hemiI: 0.95, sunI: 1.55 },
+    }[preset];
+    hemi.color.setHex(table.hemi);
+    sun.color.setHex(table.sun);
+    hemi.intensity = table.hemiI * (visuals?.ambientIntensity ?? 1);
+    sun.intensity = table.sunI;
+    const angle = ((visuals?.keyLightAngle ?? 40) * Math.PI) / 180;
+    sun.position.set(Math.sin(angle) * 12, 10, Math.cos(angle) * 12);
+    grid.visible = options.helpers && visuals?.showGrid !== false;
+    const url = visuals?.backdropUrl ?? "";
+    const backdropId = visuals?.backdropAssetId;
+    const nonce = backdropId ? (visuals?.retryNonce?.[backdropId] ?? 0) : 0;
+    const nextKey = url ? `${url}|${nonce}` : "";
+    if (nextKey !== backdropKey) {
+      backdropKey = nextKey;
+      const material = backdrop.material as MeshBasicMaterial;
+      material.map?.dispose();
+      material.map = null;
+      material.needsUpdate = true;
+      backdrop.visible = false;
+      if (url) {
+        const loading = new Promise<void>((resolve) => {
+          textureLoader.load(
+            url,
+            (texture) => {
+              if (backdropKey !== nextKey) {
+                texture.dispose();
+                resolve();
+                return;
+              }
+              texture.colorSpace = SRGBColorSpace;
+              const mat = backdrop.material as MeshBasicMaterial;
+              mat.map = texture;
+              mat.color.setHex(0xffffff);
+              mat.needsUpdate = true;
+              backdrop.visible = true;
+              if (backdropId) visuals?.onAssetReady?.(backdropId, "backdrop");
+              resolve();
+            },
+            undefined,
+            () => {
+              if (backdropKey === nextKey) {
+                backdrop.visible = false;
+                if (backdropId) visuals?.onAssetError?.(backdropId, "backdrop");
+              }
+              resolve();
+            },
+          );
+        });
+        track(loading);
+      }
+    }
+  };
 
   const entries = new Map<string, Entry>();
   const trails = new Map<string, { key: string; line: Line }>();
+  /** 进行中的背景纹理与 GLB 加载：离屏试拍/导出在首帧前等它们结束 */
+  const pendingAssets = new Set<Promise<unknown>>();
+  const track = <T>(promise: Promise<T>): Promise<T> => {
+    pendingAssets.add(promise);
+    void promise.finally(() => pendingAssets.delete(promise));
+    return promise;
+  };
 
   const put = (id: string, key: string, parent: Group, build: () => Omit<Entry, "key">) => {
     let entry = entries.get(id);
     if (!entry || entry.key !== key) {
-      if (entry) disposeTree(entry.group);
+      if (entry) disposeEntry(entry);
       entry = { key, ...build() };
       entry.group.userData.directorId = id;
       parent.add(entry.group);
@@ -252,16 +519,19 @@ export function createStage(options: { helpers: boolean }): DirectorStage {
     const seen = new Set<string>();
     for (const character of scene.characters) {
       seen.add(character.id);
+      const joints = opts.visuals?.actorJoints?.[character.id] ?? undefined;
+      const jointsKey = joints && Object.keys(joints).length ? JSON.stringify(joints) : "";
       // 人台模型加载好之前画的是简化形体，状态进 key，加载完下一帧就换成人台
       const entry = put(
         character.id,
-        `${character.pose}|${character.color}|${character.model ?? "male"}|${figureModelStatus(character.model)}`,
+        `${character.pose}|${character.color}|${character.model ?? "male"}|${figureModelStatus(character.model)}|${jointsKey}`,
         content,
         () => {
           const figure = createFigure({
             pose: character.pose,
             color: character.color,
             model: character.model,
+            joints,
           });
           figure.group.rotation.order = "YXZ";
           return { group: figure.group, materials: [figure.material] };
@@ -275,7 +545,11 @@ export function createStage(options: { helpers: boolean }): DirectorStage {
     }
     for (const prop of scene.props) {
       seen.add(prop.id);
-      const entry = put(prop.id, prop.shape, content, () => {
+      const glbAssetId = prop.shape === "glb" ? prop.glbAssetId : undefined;
+      const glbUrl = glbAssetId ? (opts.visuals?.assetUrls?.[glbAssetId] ?? "") : "";
+      const glbNonce = glbAssetId ? (opts.visuals?.retryNonce?.[glbAssetId] ?? 0) : 0;
+      const glbKey = glbUrl ? `${glbUrl}|${glbNonce}` : "";
+      const entry = put(prop.id, `${prop.shape}|${glbUrl}|${glbNonce}`, content, () => {
         const material = new MeshStandardMaterial({ color: 0x8796a8, roughness: 0.85 });
         const body = buildPropObject(prop.shape, material);
         const group = new Group();
@@ -285,10 +559,73 @@ export function createStage(options: { helpers: boolean }): DirectorStage {
       });
       entry.group.position.set(prop.x, 0, prop.z);
       entry.group.rotation.set(0, -prop.yaw * DEG, 0);
-      // 零件组占满单位立方体（y 从地面起），按宽、高、深拉伸即可，不用再抬高
-      entry.body!.scale.set(prop.w, prop.h, prop.d);
+      if (prop.shape === "glb") {
+        entry.glbSize = [prop.w, prop.h, prop.d];
+        if (glbUrl && entry.glbRefUrl && entry.glbRefUrl !== glbUrl) {
+          releaseGlb(entry.glbRefUrl);
+          entry.glbRefUrl = undefined;
+        }
+        if (
+          glbUrl &&
+          glbKey !== entry.glbKey &&
+          glbKey !== entry.glbFailedKey &&
+          !entry.glbLoading
+        ) {
+          entry.glbLoading = true;
+          entry.glbKey = glbKey;
+          const requestedKey = glbKey;
+          const requestedUrl = glbUrl;
+          const { promise } = acquireGlb(requestedUrl);
+          if (entry.glbRefUrl) releaseGlb(entry.glbRefUrl);
+          entry.glbRefUrl = requestedUrl;
+          track(
+            promise.then((template) => {
+              entry.glbLoading = false;
+              if (entry.glbKey !== requestedKey) return;
+              if (!template) {
+                if (entry.glbRefUrl === requestedUrl) {
+                  releaseGlb(requestedUrl);
+                  entry.glbRefUrl = undefined;
+                }
+                entry.glbFailedKey = requestedKey;
+                if (glbAssetId) opts.visuals?.onAssetError?.(glbAssetId, "glb");
+                return;
+              }
+              if (entries.get(prop.id) !== entry) return;
+              if (entry.glbGroup) disposeTree(entry.glbGroup);
+              entry.glbGroup = cloneGlbTemplate(template);
+              const size = entry.glbSize ?? [prop.w, prop.h, prop.d];
+              entry.glbGroup.scale.set(size[0], size[1], size[2]);
+              entry.body!.visible = false;
+              entry.group.add(entry.glbGroup);
+              if (glbAssetId) opts.visuals?.onAssetReady?.(glbAssetId, "glb");
+            }),
+          );
+        }
+        if (!glbUrl) {
+          if (entry.glbRefUrl) {
+            releaseGlb(entry.glbRefUrl);
+            entry.glbRefUrl = undefined;
+          }
+          if (entry.glbGroup) disposeTree(entry.glbGroup);
+          entry.glbGroup = undefined;
+          entry.glbKey = undefined;
+          entry.glbFailedKey = undefined;
+          entry.glbLoading = false;
+          entry.body!.visible = true;
+        }
+        if (entry.glbGroup) {
+          entry.glbGroup.scale.set(prop.w, prop.h, prop.d);
+          entry.body!.visible = false;
+        }
+        if (entry.body!.visible) entry.body!.scale.set(prop.w, prop.h, prop.d);
+      } else {
+        // 零件组占满单位立方体（y 从地面起），按宽、高、深拉伸即可，不用再抬高
+        entry.body!.scale.set(prop.w, prop.h, prop.d);
+      }
       entry.group.visible = !prop.hidden;
     }
+    applyVisuals(opts.visuals);
     if (options.helpers) {
       for (const camera of scene.cameras) {
         seen.add(camera.id);
@@ -296,7 +633,7 @@ export function createStage(options: { helpers: boolean }): DirectorStage {
         const pose = (poseOf(camera.id) ?? camera) as CameraPose;
         entry.group.position.set(pose.x, pose.y, pose.z);
         entry.group.rotation.set(pose.pitch * DEG, -pose.yaw * DEG, 0);
-        updateFrustum(entry.frustum!, pose.fov, ASPECT_RATIO[camera.aspect]);
+        updateFrustum(entry.frustum!, pose.fov, aspectRatioOf(camera.aspect));
         const active = camera.id === scene.activeCameraId;
         const color = opts.selectedId === camera.id ? SELECTED : active ? ACTIVE : IDLE;
         (entry.frustum!.material as LineBasicMaterial).color.setHex(color);
@@ -306,7 +643,7 @@ export function createStage(options: { helpers: boolean }): DirectorStage {
     }
     for (const [id, entry] of entries) {
       if (seen.has(id)) continue;
-      disposeTree(entry.group);
+      disposeEntry(entry);
       entries.delete(id);
     }
     for (const [id, entry] of entries) {
@@ -330,8 +667,15 @@ export function createStage(options: { helpers: boolean }): DirectorStage {
       return undefined;
     },
     pickables: () => [...entries.values()].map((entry) => entry.group).filter((g) => g.visible),
+    whenReady: async () => {
+      while (pendingAssets.size > 0) await Promise.all([...pendingAssets]);
+    },
     dispose: () => {
-      for (const entry of entries.values()) disposeTree(entry.group);
+      const mat = backdrop.material as MeshBasicMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+      backdrop.geometry.dispose();
+      for (const entry of entries.values()) disposeEntry(entry);
       for (const trail of trails.values()) disposeTree(trail.line);
       entries.clear();
       trails.clear();

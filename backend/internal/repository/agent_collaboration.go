@@ -58,7 +58,7 @@ func commitAgentCollaboration(tx *gorm.DB, in CommitInput, rejection **AgentCanv
 	if err := resolveAgentCollaborationKinds(tx, in.CanvasID, batch.Changes); err != nil {
 		return err
 	}
-	checkContent := in.Mutation.Kind == model.MutationApplyOps
+	checkContent := in.Mutation.Kind == model.MutationApplyOps || in.Mutation.Kind == model.MutationDirector
 	if checkContent {
 		if err := setAgentContentFieldBases(tx, in, batch.Changes); err != nil {
 			return err

@@ -52,6 +52,14 @@ describe("目标格式", () => {
   test("Seedance 模型不需要转写", () => {
     expect(targetFormat(caps("seedance"))).toBe("seedance");
   });
+  test("Seedance 2.5 和 2.6 保留整数秒时间码，已有转写稿也直接提交原稿", () => {
+    const prompt = "0-3秒：列车驶入站台。\n3-8秒：车门打开，女孩回头。";
+    const segment = seg({ prompt, adaptations: { generic: ad("通用转写稿", "hash") } });
+    const format = targetFormat(caps("seedance"));
+    expect(format).toBe("seedance");
+    expect(effectiveView(format, "adapted", segment)).toBe("source");
+    expect(submitTextFor(segment, format, "adapted")).toBe(prompt);
+  });
   test("H3 模型转写为 h3", () => {
     expect(targetFormat(caps("h3"))).toBe("h3");
   });

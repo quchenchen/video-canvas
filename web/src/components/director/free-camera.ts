@@ -16,6 +16,8 @@ import {
   zoomByWheel,
 } from "@/utils/director/free-look";
 
+import { isDirectorTypingTarget } from "./keyboard-targets";
+
 /** 相机的位置、朝向和竖直视场角（偏航 / 俯仰 / 视场角是度） */
 export type LookPose = { x: number; y: number; z: number; yaw: number; pitch: number; fov: number };
 
@@ -96,13 +98,6 @@ const MOVE_KEYS: Record<string, string> = {
   ArrowLeft: "arrowleft",
   ArrowRight: "arrowright",
 };
-
-/** 键盘事件落在这些元素上时交给它们自己（打字、选下拉、菜单） */
-const isTypingTarget = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  !!target.closest(
-    "input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable=true], [role=separator], [data-director-menu]",
-  );
 
 type Drag =
   | { kind: "look"; start: LookPose; from: Ndc; started: boolean }
@@ -227,7 +222,13 @@ export function attachFreeCamera(options: {
   const held = new Set<string>();
   const onKeyDown = (event: KeyboardEvent) => {
     const name = MOVE_KEYS[event.code];
-    if (!name || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) {
+    if (
+      !name ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      isDirectorTypingTarget(event.target)
+    ) {
       return;
     }
     // 导出进行中不响应：这时画面在逐帧渲染，场景不能动

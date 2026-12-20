@@ -6,7 +6,7 @@ import type { SkillScopeKey } from "@/utils/admin/agent-skill";
 import type { ScopeCard as ScopeCardType } from "@/pages/admin/agent-skills/skill-detail/scope-card";
 
 /**
- * 技能详情右侧「用在哪里」：画布 Agent + 短剧四环节，五个平级开关，点了即生效，没有保存按钮。
+ * 技能详情右侧「用在哪里」：小镜 + 短剧五环节，六个平级开关，点了即生效，没有保存按钮。
  */
 
 const item = (patch: Partial<SkillItem> = {}): SkillItem => ({
@@ -42,7 +42,7 @@ describe("用在哪里", () => {
   const switches = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>("[role=switch]")];
   const none = new Set<SkillScopeKey>();
 
-  test("五个开关按固定顺序，状态来自 enabled 和 drama_steps；没有保存按钮", async () => {
+  test("六个开关按固定顺序，状态来自 enabled 和 drama_steps；没有保存按钮", async () => {
     const m = await dom.mount(
       <ScopeCard
         item={item({ enabled: true, drama_steps: ["video"] })}
@@ -51,7 +51,7 @@ describe("用在哪里", () => {
       />,
     );
     expect(switches(m.container).map((s) => s.getAttribute("aria-label"))).toEqual([
-      "画布 Agent",
+      "小镜（独立对话与画布）",
       "分集规划",
       "分集剧本",
       "资产拆解",
@@ -67,6 +67,8 @@ describe("用在哪里", () => {
       "true",
     ]);
     expect(m.container.textContent).toContain("画布");
+    expect(m.container.textContent).toContain("技能广场");
+    expect(m.container.textContent).toContain("独立对话不能直接操作画布");
     expect(m.container.textContent).toContain("短剧工作室");
     expect(m.container.textContent).not.toContain("保存");
     await m.unmount();

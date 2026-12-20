@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, Check, ChevronDown, Compass } from "lucide-react";
-import { useTranslation } from "react-i18next";
 
+import { ChromeButton } from "@/components/canvas/chrome/chrome";
 import { cn } from "@/lib/utils";
 import { useDirectorStore } from "@/store/director";
 import type { DirectorCamera } from "@/types";
@@ -19,7 +19,6 @@ export const MENU_ATTR = "data-director-menu";
  * 编辑器里不用会 Portal 到 body 的下拉组件（会跳出深色范围），所以菜单是自己画的。
  */
 export function ViewModeSwitch() {
-  const { t } = useTranslation("director");
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -72,25 +71,24 @@ export function ViewModeSwitch() {
   return (
     <div
       ref={rootRef}
-      className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2"
+      {...{ [MENU_ATTR]: "" }}
+      className="pointer-events-none absolute inset-3 z-10 flex flex-col items-start justify-end gap-2 @container"
       onKeyDown={open ? onMenuKey : undefined}
     >
       {open && (
         <div
           role="menu"
-          aria-label={t("viewMode.menu")}
-          className="bg-card border-border absolute bottom-full left-1/2 mb-2 max-h-72 w-52 -translate-x-1/2 overflow-y-auto rounded-xl border p-1.5 shadow-lg"
+          aria-label="视角"
+          className="bg-popover border-border pointer-events-auto min-h-0 w-52 max-w-full overflow-y-auto rounded-xl border p-1.5 shadow-lg @[52rem]:self-center"
         >
           <MenuItem
             icon={<Compass />}
-            label={t("viewMode.director")}
+            label="导演视角"
             checked={!inCamera}
             onClick={() => choose(null)}
           />
           {cameras.length === 0 && (
-            <p className="text-muted-foreground px-2.5 py-1.5 text-xs">
-              {t("viewMode.addCameraFirst")}
-            </p>
+            <p className="text-muted-foreground px-2.5 py-1.5 text-xs">先添加一台机位</p>
           )}
           {cameras.map((camera) => (
             <MenuItem
@@ -103,30 +101,28 @@ export function ViewModeSwitch() {
           ))}
         </div>
       )}
-      <button
+      <ChromeButton
         ref={triggerRef}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        title={t("viewMode.switch")}
+        title="切换视角"
         onClick={() => setOpen((value) => !value)}
-        className="bg-card/90 border-border text-foreground hover:bg-muted focus-visible:ring-ring inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-semibold shadow-lg backdrop-blur-sm outline-none focus-visible:ring-2 [&_svg]:size-4"
+        className="bg-chrome text-foreground ring-chrome-border pointer-events-auto h-9 max-w-[min(13rem,55%)] gap-2 px-3 text-xs font-semibold shadow-lg ring-1 backdrop-blur-xl @[52rem]:self-center"
       >
         {inCamera ? (
           <Camera className="text-muted-foreground" />
         ) : (
           <Compass className="text-muted-foreground" />
         )}
-        {inCamera
-          ? t("viewMode.cameraWithName", { name: viewedName ?? "" })
-          : t("viewMode.director")}
+        <span className="truncate">{inCamera ? `机位视角 · ${viewedName ?? ""}` : "导演视角"}</span>
         <ChevronDown
           className={cn(
             "text-muted-foreground size-3.5! transition-transform",
             open && "rotate-180",
           )}
         />
-      </button>
+      </ChromeButton>
     </div>
   );
 }
@@ -147,7 +143,6 @@ function MenuItem({
       type="button"
       role="menuitemradio"
       aria-checked={checked}
-      {...{ [MENU_ATTR]: "" }}
       onClick={onClick}
       className={cn(
         "text-foreground hover:bg-muted focus-visible:bg-muted flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs font-medium outline-none [&_svg]:size-4",

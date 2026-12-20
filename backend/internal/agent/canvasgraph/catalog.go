@@ -192,7 +192,11 @@ func Detail(g *Graph, ids []string) (*DetailResult, error) {
 			continue
 		}
 		want[id] = true
-		res.Nodes = append(res.Nodes, detailNode(n))
+		detail := detailNode(n)
+		if !n.IsGroup() && n.Kind() == KindDirector {
+			detail.Data = directorDetailData(g, id)
+		}
+		res.Nodes = append(res.Nodes, detail)
 	}
 	for _, e := range g.Edges {
 		if want[e.Source()] || want[e.Target()] {

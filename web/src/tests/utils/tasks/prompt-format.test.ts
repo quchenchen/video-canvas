@@ -36,5 +36,8 @@ describe("提示词格式", () => {
     expect(promptFormatLabel(undefined)).toBe("通用");
     expect(promptFormatLabel("")).toBe("通用");
     expect(promptFormatLabel("h3")).toBe("MiniMax H3");
+    const next = withPromptFormat({ ...base, prompt_format: "h3" }, "seedance");
+    expect(promptFormatLabel(next.prompt_format)).toBe("Seedance");
+    expect(next).toEqual({ ...base, prompt_format: "seedance" });
   });
 });

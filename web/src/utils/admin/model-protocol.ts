@@ -3,11 +3,18 @@ import type { PluginMeta, PluginView, SettingSchema } from "@/api/admin/ai/type"
 import {
   MODEL_KIND_LABEL,
   readModelString,
+  readModelChannel,
   withModelApiFormat,
   withModelField,
   withModelPathPrefix,
+  withModelUpstream,
 } from "./model-body";
-import { defaultCapabilities, defaultDeadline, defaultPricing } from "./model-template";
+import {
+  defaultCapabilities,
+  defaultDeadline,
+  defaultPricing,
+  SEEDANCE_26_MODEL,
+} from "./model-template";
 import { compareSemver, findPluginVersion, latestVersion, metaSupportsKind } from "./plugin";
 import { initialSettingValues, settingFields, validateSettingValues } from "./settings-form";
 
@@ -261,6 +268,38 @@ export function switchModelKind(
   };
 }
 
+/** 新建时先选了视频再填 ID，只有原样的通用模板可以替换。手动配置和已有模型不做推断。 */
+export function withDraftUpstream(
+  body: unknown,
+  upstream: string,
+  plugins: readonly PluginView[],
+): Record<string, unknown> | null {
+  const next = withModelUpstream(body, upstream);
+  if (
+    !next ||
+    next.kind !== "video" ||
+    upstream !== SEEDANCE_26_MODEL ||
+    next.enabled ||
+    JSON.stringify(next.capabilities) !== JSON.stringify(defaultCapabilities("video")) ||
+    JSON.stringify(next.pricing) !== JSON.stringify(defaultPricing("video"))
+  )
+    return next;
+  const preset = {
+    ...next,
+    capabilities: defaultCapabilities("video", upstream),
+    pricing: defaultPricing("video", upstream),
+  };
+  if (readModelProtocol(next)) return preset;
+  return withModelProtocol(preset, suggestedProtocol(plugins, "video", upstream));
+}
+
+/** 只给未选协议的方舟草稿匹配已启用的兼容版本，固定版本和自定义设置优先。 */
+function suggestedProtocol(plugins: readonly PluginView[], kind: string, upstream: string) {
+  if (kind !== "video" || upstream !== SEEDANCE_26_MODEL) return null;
+  const selected = selectProtocol(plugins, "doubao-video", kind);
+  return selected && compareSemver(selected.version, "1.2.4") >= 0 ? selected : null;
+}
+
 /**
  * 改正文里的模型能力：能力与定价重置成新种类的默认值（生成方式、素材、参数、计费方式都不通用），
  * 正文没有时限就补该种类的默认时限，协议按 switchModelKind 处理，非 Agent 清除接口格式。正文不是对象返回 null。
@@ -272,12 +311,16 @@ export function withModelKind(
 ): { body: Record<string, unknown>; notice: string | null } | null {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
   const { protocol, notice } = switchModelKind(plugins, readModelProtocol(body), kind);
+  const { upstreamModel } = readModelChannel(body);
   let next = withModelField(body, "kind", kind);
-  next = next && withModelField(next, "capabilities", defaultCapabilities(kind));
-  next = next && withModelField(next, "pricing", defaultPricing(kind));
+  next = next && withModelField(next, "capabilities", defaultCapabilities(kind, upstreamModel));
+  next = next && withModelField(next, "pricing", defaultPricing(kind, upstreamModel));
   if (next && !readModelString(next, "deadline"))
     next = withModelField(next, "deadline", defaultDeadline(kind));
-  next = next && withModelProtocol(next, protocol);
+  const chosen =
+    protocol ??
+    (!notice && !next?.enabled ? suggestedProtocol(plugins, kind, upstreamModel) : null);
+  next = next && withModelProtocol(next, chosen);
   if (next && kind !== "agent") {
     // 接口格式和路径前缀只属于 Agent 模型；其他种类的版本段在协议设置里填
     next = withModelApiFormat(next, "openai");
@@ -310,10 +353,11 @@ export function withBatchProtocol(
   if (!isRecord(body)) return null;
   let next: Record<string, unknown> | null = body;
   if (readModelString(body, "kind") !== kind) {
+    const { upstreamModel } = readModelChannel(body);
     next = withModelField(next, "kind", kind);
-    next = next && withModelField(next, "capabilities", defaultCapabilities(kind));
+    next = next && withModelField(next, "capabilities", defaultCapabilities(kind, upstreamModel));
     if (next && !isRecord(body.pricing))
-      next = withModelField(next, "pricing", defaultPricing(kind));
+      next = withModelField(next, "pricing", defaultPricing(kind, upstreamModel));
     if (next && !readModelString(body, "deadline"))
       next = withModelField(next, "deadline", defaultDeadline(kind));
   }

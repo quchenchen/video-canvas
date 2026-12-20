@@ -38,6 +38,8 @@ export const AGENT_MODES: ReadonlyArray<AgentModeInfo> = [
 /** 前端认识的工具：显示名和短动词在 agent 命名空间的 tools.<name> 下 */
 const KNOWN_TOOLS = [
   "canvas_get_state",
+  "canvas_director_get_state",
+  "canvas_director_apply_ops",
   "canvas_apply_ops",
   "canvas_arrange",
   "canvas_delete",

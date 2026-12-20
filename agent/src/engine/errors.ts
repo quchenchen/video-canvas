@@ -15,7 +15,14 @@ const e = (code: number, status: number, msg: string) => () => new AgentError(co
 
 export const Err = {
   invalidParams: (msg = "参数错误") => new AgentError(10001, 400, msg),
-  runActive: e(60001, 409, "这个画布上已有运行中的 Agent"),
+  runActive: (mode?: string) =>
+    new AgentError(
+      60001,
+      409,
+      mode === "personal"
+        ? "小镜的独立对话正在进行，请等它完成或先停止该对话"
+        : "这个画布上已有运行中的 Agent",
+    ),
   modelNA: e(60002, 400, "Agent 模型不可用"),
   state: e(60003, 409, "当前状态不允许这个操作"),
   approvalGone: e(60004, 409, "审批已处理或已过期"),

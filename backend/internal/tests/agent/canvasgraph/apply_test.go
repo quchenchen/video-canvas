@@ -100,6 +100,30 @@ func TestApplyIsAtomicAndReportsEveryIssue(t *testing.T) {
 	}
 }
 
+// TestApplyRejectsStandaloneCompose 验证小镜不能创建独立成片节点，也不能给它接线或修改段序。
+func TestApplyRejectsStandaloneCompose(t *testing.T) {
+	g := mustParse(t, `{"nodes":[
+		{"id":"v","type":"canvas","data":{"kind":"video","label":"片段"}},
+		{"id":"old","type":"canvas","data":{"kind":"compose","label":"旧成片","finalAssetId":"20"}}
+	],"edges":[]}`)
+	before := marshal(t, g)
+	for _, raw := range []string{
+		`[{"op":"create_node","tempId":"out","kind":"compose"}]`,
+		`[{"op":"connect","source":"v","target":"old"}]`,
+	} {
+		var invalid *canvasgraph.ValidationError
+		if _, err := canvasgraph.Apply(g, mustOps(t, raw), opts()); !errors.As(err, &invalid) {
+			t.Errorf("应拒绝 %s，实际 %v", raw, err)
+		}
+	}
+	if _, err := canvasgraph.ParseOps([]byte(`[{"op":"update_node","id":"old","composeOrder":["v"]}]`)); err == nil {
+		t.Error("旧的段序字段不应出现在小镜可写的操作中")
+	}
+	if marshal(t, g) != before {
+		t.Error("拒绝操作不应改动画布")
+	}
+}
+
 func TestApplyConnectRules(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -266,5 +290,135 @@ func TestDeleteRemovesIncidentEdgesAndUngroups(t *testing.T) {
 	}
 	if _, err := canvasgraph.Delete(built.Graph, nil, nil); err == nil {
 		t.Error("什么都不删应报错")
+	}
+}
+func TestApplyRejectsTempIDCollisions(t *testing.T) {
+	g := mustParse(t, `{"nodes":[]}`)
+	bad := []string{
+		`[{"op":"create_node","tempId":"x","kind":"image"},{"op":"create_group","id":"x","label":"组"}]`,
+		`[{"op":"create_group","id":"x","label":"组"},{"op":"create_node","tempId":"x","kind":"image"}]`,
+		`[{"op":"create_node","tempId":"x","kind":"image"},{"op":"create_group","tempId":"x","label":"组"}]`,
+	}
+	for _, raw := range bad {
+		if _, err := canvasgraph.Apply(g, mustOps(t, raw), opts()); err == nil {
+			t.Errorf("tempId 与显式 id 跨命名空间冲突应拒绝: %s", raw)
+		}
+	}
+	if len(g.Nodes) != 0 {
+		t.Errorf("拒绝的操作不应改动入参: %d", len(g.Nodes))
+	}
+}
+
+func TestApplyKeepsExplicitGroupSizeAfterRefit(t *testing.T) {
+	g := mustParse(t, `{"nodes":[
+	  {"id":"a","type":"canvas","position":{"x":0,"y":0},"data":{"kind":"image","label":"A"}},
+	  {"id":"b","type":"canvas","position":{"x":700,"y":0},"data":{"kind":"image","label":"B"}},
+	  {"id":"c","type":"canvas","position":{"x":1400,"y":0},"data":{"kind":"image","label":"C"}}]}`)
+	cases := []string{
+		`[{"op":"create_group","tempId":"g","label":"组","memberIds":["a","b"]},{"op":"set_group","id":"g","addMembers":["c"],"width":2000,"height":1200}]`,
+		`[{"op":"create_group","tempId":"g","label":"组","memberIds":["a","b"]},{"op":"set_group","id":"g","addMembers":["c"]},{"op":"set_group","id":"g","width":2000,"height":1200}]`,
+		`[{"op":"create_group","tempId":"g","label":"组","memberIds":["a","b"],"width":2000,"height":1200},{"op":"set_group","id":"g","addMembers":["c"]}]`,
+		`[{"op":"create_group","id":"g","label":"组","position":{"x":0,"y":300},"width":2000,"height":1200},{"op":"set_group","id":"g","addMembers":["a"]}]`,
+	}
+	for _, raw := range cases {
+		res, err := canvasgraph.Apply(g, mustOps(t, raw), opts())
+		if err != nil {
+			t.Fatalf("执行失败 %s: %v", raw, err)
+		}
+		gid := "g"
+		if mapped, ok := res.IDMap["g"]; ok {
+			gid = mapped
+		}
+		grp := node(t, res.Graph, gid)
+		if grp.Width() != 2000 || grp.Height() != 1200 {
+			t.Errorf("显式组尺寸应保留 2000x1200，实际 %.0fx%.0f: %s", grp.Width(), grp.Height(), raw)
+		}
+	}
+}
+
+func TestCreateGroupExplicitIDAndSize(t *testing.T) {
+	g := mustParse(t, `{}`)
+	res := mustApply(t, g, `[{"op":"create_group","id":"g_cli","label":"组","position":{"x":20,"y":30},"width":500,"height":260}]`)
+	grp := node(t, res.Graph, "g_cli")
+	if grp.Width() != 500 || grp.Height() != 260 || grp.Position() != (canvasgraph.Point{X: 20, Y: 30}) {
+		t.Errorf("显式组 id 与尺寸未生效: %+v %.0fx%.0f", grp.Position(), grp.Width(), grp.Height())
+	}
+	if _, err := canvasgraph.Apply(res.Graph, mustOps(t, `[{"op":"create_group","id":"g_cli","label":"重复"}]`), opts()); err == nil {
+		t.Error("组 id 重复应报错")
+	}
+	if _, err := canvasgraph.Apply(g, mustOps(t, `[{"op":"create_group","id":"bad","width":-1}]`), opts()); err == nil {
+		t.Error("负数组宽应报错")
+	}
+}
+
+func TestSetGroupResize(t *testing.T) {
+	g := mustParse(t, `{"nodes":[{"id":"g","type":"group","position":{"x":0,"y":0},"width":200,"height":140,"data":{"label":"组"}}]}`)
+	res := mustApply(t, g, `[{"op":"set_group","id":"g","width":480,"height":300}]`)
+	grp := node(t, res.Graph, "g")
+	if grp.Width() != 480 || grp.Height() != 300 {
+		t.Errorf("改组尺寸未生效: %.0fx%.0f", grp.Width(), grp.Height())
+	}
+	if _, err := canvasgraph.Apply(g, mustOps(t, `[{"op":"set_group","id":"g","height":1e7}]`), opts()); err == nil {
+		t.Error("超出上限的组高应报错")
+	}
+}
+
+func TestGroupSizeCanChangeOneDimension(t *testing.T) {
+	g := mustParse(t, `{"nodes":[{"id":"g","type":"group","position":{"x":0,"y":0},"width":200,"height":140,"data":{"label":"组"}}]}`)
+	res := mustApply(t, g, `[{"op":"set_group","id":"g","width":480}]`)
+	grp := node(t, res.Graph, "g")
+	if grp.Width() != 480 || grp.Height() != 140 {
+		t.Fatalf("仅调整宽度时应保留组高，实际 %.0fx%.0f", grp.Width(), grp.Height())
+	}
+}
+
+func TestDeleteNodesUngroupsMembersAndKeepsEdges(t *testing.T) {
+	g := mustParse(t, basePayload)
+	built := mustApply(t, g, shotOps)
+	gid := built.IDMap["g1"]
+	a := built.IDMap["a"]
+	b := built.IDMap["b"]
+	c := built.IDMap["c"]
+
+	res, err := canvasgraph.DeleteNodes(built.Graph, []string{gid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Graph.Node(gid) != nil {
+		t.Fatal("组应被删除")
+	}
+	if len(res.Graph.Edges) != 3 {
+		t.Errorf("删组不应动连线: %d", len(res.Graph.Edges))
+	}
+	for _, id := range []string{a, b, c} {
+		n := node(t, res.Graph, id)
+		if _, has := n["parentId"]; has {
+			t.Errorf("成员 %s 应脱离已删除的组", id)
+		}
+		if n.Position().X < 0 || n.Position().Y < 0 {
+			t.Errorf("成员 %s 应回到绝对坐标，实际 %+v", id, n.Position())
+		}
+	}
+
+	// 组和成员同时删除：只删成员，其余成员照样脱离并保留；成员的连线被清理。
+	res2, err := canvasgraph.DeleteNodes(built.Graph, []string{gid, b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Graph.Node(gid) != nil || res2.Graph.Node(b) != nil {
+		t.Fatal("组与成员 b 都应被删除")
+	}
+	if len(res2.Graph.Edges) != 1 {
+		t.Errorf("删除成员后应只剩 1 条边: %d", len(res2.Graph.Edges))
+	}
+	if _, has := node(t, res2.Graph, a)["parentId"]; has {
+		t.Error("保留成员 a 应脱离已删除的组")
+	}
+
+	if _, err := canvasgraph.DeleteNodes(built.Graph, []string{"nope"}); err == nil {
+		t.Error("删除不存在的节点应报错")
+	}
+	if _, err := canvasgraph.DeleteNodes(built.Graph, nil); err == nil {
+		t.Error("空 deleteNodeIds 应报错")
 	}
 }

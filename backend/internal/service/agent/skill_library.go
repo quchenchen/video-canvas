@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +13,40 @@ import (
 	"video-canvas/internal/pkg/errcode"
 	"video-canvas/internal/repository"
 )
+
+// frontmatterTags 从导入技能版本的 frontmatter JSON 里取 tags：支持字符串数组和逗号分隔字符串，去空白去重。
+func frontmatterTags(raw []byte) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var fm struct {
+		Tags any `json:"tags"`
+	}
+	if json.Unmarshal(raw, &fm) != nil || fm.Tags == nil {
+		return nil
+	}
+	var values []string
+	switch v := fm.Tags.(type) {
+	case string:
+		values = strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == '，' })
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				values = append(values, s)
+			}
+		}
+	}
+	out := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value != "" && !seen[value] {
+			seen[value] = true
+			out = append(out, value)
+		}
+	}
+	return out
+}
 
 // maxSkillSearchResults 是 skill_search 一次最多返回的技能数，与内置库的上限一致。
 const maxSkillSearchResults = skills.MaxResults
@@ -35,39 +70,52 @@ type SkillLibrary interface {
 // Enabled 返回目录：内置技能在前，已启用的导入技能在后，各自按名字排序。
 // 结果缓存 CatalogTTL（默认 30 秒）；本实例的写操作会立刻失效，多实例部署时其他实例最多晚一个 TTL。
 func (s *SkillService) Enabled(ctx context.Context) ([]SkillBrief, error) {
-	s.cacheMu.Lock()
-	if s.catalog != nil && s.opt.Now().Sub(s.catalogAt) < s.opt.CatalogTTL {
-		out := append([]SkillBrief(nil), s.catalog...)
+	for {
+		// 1. 记录本次读取所见的目录代数，避免在持锁期间查询数据库。
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		s.cacheMu.Lock()
+		generation := s.catalogGeneration
+		if s.catalog != nil && s.opt.Now().Sub(s.catalogAt) < s.opt.CatalogTTL {
+			out := copySkillCatalog(s.catalog)
+			s.cacheMu.Unlock()
+			return out, nil
+		}
 		s.cacheMu.Unlock()
-		return out, nil
-	}
-	s.cacheMu.Unlock()
 
-	enabled, err := s.repo.ListEnabled(ctx)
-	if err != nil {
-		return nil, err
+		enabled, err := s.repo.ListEnabled(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]SkillBrief, 0, 8+len(enabled))
+		for _, b := range skills.All() {
+			out = append(out, SkillBrief{Name: b.Name, Title: b.Title, Description: b.Description, Source: SkillSourceBuiltin, Tags: slices.Clone(skills.Tags(b.Name))})
+		}
+		for _, e := range enabled {
+			out = append(out, SkillBrief{Name: e.Name, Title: e.Title, Description: e.Description, Source: SkillSourceImported, Tags: frontmatterTags([]byte(e.FrontmatterJSON))})
+		}
+		s.cacheMu.Lock()
+		// 2. 查询期间如有启停或切版，重新读取，避免已停用技能再显示一个缓存周期。
+		if generation != s.catalogGeneration {
+			s.cacheMu.Unlock()
+			continue
+		}
+		s.catalog, s.catalogAt = out, s.opt.Now()
+		s.cacheMu.Unlock()
+		return copySkillCatalog(out), nil
 	}
-	out := make([]SkillBrief, 0, 8+len(enabled))
-	for _, b := range skills.All() {
-		out = append(out, SkillBrief{Name: b.Name, Title: b.Title, Description: b.Description, Source: SkillSourceBuiltin})
-	}
-	for _, e := range enabled {
-		out = append(out, SkillBrief{Name: e.Name, Title: e.Title, Description: e.Description, Source: SkillSourceImported})
-	}
-	s.cacheMu.Lock()
-	s.catalog, s.catalogAt = out, s.opt.Now()
-	s.cacheMu.Unlock()
-	return append([]SkillBrief(nil), out...), nil
 }
 
 // invalidateCatalog 让目录缓存立刻失效：管理员启停、切版本、改名、删除之后调用。
 func (s *SkillService) invalidateCatalog() {
 	s.cacheMu.Lock()
+	s.catalogGeneration++
 	s.catalog, s.catalogAt = nil, time.Time{}
 	s.cacheMu.Unlock()
 }
 
-// Search 把查询按空白拆成词，在名字、显示名、说明（内置技能还有标签）里做不区分大小写的包含匹配，
+// Search 把查询按空白拆成词，在名字、显示名、说明和标签里做不区分大小写的包含匹配，
 // 命中词越多越靠前，同分保持目录顺序，最多返回 5 个。
 func (s *SkillService) Search(ctx context.Context, query string) ([]SkillBrief, error) {
 	all, err := s.Enabled(ctx)
@@ -81,7 +129,7 @@ func (s *SkillService) Search(ctx context.Context, query string) ([]SkillBrief, 
 	}
 	var hits []hit
 	for _, b := range all {
-		hay := strings.ToLower(b.Name + " " + b.Title + " " + b.Description + " " + strings.Join(skills.Tags(b.Name), " "))
+		hay := strings.ToLower(b.Name + " " + b.Title + " " + b.Description + " " + strings.Join(b.Tags, " "))
 		score := 0
 		for _, w := range words {
 			if strings.Contains(hay, w) {
@@ -137,38 +185,33 @@ func (s *SkillService) resolve(ctx context.Context, name string, pinned uint64) 
 	if err != nil {
 		return nil, err
 	}
-	var v *skillVersionRef
-	if pinned != 0 {
-		if pv, err := s.repo.GetVersionByID(ctx, pinned); err == nil && pv.SkillID == sk.ID {
-			v = &skillVersionRef{id: pv.ID, version: pv.Version, body: pv.BodyText, files: pv.FilesJSON, hasScripts: pv.HasScripts}
-		} else if err != nil && !errors.Is(err, repository.ErrNotFound) {
-			return nil, err
-		}
+	// 1. 与目录一致，当前生效版本必须就绪。已固定的旧版本不能单独授予读取权限。
+	if sk.ActiveVersion == nil {
+		return nil, errcode.ErrSkillNotFound
 	}
-	if v == nil {
-		if sk.ActiveVersion == nil {
-			return nil, errcode.ErrSkillNotFound
+	v, err := s.repo.GetVersion(ctx, sk.ID, *sk.ActiveVersion)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, errcode.ErrSkillNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	// 2. 切版后仍使用本轮选定的同一技能版本，旧版已删除时沿用生效版本。
+	if pinned != 0 && pinned != v.ID {
+		pv, lookupErr := s.repo.GetVersionByID(ctx, pinned)
+		if lookupErr != nil && !errors.Is(lookupErr, repository.ErrNotFound) {
+			return nil, lookupErr
 		}
-		av, err := s.repo.GetVersion(ctx, sk.ID, *sk.ActiveVersion)
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, errcode.ErrSkillNotFound
+		if lookupErr == nil && pv.SkillID == sk.ID {
+			v = pv
 		}
-		if err != nil {
-			return nil, err
-		}
-		v = &skillVersionRef{id: av.ID, version: av.Version, body: av.BodyText, files: av.FilesJSON, hasScripts: av.HasScripts}
 	}
 	files := []SkillFileView{}
-	_ = json.Unmarshal(v.files, &files)
-	return &resolved{pkgID: v.id, content: &SkillContent{Name: sk.Name, Source: SkillSourceImported, VersionID: v.id, Version: v.version, Body: v.body, Files: files, HasScripts: v.hasScripts}}, nil
-}
-
-type skillVersionRef struct {
-	id         uint64
-	version    int
-	body       string
-	files      []byte
-	hasScripts bool
+	_ = json.Unmarshal(v.FilesJSON, &files)
+	return &resolved{pkgID: v.ID, content: &SkillContent{
+		Name: sk.Name, Source: SkillSourceImported, VersionID: v.ID, Version: v.Version,
+		Body: v.BodyText, Files: files, HasScripts: v.HasScripts,
+	}}, nil
 }
 
 // ReadSkill 读技能正文和资源清单，见 SkillLibrary.ReadSkill。
@@ -229,7 +272,7 @@ func (builtinLibrary) Enabled(context.Context) ([]SkillBrief, error) {
 	all := skills.All()
 	out := make([]SkillBrief, len(all))
 	for i, b := range all {
-		out[i] = SkillBrief{Name: b.Name, Title: b.Title, Description: b.Description, Source: SkillSourceBuiltin}
+		out[i] = SkillBrief{Name: b.Name, Title: b.Title, Description: b.Description, Source: SkillSourceBuiltin, Tags: append([]string(nil), skills.Tags(b.Name)...)}
 	}
 	return out, nil
 }
@@ -238,7 +281,7 @@ func (builtinLibrary) Search(_ context.Context, query string) ([]SkillBrief, err
 	found := skills.Search(query)
 	out := make([]SkillBrief, len(found))
 	for i, b := range found {
-		out[i] = SkillBrief{Name: b.Name, Title: b.Title, Description: b.Description, Source: SkillSourceBuiltin}
+		out[i] = SkillBrief{Name: b.Name, Title: b.Title, Description: b.Description, Source: SkillSourceBuiltin, Tags: append([]string(nil), skills.Tags(b.Name)...)}
 	}
 	return out, nil
 }
@@ -262,4 +305,13 @@ func (b builtinLibrary) ReadSkillFile(ctx context.Context, name, _ string, _ uin
 		return nil, nil, err
 	}
 	return nil, c, errcode.ErrInvalidParams.WithMsg("内置技能只有正文，没有资源文件")
+}
+
+// copySkillCatalog 隔离目录缓存与调用方，标签与目录本身都不能共享底层数组。
+func copySkillCatalog(entries []SkillBrief) []SkillBrief {
+	out := slices.Clone(entries)
+	for i := range out {
+		out[i].Tags = slices.Clone(entries[i].Tags)
+	}
+	return out
 }

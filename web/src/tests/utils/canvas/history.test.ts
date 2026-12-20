@@ -238,3 +238,32 @@ describe("组", () => {
     expect(restored).toMatchObject({ width: 300, position: { x: 0, y: 0 } });
   });
 });
+
+describe("导演台舞台字段撤销保护", () => {
+  test("撤销移动节点不回退 scene 与已升级 stage3d", () => {
+    const saved = node(
+      "d1",
+      {
+        kind: "director",
+        label: "导演台",
+        scene: { version: 1, duration: 5 } as unknown as CanvasNodeData["scene"],
+        stage3d: { version: 2, duration: 5, marker: "saved" },
+      },
+      0,
+    );
+    const now = node(
+      "d1",
+      {
+        kind: "director",
+        label: "导演台",
+        scene: { version: 1, duration: 5 } as unknown as CanvasNodeData["scene"],
+        stage3d: { version: 2, duration: 5, marker: "current" },
+      },
+      99,
+    );
+    const [restored] = restoreNodes([saved], [now]);
+    expect(restored.position.x).toBe(0);
+    expect(restored.data.scene).toEqual(now.data.scene);
+    expect(restored.data.stage3d).toEqual(now.data.stage3d);
+  });
+});

@@ -104,8 +104,9 @@ func (reader archiveContextReader) Read(buffer []byte) (int, error) {
 
 func canvasArchiveName(label, kind, mime string, assetID uint64) string {
 	ext := assetMimeExt[mime]
-	directory := map[string]string{"image": "图片", "video": "视频"}[kind]
-	if directory == "" || ext == "" || !strings.HasPrefix(mime, kind+"/") {
+	directory := map[string]string{"image": "图片", "video": "视频", "model3d": "模型"}[kind]
+	mimePrefixOK := strings.HasPrefix(mime, kind+"/") || (kind == assetKindModel3D && mime == assetMimeGLB)
+	if directory == "" || ext == "" || !mimePrefixOK {
 		return ""
 	}
 	clean := strings.Map(func(symbol rune) rune {

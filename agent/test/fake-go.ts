@@ -103,6 +103,7 @@ export interface FakeGoOptions {
   ) => Record<string, unknown> | { error: { status: number; code: number; msg: string } };
   /** 运行准备的出参覆盖项 */
   setup?: Partial<RunSetup>;
+  skillContext?: (message: string) => string;
   prepareError?: { status: number; code: number; msg: string };
   /** Go 的 ID 编码密钥（ID 核对用），默认和 durable 测试里的一样 */
   idKey?: string;
@@ -183,6 +184,9 @@ export async function fakeGo(opts: FakeGoOptions) {
               key: "harnesskey01",
             },
             ...opts.setup,
+            ...(body?.message && opts.skillContext
+              ? { skill_context: opts.skillContext(body.message) }
+              : {}),
           });
         }
         if (path.startsWith(`${base}/tools/`)) {

@@ -107,6 +107,10 @@ func (r *reverter) revertField(n Node, c Change, path string) bool {
 	}
 	if before, ok := c.Before[path]; ok {
 		setField(n, path, before)
+	} else if path == "data.stage3d" {
+		// 旧 data.scene 节点的首次导演台修改包含迁移：普通撤销只回退舞台内容编辑，
+		// 不回退迁移本身；保留 v2 舞台并恢复为旧 scene 的迁移基线，恢复旧版走单独入口。
+		n.Data()[path[5:]] = legacyStateFromData(n.Data()["scene"])
 	} else {
 		delField(n, path)
 	}

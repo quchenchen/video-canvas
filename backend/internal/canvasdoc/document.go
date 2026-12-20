@@ -178,6 +178,10 @@ func (d *Document) checkNode(i int, node map[string]any) error {
 		return fmt.Errorf("%w: 第 %d 个节点不是对象", ErrInvalid, i+1)
 	}
 	id, _ := node["id"].(string)
+	data, _ := node["data"].(map[string]any)
+	if err := validatePortableStage(data); err != nil {
+		return err
+	}
 	for _, h := range hashRefs(node) {
 		if _, ok := d.Assets[h]; !ok {
 			return fmt.Errorf("%w: 节点 %q 引用的素材 %s 不在文件的素材清单里", ErrInvalid, id, shortHash(h))
@@ -188,8 +192,10 @@ func (d *Document) checkNode(i int, node map[string]any) error {
 
 // hashRefs 取出一个节点里出现的所有素材哈希引用（含重复，不校验格式）：
 // data.assetHash、data.outputs[].assetHash、data.params.images / videos / audios 的每一项、
-// data.paramAssets 的键、data.scene.thumbHash，以及角色节点的 data.character.extras[].assetHash 和
-// （mode=audio 的）data.character.voice.assetHash，以及分镜表的 data.storyboard.shots[].image.assetHash。
+// data.paramAssets 的键、data.scene.thumbHash、data.stage3d.thumbHash / glbAssetHash / backdropAssetHash、
+// props[].glbAssetHash、cameras[].lastCaptureAssetHash、snapshots[].assetHash，以及角色节点的
+// data.character.extras[].assetHash 和（mode=audio 的）data.character.voice.assetHash，
+// 以及分镜表的 data.storyboard.shots[].image.assetHash。
 // 校验、导出后的扫描和导入时的改写都靠它统一找引用，新增引用位置只改这里。
 func hashRefs(node map[string]any) []string {
 	data, _ := node["data"].(map[string]any)
@@ -219,8 +225,16 @@ func hashRefs(node map[string]any) []string {
 	}
 	sort.Strings(keys)
 	refs = append(refs, keys...)
-	scene, _ := data["scene"].(map[string]any)
-	refs = appendString(refs, scene["thumbHash"])
+	for _, key := range []string{"scene", "stage3d"} {
+		if key == "scene" && hasStage3DV2(data["stage3d"]) {
+			continue
+		}
+		container, _ := data[key].(map[string]any)
+		refs = appendString(refs, container["thumbHash"])
+	}
+	if container, ok := data["stage3d"].(map[string]any); ok {
+		refs = append(refs, stage3DHashRefs(container)...)
+	}
 	character, _ := data["character"].(map[string]any)
 	extras, _ := character["extras"].([]any)
 	for _, e := range extras {

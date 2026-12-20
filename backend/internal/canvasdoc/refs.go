@@ -40,8 +40,10 @@ func decodePayload(raw []byte) (*payload, error) {
 // CollectRefs 找出画布内容里所有会被导出的素材 ID，供调用方在 Build 之前查出素材哈希。
 //
 // 素材 ID 取自 data.assetId、选中那一版产物的 assetId（其余版本不导出，不收集）、
-// data.params.images / videos / audios 的每一项、data.paramAssets 的键、data.scene.thumb.assetId，
-// 角色节点内嵌的 data.character.extras[].assetId 和（mode=audio 的）data.character.voice.assetId，
+// data.params.images / videos / audios 的每一项、data.paramAssets 的键、data.scene.thumb.assetId、
+// data.stage3d.thumb / glbAssetId / backdropAssetId、props[].glbAssetId、cameras[].lastCaptureAssetId、
+// snapshots[].assetId，角色节点内嵌的 data.character.extras[].assetId 和（mode=audio 的）
+// data.character.voice.assetId，
 // 以及分镜表手传的分镜图 data.storyboard.shots[].image.assetId。
 func CollectRefs(raw []byte) (Refs, error) {
 	p, err := decodePayload(raw)
@@ -52,6 +54,9 @@ func CollectRefs(raw []byte) (Refs, error) {
 	seenAsset := map[string]bool{}
 	for _, node := range p.Nodes {
 		data, _ := node["data"].(map[string]any)
+		if err := prepareStageOutput(data); err != nil {
+			return Refs{}, err
+		}
 		for _, id := range assetIDRefs(data) {
 			if !seenAsset[id] {
 				seenAsset[id] = true
@@ -81,9 +86,18 @@ func assetIDRefs(data map[string]any) []string {
 	}
 	paramAssets, _ := data["paramAssets"].(map[string]any)
 	ids = append(ids, sortedKeys(paramAssets)...)
-	scene, _ := data["scene"].(map[string]any)
-	thumb, _ := scene["thumb"].(map[string]any)
-	ids = appendAssetID(ids, thumb["assetId"])
+	for _, key := range []string{"scene", "stage3d"} {
+		// v2 的 scene 是恢复副本，不随导出/分享交付，也不收集它的缩略图引用。
+		if key == "scene" && hasStage3DV2(data["stage3d"]) {
+			continue
+		}
+		container, _ := data[key].(map[string]any)
+		thumb, _ := container["thumb"].(map[string]any)
+		ids = appendAssetID(ids, thumb["assetId"])
+	}
+	if container, ok := data["stage3d"].(map[string]any); ok {
+		ids = append(ids, stage3DAssetIDs(container)...)
+	}
 	for _, host := range cutMedia(data) {
 		ids = appendAssetID(ids, host["assetId"])
 	}

@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"video-canvas/internal/canvasdoc"
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/logger"
 )
@@ -360,6 +361,9 @@ func applyCollaborationChange(canvasID, actor uint64, batch CanvasCollaborationB
 	return &change, nil
 }
 
+// 首次迁移后保留其版本，后续普通编辑只递增 data.stage3d 的版本。
+const collaborationStage3DMigration = "$stage3d:migrated"
+
 func editCollaborationRecord(record *model.CanvasCollaborationRecord, change CanvasCollaborationChange, actor uint64, batch CanvasCollaborationBatch, result *CanvasCollaborationCommit) (map[string]json.RawMessage, error) {
 	fields, err := decodeCollaborationFields(record.Body, record.FieldVersions)
 	if err != nil {
@@ -377,7 +381,9 @@ func editCollaborationRecord(record *model.CanvasCollaborationRecord, change Can
 			value, _ = json.Marshal(generationInputDigest(input))
 		}
 		guarded := batch.GuardGenerationInputs && field == collaborationGenerationInputField
-		if fields.equal(field, value) && !guarded {
+		// 同一操作重试已由收据处理。另一笔基于旧档的迁移必须先校验目标是否已被创建。
+		staleMigration := field == collaborationStage3DField && fields.versions[collaborationStage3DMigration] > collaborationFieldBase(change, field, batch.BaseRevision)
+		if !guarded && !staleMigration && fields.equal(field, value) {
 			continue
 		}
 		if conflict := fields.editConflict(change, field, batch.BaseRevision); conflict != nil {
@@ -409,6 +415,9 @@ func (fields *collaborationFields) applyVersionedEdit(change CanvasCollaboration
 		return false
 	}
 	fields.versions[field] = revision
+	if field == collaborationStage3DField && canvasdoc.IsLegacyStage3D(fields.protected) {
+		fields.versions[collaborationStage3DMigration] = revision
+	}
 	if field == collaborationGenerationInputField {
 		delete(fields.versions, generationDependencyGuard)
 		if guarded {
@@ -418,13 +427,26 @@ func (fields *collaborationFields) applyVersionedEdit(change CanvasCollaboration
 	return true
 }
 
-func (fields *collaborationFields) editConflict(change CanvasCollaborationChange, field string, base uint64) *CanvasCollaborationConflict {
+func collaborationFieldBase(change CanvasCollaborationChange, field string, base uint64) uint64 {
 	if supplied := change.FieldBases[field]; supplied != 0 {
-		base = supplied
+		return supplied
 	}
+	return base
+}
+
+func (fields *collaborationFields) editConflict(change CanvasCollaborationChange, field string, base uint64) *CanvasCollaborationConflict {
+	base = collaborationFieldBase(change, field, base)
 	version := max(fields.versions[field], fields.versions["$created"], fields.versions["$restored"])
 	if field == collaborationAssetField {
 		version = max(version, fields.versions["data.status"], fields.versions[collaborationOutputField])
+	}
+	if field == collaborationStage3DField && fields.data["stage3d"] == nil {
+		// 首次迁移：目标舞台还不存在时，同一事务内同时校验源 data.scene 版本；
+		// 源场景已被并发改写就按冲突处理，不能拿旧场景生成的舞台静默覆盖。
+		sceneVersion := max(fields.versions[collaborationSceneField], fields.versions["$created"], fields.versions["$restored"])
+		if sceneVersion > base {
+			return &CanvasCollaborationConflict{Kind: change.Kind, ID: change.ID, Field: field, Revision: max(version, sceneVersion), Value: fields.get(field)}
+		}
 	}
 	if version <= base {
 		return nil

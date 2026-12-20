@@ -4,9 +4,9 @@ import type { GraphChange } from "@/utils/canvas/graph-changes";
 
 /**
  * 任务模式：全能创作 / 剧本创编 / 分镜搭建 / 提示词优化 / 短剧助手（只有短剧画布能建，契约 §15）/
- * 后台助手（admin，不绑画布，只有管理员能建，契约见 docs/design/后台Agent助手/一期接口契约.md）
+ * 小镜的独立对话（personal，不绑定画布）/ 后台助手（admin，不绑画布，只有管理员能建，契约见 docs/design/后台Agent助手/一期接口契约.md）
  */
-export type AgentMode = "all" | "script" | "storyboard" | "prompt" | "drama" | "admin";
+export type AgentMode = "all" | "script" | "storyboard" | "prompt" | "drama" | "admin" | "personal";
 
 /** 运行状态 */
 export type AgentRunStatus =
@@ -734,7 +734,7 @@ export interface AgentUndoResult {
   revision: CanvasVersion;
 }
 
-/** @ 弹层里的一个技能：已启用的内置技能与导入技能 */
+/** @ 弹层和技能广场里的一个技能：已启用的内置技能与导入技能 */
 export interface AgentSkillDto {
   /** 技能名，Agent 靠它 skill_read，也是 chip 的 id */
   name: string;
@@ -744,6 +744,8 @@ export interface AgentSkillDto {
   description: string;
   /** 来源：builtin 内置 / imported 导入 */
   source: "builtin" | "imported";
+  /** 技能标签（来自内置技能或导入技能 frontmatter），用于技能广场分组与搜索 */
+  tags?: string[];
 }
 
 /** 对一轮运行的评价：1 点赞，-1 点踩 */

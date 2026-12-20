@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import * as assetApi from "@/api/asset";
 import { canvasSharing } from "@/api/drama/share";
 import { createReadOnlyGraphAdapter } from "@/components/canvas-editor/graph-adapter";
 import { useDirectorStore } from "@/store/director";
@@ -286,6 +287,8 @@ test("导演台刷新沿用查看者的进度和有效机位，移除机位后�
     const { default: SharedDirectorPreview } =
       await import("@/components/director/shared-director-preview");
     const figures = await import("@/utils/director/figure");
+    const webgl = await import("@/utils/director/webgl");
+    const support = spyOn(webgl, "supportsWebGL2").mockReturnValue(true);
     const scene = createDefaultScene();
     const container = document.body.appendChild(document.createElement("div"));
     const root = dom.createRoot(container);
@@ -308,9 +311,144 @@ test("导演台刷新沿用查看者的进度和有效机位，移除机位后�
       expect(useDirectorStore.getState().viewMode).toBe("director");
     } finally {
       load.mockRestore();
+      support.mockRestore();
       await dom.act(async () => root.unmount());
     }
     expect(useDirectorStore.getState().scene).toBeNull();
+  } finally {
+    dom.restore();
+  }
+});
+
+test("共享导演台在浏览器不支持 WebGL2 时说明原因且保持只读", async () => {
+  const dom = await installDom();
+  try {
+    const { default: SharedDirectorPreview } =
+      await import("@/components/director/shared-director-preview");
+    const webgl = await import("@/utils/director/webgl");
+    const support = spyOn(webgl, "supportsWebGL2").mockReturnValue(false);
+    const scene = createDefaultScene();
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = dom.createRoot(container);
+    try {
+      await dom.act(async () => root.render(<SharedDirectorPreview scene={scene} />));
+      expect(container.textContent).toContain("不支持 3D（WebGL2）");
+      expect(container.querySelector("button")?.disabled).toBe(true);
+      expect(useDirectorStore.getState().readOnlyReason).toBe("shared");
+    } finally {
+      support.mockRestore();
+      await dom.act(async () => root.unmount());
+    }
+  } finally {
+    dom.restore();
+  }
+});
+
+test("共享导演台直接使用投影给的画布作用域 Stage3D 素材地址，不请求所有者素材接口", async () => {
+  const dom = await installDom();
+  try {
+    const { default: SharedDirectorPreview } =
+      await import("@/components/director/shared-director-preview");
+    const figures = await import("@/utils/director/figure");
+    const webgl = await import("@/utils/director/webgl");
+    const load = spyOn(figures, "loadFigureModels").mockReturnValue(new Promise(() => {}));
+    const support = spyOn(webgl, "supportsWebGL2").mockReturnValue(true);
+    const getAsset = spyOn(assetApi, "getAsset").mockRejectedValue(new Error("owner only"));
+    const scene = createDefaultScene();
+    scene.props = [
+      {
+        id: "p1",
+        name: "椅子",
+        shape: "glb",
+        glbAssetId: "asset-glb",
+        x: 0,
+        z: 0,
+        yaw: 0,
+        w: 1,
+        h: 1,
+        d: 1,
+      },
+    ];
+    const projected = { "asset-glb": "/api/v1/canvas-media/canvas-1/asset-glb" };
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = dom.createRoot(container);
+    try {
+      await dom.act(async () =>
+        root.render(
+          <SharedDirectorPreview scene={scene} stage3d={undefined} assetUrls={projected} />,
+        ),
+      );
+      await dom.flush();
+      expect(getAsset).not.toHaveBeenCalled();
+      expect(useDirectorStore.getState().assetUrls).toEqual(projected);
+    } finally {
+      await dom.act(async () => root.unmount());
+    }
+    load.mockRestore();
+    support.mockRestore();
+    getAsset.mockRestore();
+  } finally {
+    dom.restore();
+  }
+});
+
+test("共享导演台缺少投影地址时走画布作用域媒体下载而不是所有者接口", async () => {
+  const dom = await installDom();
+  try {
+    const { default: SharedDirectorPreview } =
+      await import("@/components/director/shared-director-preview");
+    const { CanvasIdContext } = await import("@/utils/canvas/canvas-id");
+    const figures = await import("@/utils/director/figure");
+    const webgl = await import("@/utils/director/webgl");
+    const load = spyOn(figures, "loadFigureModels").mockReturnValue(new Promise(() => {}));
+    const support = spyOn(webgl, "supportsWebGL2").mockReturnValue(true);
+    const getAsset = spyOn(assetApi, "getAsset").mockRejectedValue(new Error("owner only"));
+    const request = spyOn(service, "request").mockResolvedValue(
+      new Blob(["glb"], { type: "model/gltf-binary" }) as never,
+    );
+    const create = spyOn(URL, "createObjectURL").mockReturnValue("blob:shared-glb");
+    const scene = createDefaultScene();
+    scene.props = [
+      {
+        id: "p1",
+        name: "椅子",
+        shape: "glb",
+        glbAssetId: "asset-glb",
+        x: 0,
+        z: 0,
+        yaw: 0,
+        w: 1,
+        h: 1,
+        d: 1,
+      },
+    ];
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = dom.createRoot(container);
+    try {
+      await dom.act(async () =>
+        root.render(
+          <CanvasIdContext.Provider value="canvas-1">
+            <SharedDirectorPreview scene={scene} />
+          </CanvasIdContext.Provider>,
+        ),
+      );
+      await dom.flush();
+      expect(getAsset).not.toHaveBeenCalled();
+      expect(request).toHaveBeenCalledWith({
+        url: "/canvas/canvas-1/media/asset-glb",
+        method: "get",
+        responseType: "blob",
+        silent: true,
+      });
+      expect(useDirectorStore.getState().assetUrls["asset-glb"]).toBe("blob:shared-glb");
+    } finally {
+      await dom.act(async () => root.unmount());
+    }
+    load.mockRestore();
+    support.mockRestore();
+    getAsset.mockRestore();
+    request.mockRestore();
+    create.mockRestore();
   } finally {
     dom.restore();
   }

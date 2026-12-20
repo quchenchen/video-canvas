@@ -9,6 +9,7 @@ import (
 
 	"video-canvas/internal/agent/canvasgraph"
 	"video-canvas/internal/agent/prompts"
+	"video-canvas/internal/agent/skills"
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
 	. "video-canvas/internal/service/agent"
@@ -42,8 +43,12 @@ func TestPrepareRun_ModelInfoFromTheSnapshot(t *testing.T) {
 	if m.ContextWindow != 200000 || m.MaxTokens != 8192 || !m.Vision {
 		t.Errorf("模型信息: %+v", m)
 	}
-	if got.SystemPrompt != prompts.SystemWithSkills("all", nil) {
-		t.Error("没有技能时系统提示词就是 System(mode)")
+	var wantCatalog []prompts.SkillItem
+	for _, s := range skills.All() {
+		wantCatalog = append(wantCatalog, prompts.SkillItem{Name: s.Name, Description: s.Description})
+	}
+	if got.SystemPrompt != prompts.SystemWithSkills("all", wantCatalog) || !strings.Contains(got.SystemPrompt, "## 可用技能") {
+		t.Errorf("系统提示词应带上内置技能目录:\n%s", got.SystemPrompt)
 	}
 	if got.FirstMessage != "" {
 		t.Errorf("没传消息就没有第一条消息（续跑用）: %q", got.FirstMessage)

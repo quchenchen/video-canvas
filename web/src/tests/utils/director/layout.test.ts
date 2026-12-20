@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  COLLAPSED_TIMELINE_HEIGHT,
   DEFAULT_PANELS,
   FLOATING_FRAME,
   HEADER_HEIGHT,
@@ -12,7 +13,22 @@ import {
   fitPanels,
   floatingFrame,
   panelMax,
+  resolveWorkbenchLayout,
 } from "@/utils/director/layout";
+
+test("小镜分走右侧空间后，点击已折叠的资产栏可直接使用抽屉", () => {
+  const canDock = (width: number, sidebarOpen: boolean) =>
+    resolveWorkbenchLayout({
+      area: { width, height: 720 },
+      sizes: DEFAULT_PANELS,
+      assetsOpen: false,
+      sidebarOpen,
+    }).canDockAssets;
+  expect(canDock(1024 - 380, false)).toBe(false);
+  expect(canDock(1280 - 380, false)).toBe(true);
+  expect(canDock(880, true)).toBe(false);
+  expect(canDock(1024, true)).toBe(true);
+});
 
 describe("取景框尺寸：在给定的空间里放下最大的、保持画幅的矩形", () => {
   test("空间比画幅更扁：高度顶满，两边留白", () => {
@@ -133,5 +149,138 @@ describe("面板尺寸", () => {
     expect(panelMax("assets", DEFAULT_PANELS, { width: 100, height: 100 }, true)).toBe(
       PANEL_LIMITS.assets.min,
     );
+  });
+});
+
+describe("按实际剩余空间自动折叠布局", () => {
+  const minSizes = { assets: 200, sidebar: 240, timeline: 140, split: 0.5 };
+
+  test("最小面板全开恰好需要 852×408，视口保持 360×220", () => {
+    const layout = resolveWorkbenchLayout({
+      area: { width: 852, height: 408 },
+      sizes: minSizes,
+      assetsOpen: true,
+    });
+    expect(layout.assetsOpen).toBe(true);
+    expect(layout.sidebarOpen).toBe(true);
+    expect(layout.timelineMode).toBe("expanded");
+    expect(layout.timelineHeight).toBe(140);
+    expect(layout.viewport).toEqual(MIN_VIEWPORT);
+    expect(layout.autoCollapsed).toEqual({ assets: false, sidebar: false, timeline: false });
+  });
+
+  test("768×1024：先收资产栏，保留右栏，不改用户偏好", () => {
+    const input = {
+      area: { width: 768, height: 1024 },
+      sizes: { ...DEFAULT_PANELS },
+      assetsOpen: true,
+    };
+    const snapshot = structuredClone(input);
+    const layout = resolveWorkbenchLayout(input);
+    expect(layout.assetsOpen).toBe(false);
+    expect(layout.sidebarOpen).toBe(true);
+    expect(layout.timelineMode).toBe("expanded");
+    expect(layout.viewport).toEqual({ width: 768 - NAV_WIDTH - 280, height: 1024 - 48 - 200 });
+    expect(layout.viewport.width).toBeGreaterThanOrEqual(MIN_VIEWPORT.width);
+    expect(layout.autoCollapsed).toEqual({ assets: true, sidebar: false, timeline: false });
+    expect(layout.sizes).toEqual({ ...DEFAULT_PANELS });
+    expect(input).toEqual(snapshot);
+  });
+
+  test("资产栏收起后右栏单独仍放不下时，再收右栏", () => {
+    const layout = resolveWorkbenchLayout({
+      area: { width: 768, height: 1024 },
+      sizes: { ...DEFAULT_PANELS, sidebar: 480 },
+      assetsOpen: true,
+    });
+    expect(layout.assetsOpen).toBe(false);
+    expect(layout.sidebarOpen).toBe(false);
+    expect(layout.viewport.width).toBe(768 - NAV_WIDTH);
+    expect(layout.autoCollapsed.assets).toBe(true);
+    expect(layout.autoCollapsed.sidebar).toBe(true);
+  });
+
+  test("812×375：收资产栏并把时间轴折成单行条，视口约 520×283", () => {
+    const layout = resolveWorkbenchLayout({
+      area: { width: 812, height: 375 },
+      sizes: minSizes,
+      assetsOpen: true,
+    });
+    expect(layout.assetsOpen).toBe(false);
+    expect(layout.sidebarOpen).toBe(true);
+    expect(layout.timelineMode).toBe("compact");
+    expect(layout.timelineHeight).toBe(COLLAPSED_TIMELINE_HEIGHT);
+    expect(layout.viewport).toEqual({
+      width: 812 - NAV_WIDTH - 240,
+      height: 375 - HEADER_HEIGHT - COLLAPSED_TIMELINE_HEIGHT,
+    });
+    expect(layout.autoCollapsed).toEqual({ assets: true, sidebar: false, timeline: true });
+  });
+
+  test("小于 768 宽：两侧栏默认都不停靠，时间轴默认折叠", () => {
+    const layout = resolveWorkbenchLayout({
+      area: { width: 700, height: 900 },
+      sizes: { ...DEFAULT_PANELS },
+      assetsOpen: true,
+    });
+    expect(layout.assetsOpen).toBe(false);
+    expect(layout.sidebarOpen).toBe(false);
+    expect(layout.timelineMode).toBe("compact");
+    expect(layout.timelineHeight).toBe(COLLAPSED_TIMELINE_HEIGHT);
+    expect(layout.viewport).toEqual({
+      width: 700 - NAV_WIDTH,
+      height: 900 - HEADER_HEIGHT - COLLAPSED_TIMELINE_HEIGHT,
+    });
+    expect(layout.autoCollapsed).toEqual({ assets: true, sidebar: true, timeline: true });
+  });
+
+  test("极短屏：时间轴作为浮层，不挤压中央视口", () => {
+    const layout = resolveWorkbenchLayout({
+      area: { width: 700, height: 250 },
+      sizes: { ...DEFAULT_PANELS },
+      assetsOpen: true,
+    });
+    expect(layout.timelineMode).toBe("overlay");
+    expect(layout.timelineHeight).toBe(0);
+    expect(layout.viewport.height).toBe(250 - HEADER_HEIGHT);
+  });
+
+  test("用户已收起时间轴时不再展开；宽屏右栏单独可放下才保留", () => {
+    const collapsed = resolveWorkbenchLayout({
+      area: { width: 1400, height: 900 },
+      sizes: { ...DEFAULT_PANELS },
+      assetsOpen: false,
+      timelineOpen: false,
+    });
+    expect(collapsed.timelineMode).toBe("compact");
+    expect(collapsed.assetsOpen).toBe(false);
+
+    const fits = resolveWorkbenchLayout({
+      area: { width: 900, height: 900 },
+      sizes: { assets: 300, sidebar: 280, timeline: 200, split: 0.5 },
+      assetsOpen: true,
+    });
+    expect(fits.assetsOpen).toBe(false);
+    expect(fits.sidebarOpen).toBe(true);
+    expect(fits.viewport.width).toBe(900 - NAV_WIDTH - 280);
+
+    const excluded = resolveWorkbenchLayout({
+      area: { width: 700, height: 900 },
+      sizes: { ...DEFAULT_PANELS },
+      assetsOpen: false,
+      sidebarOpen: false,
+    });
+    expect(excluded.sidebarOpen).toBe(false);
+    expect(excluded.viewport.width).toBe(700 - NAV_WIDTH);
+  });
+
+  test("非法尺寸不会产生负视口", () => {
+    const layout = resolveWorkbenchLayout({
+      area: { width: -10, height: Number.NaN },
+      sizes: { assets: Number.NaN, sidebar: -1, timeline: 9999, split: 0.5 },
+      assetsOpen: true,
+    });
+    expect(layout.viewport).toEqual({ width: 0, height: 0 });
+    expect(layout.timelineMode).toBe("overlay");
   });
 });

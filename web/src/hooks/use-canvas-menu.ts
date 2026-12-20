@@ -36,7 +36,12 @@ import type {
 } from "@/types";
 import { isBlankCanvas } from "@/utils/canvas/blank-canvas";
 import { isGroupNode } from "@/utils/canvas/group";
-import { canLinkFrom, opForLink, partitionLinkable } from "@/utils/canvas/link-rule";
+import {
+  canLinkFrom,
+  linkDecisionFrom,
+  opForLink,
+  partitionLinkable,
+} from "@/utils/canvas/link-rule";
 import { takeUploadFile } from "@/utils/canvas/media";
 import { probeFileAspect } from "@/utils/canvas/media-aspect";
 import { topLeftFromAnchor } from "@/utils/canvas/placement";
@@ -88,10 +93,14 @@ export function useCanvasMenu({ setNodes, setEdges, defaultModels }: UseCanvasMe
   // 新连线直接套上流动高亮：AnimatedSvgEdge 必须拿到 data.shape 才渲染得出光点
   const onConnect = useCallback<OnConnect>(
     (connection) => {
+      /** 协作更新可能改变拖线时的素材。写边前再读一次，提示统一交给松手回调。 */
+      const source = getNode(connection.source);
+      const target = getNode(connection.target);
+      if (!source || !target || !canLinkFrom(source.data, "source", target.data)) return;
       setEdges((eds) => addEdge({ ...connection, ...ANIMATED_EDGE_OPTIONS }, eds));
       switchOpForLink(connection.source, connection.target);
     },
-    [setEdges, switchOpForLink],
+    [getNode, setEdges, switchOpForLink],
   );
 
   // 拉出端是 source 时对方是下游，是 target 时反过来
@@ -158,14 +167,20 @@ export function useCanvasMenu({ setNodes, setEdges, defaultModels }: UseCanvasMe
   // 连线松手：落在别的节点身上就直接接过去，落在空白处才在线头弹菜单建新节点
   const onConnectEnd = useCallback<OnConnectEnd>(
     (event, connectionState) => {
-      // toNode 才是可靠的落点判断，event.target 会被 pointer capture 骗到
-      if (connectionState.toNode || !connectionState.fromHandle || !connectionState.from) {
-        return;
-      }
-
-      const { from, fromHandle, fromPosition } = connectionState;
+      const { from, fromHandle, fromPosition, toNode, toHandle } = connectionState;
+      if (!fromHandle || !from) return;
       const source = getNode(fromHandle.nodeId);
       if (!source) return;
+
+      /** 连接点交给 xyflow 建边。被拒绝时仍会收到 toNode，只在松手时提示一次。 */
+      if (toNode) {
+        if (source.id === toNode.id || fromHandle.type === toHandle?.type) return;
+        const target = getNode(toNode.id);
+        if (!target || isGroupNode(target)) return;
+        const { reason } = linkDecisionFrom(source.data, fromHandle.type, target.data);
+        if (reason) toast.info(reason);
+        return;
+      }
 
       const { clientX, clientY } = "changedTouches" in event ? event.changedTouches[0] : event;
       const screen = { x: clientX, y: clientY };
@@ -176,19 +191,17 @@ export function useCanvasMenu({ setNodes, setEdges, defaultModels }: UseCanvasMe
        * 落在节点中间它给不出 toNode，得自己拿落点和节点矩形比。
        * 从后往前找，后加的节点画在上层，压住谁就接谁。
        */
-      const target = getNodes()
-        .slice()
-        .reverse()
-        .find((node) => {
-          if (node.id === source.id || isGroupNode(node)) return false;
-          if (!canLinkFrom(source.data, fromHandle.type, node.data)) return false;
-
-          const internalNode = getInternalNode(node.id);
-          return !!internalNode && !!getNodeHit(internalNode, flow);
-        });
-
-      if (target) {
-        connectNodes(source.id, fromHandle.id ?? null, fromHandle.type, target.id);
+      for (const node of getNodes().slice().reverse()) {
+        if (node.id === source.id || isGroupNode(node)) continue;
+        const internalNode = getInternalNode(node.id);
+        if (!internalNode || !getNodeHit(internalNode, flow)) continue;
+        const { allowed, reason } = linkDecisionFrom(source.data, fromHandle.type, node.data);
+        if (reason) {
+          toast.info(reason);
+          return;
+        }
+        if (!allowed) continue;
+        connectNodes(source.id, fromHandle.id ?? null, fromHandle.type, node.id);
         return;
       }
 
@@ -214,10 +227,15 @@ export function useCanvasMenu({ setNodes, setEdges, defaultModels }: UseCanvasMe
    * 拦不到菜单那一步，只能在这儿兜着。
    */
   const placeNode = useCallback(
-    (kind: NodeKind, placement: CanvasMenuState, extra?: Partial<CanvasNodeData>) => {
+    (
+      kind: NodeKind,
+      placement: CanvasMenuState,
+      extra?: Partial<CanvasNodeData>,
+      reservedId?: string,
+    ) => {
       const meta = NODE_META.get(kind) ?? NODE_LIBRARY[0];
       const { connection, group } = placement;
-      const id = crypto.randomUUID();
+      const id = reservedId ?? crypto.randomUUID();
       // 拉线生成时让落点落在新节点自己的连接点上，线头才不会飘在半空；从多选区拉出同理，接在新节点左侧
       const anchor: [number, number] = group
         ? [0, 0.5]
@@ -251,16 +269,19 @@ export function useCanvasMenu({ setNodes, setEdges, defaultModels }: UseCanvasMe
       };
 
       // 新节点直接选中：面板浮出来就能写提示词
-      setNodes((nds) =>
-        nds
+      setNodes((nds) => {
+        // 投递重放或画布已更新时，不重复添加首个导演台。
+        if (reservedId && nds.some((n) => n.id === id || n.data.kind === "director")) return nds;
+        return nds
           .map((item) => (item.selected ? { ...item, selected: false } : item))
-          .concat({ ...node, selected: true }),
-      );
+          .concat({ ...node, selected: true });
+      });
 
       const from = connection && getNode(connection.nodeId);
-      const connected =
-        !!connection && !!from && canLinkFrom(from.data, connection.handleType, node.data);
-
+      const decision =
+        connection && from && linkDecisionFrom(from.data, connection.handleType, node.data);
+      const connected = decision?.allowed ?? false;
+      if (decision?.reason) toast.info(decision.reason);
       if (connection && connected) {
         connectNodes(connection.nodeId, connection.handleId, connection.handleType, id);
       }
@@ -274,7 +295,11 @@ export function useCanvasMenu({ setNodes, setEdges, defaultModels }: UseCanvasMe
         const { linkable, skipped } = partitionLinkable(sources, node.data);
         for (const source of linkable) connectNodes(source.id, null, "source", id);
         if (skipped.length > 0) {
-          toast.info(`${skipped.length} 个节点接不到${meta.label}上，已跳过`);
+          const reason = skipped
+            .map((source) => linkDecisionFrom(source, "source", node.data).reason)
+            .find(Boolean);
+          const notice = `${skipped.length} 个节点接不到${meta.label}上，已跳过`;
+          toast.info(reason ? `${notice}。${reason}` : notice);
         }
       }
 
@@ -295,8 +320,18 @@ export function useCanvasMenu({ setNodes, setEdges, defaultModels }: UseCanvasMe
 
   /** 不经过菜单，直接在画布坐标 flow 处建一个节点（底部工具条、空状态卡片用） */
   const addNodeAt = useCallback(
-    (kind: NodeKind, flow: { x: number; y: number }, extra?: Partial<CanvasNodeData>) =>
-      placeNode(kind, { screen: flowToScreenPosition(flow), flow, connection: null }, extra).id,
+    (
+      kind: NodeKind,
+      flow: { x: number; y: number },
+      extra?: Partial<CanvasNodeData>,
+      reservedId?: string,
+    ) =>
+      placeNode(
+        kind,
+        { screen: flowToScreenPosition(flow), flow, connection: null },
+        extra,
+        reservedId,
+      ).id,
     [flowToScreenPosition, placeNode],
   );
 

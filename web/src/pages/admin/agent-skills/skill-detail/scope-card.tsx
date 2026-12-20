@@ -12,10 +12,10 @@ import {
   type SkillScopeKey,
 } from "@/utils/admin/agent-skill";
 
-const GROUP_LABEL = { canvas: "画布", drama: "短剧工作室" } as const;
+const GROUP_LABEL = { canvas: "技能广场与对话", drama: "短剧工作室" } as const;
 
 /**
- * 技能详情右侧「用在哪里」：画布 Agent 与短剧五个环节，六个平级开关，点了即生效（由 onToggle 提交），没有保存按钮。
+ * 技能详情右侧「用在哪里」：小镜的独立对话与画布对话共用一个开关，与短剧五个环节独立，六个平级开关，点了即生效（由 onToggle 提交），没有保存按钮。
  * 整行可点；不可用的开关置灰，悬停写原因；正在提交的那一行禁用，其他行照常可点。
  * @param item 技能
  * @param busy 正在提交的场景
@@ -62,7 +62,17 @@ export function ScopeCard({
                 reason && "text-muted-foreground",
               )}
             >
-              <span className="min-w-0 flex-1">{scope.name}</span>
+              <span className="min-w-0 flex-1">
+                {scope.name}
+                {scope.key === "agent" && (
+                  <span className="text-muted-foreground mt-1 block text-xs leading-relaxed">
+                    {item.readonly
+                      ? "内置技能随版本发布。"
+                      : "启用后将出现在技能广场和小镜技能列表中。"}
+                    独立对话不能直接操作画布或运行脚本。
+                  </span>
+                )}
+              </span>
               <span className="inline-flex" onClick={(event) => event.stopPropagation()}>
                 <ReasonTooltip reason={reason}>
                   <Switch

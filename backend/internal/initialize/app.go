@@ -38,6 +38,7 @@ import (
 	"video-canvas/internal/release"
 	"video-canvas/internal/repository"
 	"video-canvas/internal/router"
+	"video-canvas/internal/sculta"
 	"video-canvas/internal/service"
 	agentsvc "video-canvas/internal/service/agent"
 	"video-canvas/internal/stepkit"
@@ -229,6 +230,7 @@ func NewApp(cfg *config.Config) (*App, error) {
 	canvasProjectSvc := service.NewCanvasProjectService(canvasProjectRepo,
 		service.WithCoverURL(func(key string) string { return assetSvc.FileURL(key) + "?v=thumb" }),
 		service.WithSegmentVideos(dramaSegments), service.WithScriptDocuments(scriptCanvas),
+		service.WithNodeAssetLookup(assetRepo.ListOwnedNodeAssets),
 		service.WithCanvasBroadcaster(hub),                             // 节点级编辑写库后推 canvas.patch
 		service.WithCanvasModelOps(service.RegistryModelOps(aiCfgSvc))) // 按模型能力校验 mode，与 Agent 一致
 	// 短剧和环节协议层共用同一个 LLM 网关实例，渠道限流（RPS / 并发）才是对两者合计生效。
@@ -291,6 +293,11 @@ func NewApp(cfg *config.Config) (*App, error) {
 	agentRepo := repository.NewAgentRepository(db)
 	// Agent 技能库：整包存在素材所用的对象存储里（key 前缀 agent-skills/，不会被 /files 公开路由读到：那里只认有素材记录的 key）
 	agentCanvasSvc := agentsvc.NewAgentCanvasService(agentRepo, hub)
+	// 两个入口共用同一个受限进程池，避免并发超出单实例容量。
+	scultaSvc := service.NewScultaService(sculta.New(cfg.Sculta.Bin), assetSvc)
+	agentCanvasSvc.SetScultaBuilder(scultaSvc.BuildForAgent)
+	agentCanvasSvc.SetScultaAvailable(scultaSvc.Available)
+	agentCanvasSvc.SetScultaCustomBuilder(scultaSvc)
 	canvasShares := repository.NewCanvasShareRepository(db)
 	canvasGuard := service.AgentCanvasDeliveryGuard(cfg.Agent)
 	collaborationSvc := service.NewCanvasCollaborationService(collaborationRepo, canvasShares, canvasGuard, cfg.Canvas.CollaborationEnabled).
@@ -358,7 +365,7 @@ func NewApp(cfg *config.Config) (*App, error) {
 	// 插件与渠道管理：aiChannelRepo 同时负责审计日志；变更后经 aiCfgSvc 刷新 Registry
 	// 内置插件按 key + version 登记（在 runner 就绪之后）；失败只记日志，不阻止启动
 	regCtx, regCancel := context.WithTimeout(context.Background(), time.Minute)
-	registerBuiltinPlugins(regCtx, aiPluginSvc)
+	registerBuiltinPlugins(regCtx, aiPluginSvc, cfg.Server.PluginTakeover)
 	regCancel()
 
 	// 生成任务队列（River）：任务调度、并发、重试之外的实例心跳与救回都交给它；业务处理仍是 worker。
@@ -482,6 +489,7 @@ func NewApp(cfg *config.Config) (*App, error) {
 		GenerationTask: handler.NewGenerationTaskHandler(taskSvc),
 		WS:             handler.NewWSHandler(ticketStore, hub, cfg.Server.AllowedOrigins),
 		Asset:          handler.NewAssetHandler(assetSvc),
+		Sculta:         handler.NewScultaHandler(scultaSvc),
 		AssetLibrary: handler.NewAssetLibraryHandler(service.NewAssetLibraryService(service.AssetLibraryDeps{
 			Folders: repository.NewAssetFolderRepository(db), Items: repository.NewAssetLibraryRepository(db),
 			Assets: assetRepo, Canvases: canvasProjectRepo, Views: assetSvc,

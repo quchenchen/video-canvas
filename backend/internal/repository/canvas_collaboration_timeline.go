@@ -70,7 +70,7 @@ func validCollaborationTimelineMillis(value any) bool {
 }
 
 // visitCollaborationTimelineReferences 让剪辑片段复用协作素材导入与成员地址投影。
-func visitCollaborationTimelineReferences(timeline collaborationObject, visit collaborationReference) error {
+func visitCollaborationTimelineReferences(timeline collaborationObject, visit func(collaborationReference) error) error {
 	tracks, _ := timeline["tracks"].([]any)
 	for _, item := range tracks {
 		track, _ := item.(collaborationObject)
@@ -80,7 +80,7 @@ func visitCollaborationTimelineReferences(timeline collaborationObject, visit co
 			host, _ := clip["host"].(collaborationObject)
 			if _, hasAsset := host["assetId"]; hasAsset {
 				kind, _ := clip["type"].(string)
-				if err := visit(host, "src", kind); err != nil {
+				if err := visitCollaborationReference(host, "src", kind, visit); err != nil {
 					return err
 				}
 			}

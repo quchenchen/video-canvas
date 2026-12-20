@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Plus, Search, Workflow } from "lucide-react";
+import { Plus, Search, Sparkles, Workflow } from "lucide-react";
 
 import { ChromeTooltip } from "@/components/canvas/chrome/chrome";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useSkillCatalog } from "@/hooks/use-skill-catalog";
 import { cn } from "@/lib/utils";
 import type { Chip } from "@/utils/agent/chips";
 import { filterSkills } from "@/utils/agent/skills";
@@ -16,14 +17,16 @@ import {
   AGENT_PICKER_PANEL,
   AGENT_PICKER_ROW,
 } from "./styles";
-import { useSkillCatalog } from "./use-skill-catalog";
 
-/** 搜索已启用的技能，选中后插入引用并关闭弹层。 */
+/** 搜索已启用的技能，选中后插入引用并关闭弹层；底部可进入完整技能广场。 */
 export function SkillPopover({
   onPick,
+  onOpenPlaza,
   disabled,
 }: {
   onPick: (chip: Chip) => void;
+  /** 新标签页打开技能广场；不传时只保留快速搜索列表 */
+  onOpenPlaza?: () => void;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -112,6 +115,24 @@ export function SkillPopover({
               </li>
             ))}
           </ul>
+        )}
+        {onOpenPlaza && (
+          <div className="border-chrome-border shrink-0 border-t p-1.5">
+            <button
+              type="button"
+              aria-label="打开技能广场"
+              onClick={() => {
+                setOpen(false);
+                setQuery("");
+                onOpenPlaza();
+              }}
+              className="hover:bg-chrome-hover focus-visible:ring-node-ring/60 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs outline-none focus-visible:ring-2"
+            >
+              <Sparkles aria-hidden className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 font-medium">打开技能广场</span>
+              <span className="text-muted-foreground shrink-0 text-[11px]">查看全部技能</span>
+            </button>
+          </div>
         )}
       </PopoverContent>
     </Popover>

@@ -13,19 +13,15 @@ import {
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 
-import type { FigureModel, PoseId } from "@/types";
+import type { FigureModel, PoseId, Stage3DPoseJoints } from "@/types";
 
+import { FIGURE_HEIGHT, FIGURE_MODELS, FIGURE_TOP } from "./figure-constants";
+import { mergeJointRotations } from "@/utils/stage3d/joint-editor";
 import { applyBoneRotations, captureRest, type RestPose } from "./pose";
 import { POSE_ROTATIONS } from "./poses";
 
-/** 人物站直时的身高（米） */
-export const FIGURE_HEIGHT: Record<FigureModel, number> = { male: 1.78, female: 1.68 };
-
-/** 人物头顶往上的高度（米，未缩放）：名字标签摆在这上面，留出举手的余地 */
-export const FIGURE_TOP = 1.95;
-
-/** 所有人台模型 */
-export const FIGURE_MODELS: readonly FigureModel[] = ["male", "female"];
+export { FIGURE_HEIGHT, FIGURE_MODELS, FIGURE_TOP };
+export { FIGURE_SCALE_RANGE, clampFigureScale } from "./figure-constants";
 
 /**
  * 人台模型的地址：Quaternius Universal Base Characters 的 Superhero 男、女，处理成灰色无贴图，
@@ -267,7 +263,13 @@ function createCapsuleFigure(material: MeshStandardMaterial): Group {
  * 每个人物有自己的材质，着色用人物的颜色。
  * @param options.model 男性或女性，缺省男性
  */
-export function createFigure(options: { pose: PoseId; color: string; model?: FigureModel }): {
+export function createFigure(options: {
+  pose: PoseId;
+  color: string;
+  model?: FigureModel;
+  /** 关节微调：叠加在姿势预设上的骨骼旋转增量 */
+  joints?: Stage3DPoseJoints | null;
+}): {
   group: Group;
   material: MeshStandardMaterial;
 } {
@@ -291,7 +293,10 @@ export function createFigure(options: { pose: PoseId; color: string; model?: Fig
     // 包围球是静止姿势下算的，躺下、举手后会被误裁掉
     mesh.frustumCulled = false;
   });
-  applyBoneRotations(skinned.skeleton, template.rest, POSE_ROTATIONS[options.pose]);
+  const rotations = options.joints
+    ? mergeJointRotations(POSE_ROTATIONS[options.pose], options.joints)
+    : POSE_ROTATIONS[options.pose];
+  applyBoneRotations(skinned.skeleton, template.rest, rotations);
 
   const body = new Group();
   body.scale.setScalar(template.scale);

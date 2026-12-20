@@ -3,10 +3,16 @@ import { Color, Fog, PerspectiveCamera, Scene, WebGLRenderer } from "three";
 
 import type { CameraPose, DirectorScene } from "@/types";
 
-import { ASPECT_RATIO } from "./export";
+import { aspectRatioOf } from "./export";
 import { loadFigureModels } from "./figure";
 import { sampleCamera, sampleCharacter } from "./sample";
-import { STAGE_BACKGROUND, type PoseLookup, applyCameraPose, createStage } from "./stage";
+import {
+  STAGE_BACKGROUND,
+  type PoseLookup,
+  type StageVisuals,
+  applyCameraPose,
+  createStage,
+} from "./stage";
 
 /** 主视口、小窗、离屏渲染共用的 three 场景底色和雾 */
 export function createThreeScene(): Scene {
@@ -30,8 +36,13 @@ export function createShotRenderer() {
   const camera = new PerspectiveCamera(50, 16 / 9, 0.05, 200);
 
   /** 按给定的站位和机位状态拍一帧（机位小窗用：带着临时姿态和拖动中的机位） */
-  const renderPose = (scene: DirectorScene, poseOf: PoseLookup, cameraPose: CameraPose) => {
-    stage.sync(scene, poseOf);
+  const renderPose = (
+    scene: DirectorScene,
+    poseOf: PoseLookup,
+    cameraPose: CameraPose,
+    visuals?: StageVisuals,
+  ) => {
+    stage.sync(scene, poseOf, { visuals });
     const { width, height } = renderer.domElement;
     applyCameraPose(camera, cameraPose, width / height || 16 / 9);
     renderer.render(threeScene, camera);
@@ -45,7 +56,7 @@ export function createShotRenderer() {
      * 拍一帧：人物取 t 秒时的站位，机位取 t 秒时的状态。
      * @returns 机位不存在时 false
      */
-    render: (scene: DirectorScene, cameraId: string, t: number) => {
+    render: (scene: DirectorScene, cameraId: string, t: number, visuals?: StageVisuals) => {
       const target = scene.cameras.find((c) => c.id === cameraId);
       if (!target) return false;
       renderPose(
@@ -55,10 +66,13 @@ export function createShotRenderer() {
           return character ? sampleCharacter(character, t) : undefined;
         },
         sampleCamera(target, t),
+        visuals,
       );
       return true;
     },
     renderPose,
+    /** 等离屏舞台的背景/GLB 资源加载完（首帧前用） */
+    ready: () => stage.whenReady(),
     toBlob: (type = "image/png", quality?: number) =>
       new Promise<Blob>((resolve, reject) =>
         renderer.domElement.toBlob(
@@ -80,10 +94,13 @@ export function createShotRenderer() {
 const THUMB_LONG_SIDE = 480;
 
 /** 用当前机位拍 0 秒的画面当节点缩略图；没有机位返回 null */
-export async function renderThumbnail(scene: DirectorScene): Promise<Blob | null> {
+export async function renderThumbnail(
+  scene: DirectorScene,
+  visuals?: StageVisuals,
+): Promise<Blob | null> {
   const camera = scene.cameras.find((c) => c.id === scene.activeCameraId) ?? scene.cameras[0];
   if (!camera) return null;
-  const ratio = ASPECT_RATIO[camera.aspect];
+  const ratio = aspectRatioOf(camera.aspect);
   // 缩略图里的人物要是人台，不是简化形体：把场景里用到的男、女模型都读好
   await loadFigureModels(scene.characters.map((c) => c.model ?? "male"));
   const shot = createShotRenderer();
@@ -92,7 +109,9 @@ export async function renderThumbnail(scene: DirectorScene): Promise<Blob | null
       ratio >= 1 ? THUMB_LONG_SIDE : Math.round(THUMB_LONG_SIDE * ratio),
       ratio >= 1 ? Math.round(THUMB_LONG_SIDE / ratio) : THUMB_LONG_SIDE,
     );
-    shot.render(scene, camera.id, 0);
+    shot.render(scene, camera.id, 0, visuals);
+    await shot.ready();
+    shot.render(scene, camera.id, 0, visuals);
     return await shot.toBlob("image/jpeg", 0.85);
   } finally {
     shot.dispose();

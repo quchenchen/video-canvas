@@ -37,6 +37,8 @@ export type CanvasEditorCommands = {
 export type CanvasEditorApi = CanvasEditorCommands & {
   canvasId: string;
   graphAdapter: CanvasGraphAdapter;
+  /** 仅在视口与画布保存流程均初始化后为真，命令执行前读取最新值。 */
+  readonly initialized: boolean;
   /** 当前工作台会话，由 CanvasEditor 的会话宿主注册；嵌入式编辑器可以为空。 */
   session?: CanvasSession | null;
   title: string;
@@ -58,6 +60,8 @@ export type CanvasEditorApi = CanvasEditorCommands & {
   setMinimap: (open: boolean) => void;
   /** 在视口中心新建一个指定种类的节点（页面的底栏、空状态用） */
   addAtCenter: (kind: NodeKind) => void;
+  /** 来自技能广场的指定编号。按编辑器的正常创建、撤销和保存流程添加导演台。 */
+  createDirectorAtCenter: (id: string) => void;
   /** 选文件上传，节点落在视口中心 */
   uploadAtCenter: () => void;
   /** 打开资产库弹框，引入的素材落在视口中心 */

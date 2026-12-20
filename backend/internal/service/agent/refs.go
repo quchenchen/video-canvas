@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 
 	"video-canvas/internal/agent/canvasgraph"
 	"video-canvas/internal/pkg/errcode"
@@ -38,21 +39,40 @@ func ParseAgentChips(msg string) []AgentChip {
 	return out
 }
 
-// checkRefs 校验消息里的引用，并把选中的节点里已经不存在的去掉（界面状态过期不该拦住发送）：
-//   - 节点必须在这张画布上；
-//   - 模型必须是已发布的生成模型（agent 模型不是生成模型，不能引用）；没有配置注册表时不校验；
-//   - 技能必须是内置技能；
-//   - 素材附件暂不支持（Agent 没有按素材 id 取用素材的工具，图片请先放进画布再引用节点）。
-//
-// 不合法返回 10001 并点名是哪个引用。返回过滤后的选中节点。
-func (s *AgentService) checkRefs(ctx context.Context, userID, canvasID uint64, msg string, selection []string) ([]string, error) {
+// messageChips 在创建运行与准备模型请求时使用相同的引用限制，后者也覆盖插话和恢复。
+func (b *AgentBridge) messageChips(msg string, personal bool) ([]AgentChip, error) {
 	chips := ParseAgentChips(msg)
 	if len(chips) > maxMessageChips {
 		return nil, errcode.ErrInvalidParams.WithMsg(fmt.Sprintf("一条消息最多引用 %d 个对象", maxMessageChips))
 	}
+	if personal {
+		for _, chip := range chips {
+			if chip.Type != "skill" && chip.Type != "model" {
+				return nil, errcode.ErrInvalidParams.WithMsg("独立对话无法引用画布节点或素材编号，请直接上传图片或进入画布")
+			}
+		}
+	}
+	if slices.Contains(b.disabledTools, "skill_read") && hasChipType(chips, "skill") {
+		return nil, errcode.ErrInvalidParams.WithMsg("技能读取已停用，请移除技能后再发送")
+	}
+	return chips, nil
+}
+
+// checkRefs 校验消息里的引用，并把选中的节点里已经不存在的去掉（界面状态过期不该拦住发送）：
+//   - 节点必须在这张画布上；
+//   - 模型必须是已发布的生成模型（agent 模型不是生成模型，不能引用）；没有配置注册表时不校验；
+//   - 技能必须是内置技能或已启用的导入技能；
+//   - 素材附件暂不支持（Agent 没有按素材 id 取用素材的工具，图片请先放进画布再引用节点）。
+//
+// 不合法返回 10001 并点名是哪个引用。返回过滤后的选中节点。
+func (b *AgentBridge) checkRefs(ctx context.Context, userID, canvasID uint64, msg string, selection []string) ([]string, error) {
+	chips, err := b.messageChips(msg, canvasID == 0)
+	if err != nil {
+		return nil, err
+	}
+	s := b.d.Agent
 	var g *canvasgraph.Graph
 	if len(selection) > 0 || hasChipType(chips, "node") {
-		var err error
 		if g, err = s.loadGraph(ctx, userID, canvasID); err != nil {
 			return nil, err
 		}

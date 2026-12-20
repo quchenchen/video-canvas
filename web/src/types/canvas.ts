@@ -8,6 +8,7 @@ import type { AnimatedSvgEdge, MediaType, NodeMediaType, NodeStatus } from "@/co
 import type { NodeKind } from "@/constants/canvas/node-library";
 
 import type { DirectorScene } from "./director";
+import type { Stage3DStoredState } from "./stage3d";
 import type { NodeStoryboard } from "./storyboard";
 
 export type { NodeKind, NodeKindMeta } from "@/constants/canvas/node-library";
@@ -91,6 +92,10 @@ export type CanvasNodeData = {
   outpaintFrom?: string;
   /** 导演台节点的 3D 场景，只有 kind 为 director 时才有；编辑器里改动后自动写回 */
   scene?: DirectorScene;
+  /** 导演台节点的新版 Stage3D 场景（迁移期与 scene 并存；未知/损坏版本原样保留只读） */
+  stage3d?: Stage3DStoredState;
+  /** 共享/协作投影附带的画布作用域 Stage3D 素材地址表（按素材 ID）；只读，不写回 */
+  stage3dAssetUrls?: Record<string, string>;
   /** 角色卡节点自带的角色数据，只有 kind 为 character 时才有；主图沿用本节点的 assetId / src，数据只属于当前画布 */
   character?: NodeCharacter;
   /** 分镜表节点的镜头，只有 kind 为 storyboard 时才有；镜号按行序现算，不存 */

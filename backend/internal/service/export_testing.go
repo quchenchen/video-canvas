@@ -12,6 +12,7 @@ const (
 	AISecretMaxLen    = aiSecretMaxLen
 	AssetMaxNameRunes = assetMaxNameRunes
 	DefaultMaxUpload  = defaultMaxUpload
+	MaxModel3DBytes   = maxModel3DBytes
 )
 
 type AssetMeta = assetMeta

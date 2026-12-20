@@ -1,7 +1,9 @@
 package agent_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -57,6 +59,13 @@ func TestRegistryAgentModels_List(t *testing.T) {
 		}
 		if got[0].ContextWindow != 200000 || got[1].ContextWindow != 0 {
 			t.Errorf("got=%+v", got)
+		}
+		raw, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(`"max_output":`)) {
+			t.Errorf("Agent 模型清单只公开上下文窗口，不附加输出上限：%s", raw)
 		}
 	})
 

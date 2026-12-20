@@ -19,7 +19,7 @@ import { ValidationError, queryInt, validateBody, type FieldSpec } from "./valid
 export const USER_HEADER = "x-agent-user";
 const SERVICE_TOKEN_HEADER = "x-agent-service-token";
 const DEFAULT_MAX_BODY = 1 << 20;
-const MODES = ["all", "script", "storyboard", "prompt", "drama", "admin"] as const;
+const MODES = ["all", "script", "storyboard", "prompt", "drama", "personal", "admin"] as const;
 const DEFAULT_OBSERVE_PAGE = 200;
 const BUDGET = { min: 0, max: 100000 };
 
@@ -241,6 +241,15 @@ export function createApiApp(o: ApiOptions): FastifyInstance {
         .send({ code: 0, msg: "success", ...(data !== undefined && { data }) });
 
     app.get("/agent/models", async (_req, reply) => ok(reply, await service.models()));
+    app.get("/agent/personal/sessions", async (req, reply) =>
+      ok(reply, service.listPersonalSessions(user(req))),
+    );
+    app.post("/agent/personal/sessions", async (req, reply) =>
+      ok(
+        reply,
+        await service.createPersonalSession(user(req), validateBody(body(req), CREATE_SESSION)),
+      ),
+    );
     app.get("/admin/sessions", async (req, reply) =>
       ok(reply, await service.listAdminSessions(user(req))),
     );

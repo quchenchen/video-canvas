@@ -10,7 +10,7 @@
  *   POST   /admin/agent/skills/imports/:id/confirm          确认入库，body 可选 {enabled, drama_steps}（新技能的使用场景）
  *   GET    /admin/agent/skills/:name                        详情（含版本列表）
  *   PUT    /admin/agent/skills/:name                        改显示名，body = {title}
- *   PUT    /admin/agent/skills/:name/enabled                画布 Agent 开关，body = {enabled}
+ *   PUT    /admin/agent/skills/:name/enabled                小镜 开关，body = {enabled}
  *   PUT    /admin/agent/skills/:name/active-version         设为生效版本，body = {version}
  *   PUT    /admin/agent/skills/:name/drama-steps            短剧环节开关（整组覆盖），body = {steps}（docs/design/技能管理重设计 §8）
  *   GET    /admin/agent/skills/:name/delete-check           删除预检

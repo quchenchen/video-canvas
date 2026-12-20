@@ -1,5 +1,8 @@
 import type { Capabilities, Pricing, RefSpec } from "@/api/model/type";
 
+// 仅识别方舟公开版本。接入点 ID、代理别名和旧版本仍由管理员按实际能力设置。
+export const SEEDANCE_26_MODEL = "doubao-seedance-2-6-261215";
+
 const REF_OFF: RefSpec = { on: false, max: 0, max_mb: 0 };
 
 /**
@@ -7,16 +10,24 @@ const REF_OFF: RefSpec = { on: false, max: 0, max_mb: 0 };
  * 数值是常见平台的合理起点，不代表某个平台的真实上限；填错了在「测试模型」里由上游报错暴露。
  * 视频、图片带「生成数量」参数（fanout）：一次提交复制出 N 个节点、拆成 N 个任务。
  */
-export function defaultCapabilities(kind: string): Capabilities {
+export function defaultCapabilities(kind: string, upstream = ""): Capabilities {
+  const seedance26 = upstream === SEEDANCE_26_MODEL;
   switch (kind) {
     case "video":
       return {
         ops: ["t2v", "i2v", "omni"],
-        refs: {
-          image: { on: true, max: 4, max_mb: 10 },
-          audio: { on: true, max: 1, max_mb: 15 },
-          video: { on: true, max: 1, max_mb: 100 },
-        },
+        ...(seedance26 ? { prompt_format: "seedance" } : {}),
+        refs: seedance26
+          ? {
+              image: { on: true, max: 30, max_i2v: 2, max_mb: 30 },
+              audio: { on: true, max: 10, max_mb: 15, max_total_seconds: 30 },
+              video: { on: true, max: 10, max_mb: 200, max_total_seconds: 30 },
+            }
+          : {
+              image: { on: true, max: 4, max_mb: 10 },
+              audio: { on: true, max: 1, max_mb: 15 },
+              video: { on: true, max: 1, max_mb: 100 },
+            },
         prompt: { max_length: 20000 },
         params: {
           aspect_ratio: {
@@ -38,8 +49,9 @@ export function defaultCapabilities(kind: string): Capabilities {
             type: "number",
             label: "视频时长",
             open: true,
-            min: 5,
-            max: 10,
+            // 按秒计费只开放确定时长，不能用上游的 -1 自动时长估算积分。
+            min: seedance26 ? 4 : 5,
+            max: seedance26 ? 30 : 10,
             step: 1,
             default: 5,
             unit: "秒",
@@ -136,7 +148,9 @@ export function defaultDeadline(kind: string): string {
  * 新建模型时按种类预填的定价（运营可改）：视频按秒、按清晰度与音频分档；图片按次、按清晰度分档；
  * 文本按 Token；音频按次。数值只是起点，和能力模板里的参数名对应。
  */
-export function defaultPricing(kind: string): Pricing {
+export function defaultPricing(kind: string, upstream = ""): Pricing {
+  if (kind === "video" && upstream === SEEDANCE_26_MODEL)
+    return { billing: "per_second", pending: true };
   switch (kind) {
     case "video":
       return {

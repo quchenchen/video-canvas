@@ -165,6 +165,18 @@ CREATE UNIQUE INDEX uk_agent_runs_active_collaboration ON agent_runs (canvas_id,
     name: "run-locale",
     sql: "ALTER TABLE agent_runs ADD COLUMN locale TEXT NOT NULL DEFAULT 'zh-CN';",
   },
+  {
+    version: 9,
+    name: "personal-active-runs",
+    // 同一账号的独立对话和后台助手可同时运行，但各自仍然只有一条活跃运行。
+    sql: `DROP INDEX uk_agent_runs_active_admin;
+CREATE UNIQUE INDEX uk_agent_runs_active_no_canvas ON agent_runs (user_id, mode) WHERE canvas_id = 0 AND status IN (${ACTIVE_RUN_STATUSES});`,
+  },
+  {
+    version: 10,
+    name: "run-skill-versions",
+    sql: "ALTER TABLE agent_runs ADD COLUMN skill_versions TEXT NOT NULL DEFAULT '{}';",
+  },
 ];
 
 const checksum = (sql: string): string => createHash("sha256").update(sql).digest("hex");

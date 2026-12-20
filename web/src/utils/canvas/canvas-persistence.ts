@@ -6,6 +6,7 @@ import { ANIMATED_EDGE_OPTIONS } from "@/constants/canvas";
 import type { CanvasEdge, FlowNode } from "@/types";
 
 import { createDefaultScene, normalizeScene } from "@/utils/director/scene";
+import { inspectStoredStage3D } from "@/utils/stage3d/migrate";
 
 import { cutOutput } from "./cut-export";
 import { isGroupNode, normalizeFlowNodes } from "./group";
@@ -136,6 +137,7 @@ export function serializeGraph(
         ...(rest.outpaintFrom !== undefined ? { outpaintFrom: rest.outpaintFrom } : {}),
         ...(rest.timeline !== undefined ? { timeline: rest.timeline } : {}),
         ...(rest.scene !== undefined ? { scene: rest.scene } : {}),
+        ...(rest.stage3d !== undefined ? { stage3d: rest.stage3d } : {}),
         ...(rest.character !== undefined ? { character: rest.character } : {}),
         ...(rest.storyboard !== undefined ? { storyboard: rest.storyboard } : {}),
         ...(rest.voiceTaskId !== undefined ? { voiceTaskId: rest.voiceTaskId } : {}),
@@ -178,9 +180,15 @@ export function serializeGraph(
  * 别的种类的节点原样返回。
  */
 function withDirectorScene<T extends { data: unknown }>(node: T): T {
-  const data = node.data as { kind?: string; scene?: unknown };
+  const data = node.data as { kind?: string; scene?: unknown; stage3d?: unknown };
   if (data.kind !== "director") return node;
-  return { ...node, data: { ...data, scene: normalizeScene(data.scene) ?? createDefaultScene() } };
+  const { stage3d: rawStage3D, ...rest } = data;
+  const scene = normalizeScene(data.scene) ?? createDefaultScene();
+  // v2 规整；v1 保留原文等待显式迁移；未知/损坏版本也原样保留，不能被整图保存或相邻节点改动丢掉
+  const stored = inspectStoredStage3D(rawStage3D);
+  const stage3d =
+    stored.kind === "none" ? undefined : stored.kind === "v2" ? stored.state : stored.raw;
+  return { ...node, data: { ...rest, scene, ...(stage3d !== undefined ? { stage3d } : {}) } };
 }
 
 /**

@@ -3,6 +3,7 @@ import i18n from "i18next";
 import type { CameraRender, DirectorExportEngine } from "./export";
 import { DIRECTOR_FPS } from "./scene";
 import { loadFigureModels } from "./figure";
+import { sampleCharacter } from "./sample";
 import { createShotRenderer } from "./render";
 
 /** Mediabunny 只在导出时才加载，不进画布首屏的包 */
@@ -24,7 +25,7 @@ export async function canExportVideo(): Promise<boolean> {
  */
 export function createExportEngine(): DirectorExportEngine {
   return {
-    async open(scene, cameraId, size): Promise<CameraRender> {
+    async open(scene, cameraId, size, options): Promise<CameraRender> {
       const { BufferTarget, CanvasSource, Mp4OutputFormat, Output, QUALITY_HIGH } =
         await loadMediabunny();
       // 先把场景里用到的人台模型读好：之后每一帧都是同一个人物，导出中途不会换形体；读失败就用简化形体
@@ -44,15 +45,37 @@ export function createExportEngine(): DirectorExportEngine {
       output.addVideoTrack(source, { frameRate: DIRECTOR_FPS });
       await output.start();
       let closed = false;
+      let assetsReady = false;
       const close = () => {
         if (closed) return;
         closed = true;
         shot.dispose();
       };
+      const draw = (t: number, frame?: number) => {
+        const pose = options?.cameraPoseAt?.(t, frame);
+        if (pose) {
+          shot.renderPose(
+            scene,
+            (id) => {
+              const character = scene.characters.find((c) => c.id === id);
+              return character ? sampleCharacter(character, t) : undefined;
+            },
+            pose,
+            options?.visuals,
+          );
+          return;
+        }
+        if (!shot.render(scene, cameraId, t, options?.visuals)) throw new Error("机位不存在");
+      };
       return {
-        renderFrame: async (t) => {
-          if (!shot.render(scene, cameraId, t))
-            throw new Error(i18n.t("director:export.cameraMissing"));
+        renderFrame: async (t, frame) => {
+          draw(t, frame);
+          // 首帧前等背景/GLB 加载结束并重画，避免导出开头几帧缺背景或只有占位体
+          if (!assetsReady) {
+            assetsReady = true;
+            await shot.ready();
+            draw(t, frame);
+          }
         },
         encodeFrame: (t, duration) => source.add(t, duration),
         snapshot: () => shot.toBlob("image/png"),

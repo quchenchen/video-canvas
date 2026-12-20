@@ -93,7 +93,11 @@ func projectNode(value any, mediaURL func(string) string, live bool) error {
 	if data == nil {
 		return ErrInvalid
 	}
+	if err := prepareStageOutput(data); err != nil {
+		return err
+	}
 	normalizeSharedCharacter(data)
+	stripStage3DRecovery(data)
 	if err := checkSharedKeys(data); err != nil {
 		return err
 	}
@@ -103,7 +107,7 @@ func projectNode(value any, mediaURL func(string) string, live bool) error {
 	voiceTask, _ := data["voiceTaskId"].(string)
 	imageTask, _ := data["characterImageTaskId"].(string)
 	imageAsset, _ := data["characterImageAssetId"].(string)
-	keepFields(data, "mediaAspect frameAspect outpaintFrom kind label color labelColor prompt text model status assetId src mediaType uploaded fileName params paramAssets character storyboard timeline scene outputs importedOutputs activeOutputId outputSelection generationRevision voiceError storyboardSplitRunning")
+	keepFields(data, "mediaAspect frameAspect outpaintFrom kind label color labelColor prompt text model status assetId src mediaType uploaded fileName params paramAssets character storyboard timeline scene stage3d outputs importedOutputs activeOutputId outputSelection generationRevision voiceError storyboardSplitRunning")
 	if !live {
 		delete(data, "storyboardSplitRunning")
 	}
@@ -169,7 +173,7 @@ func cleanSharedObject(obj map[string]any, mediaURL func(string) string) error {
 	id := scalarString(obj["assetId"])
 	for key, child := range obj {
 		switch {
-		case key == "activeOutputId" || key == "assetId":
+		case key == "activeOutputId" || sharedAssetIDKey(key):
 			if !validSharedID(scalarString(child)) {
 				return ErrInvalid
 			}
@@ -203,6 +207,15 @@ func scalarString(value any) string {
 	default:
 		return ""
 	}
+}
+
+// sharedAssetIDKey 判断字段是否为必须为合法素材 ID 的字段（画布与 Stage3D 的素材引用）。
+func sharedAssetIDKey(key string) bool {
+	switch key {
+	case "assetId", "glbAssetId", "backdropAssetId", "lastCaptureAssetId":
+		return true
+	}
+	return false
 }
 
 func validSharedID(id string) bool {
@@ -284,4 +297,37 @@ func checkParamReferences(data map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// AttachStage3DAssetURLs 给共享/协作投影里的导演台节点附上节点实际引用的 Stage3D 素材地址表，
+// 让查看者与协作者能用画布作用域媒体地址加载背景、GLB 与快照，而不必调用所有者专属的素材详情接口。
+// 只写入该节点引用到的素材，且不改变其他字段。
+func AttachStage3DAssetURLs(raw []byte, urls map[string]string) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var payload map[string]any
+	if err := dec.Decode(&payload); err != nil || payload == nil {
+		return nil, fmt.Errorf("invalid shared canvas payload: %w", ErrInvalid)
+	}
+	nodes, _ := payload["nodes"].([]any)
+	for _, value := range nodes {
+		node, _ := value.(map[string]any)
+		data, _ := node["data"].(map[string]any)
+		if data == nil {
+			continue
+		}
+		attached := map[string]any{}
+		for _, key := range []string{"scene", "stage3d"} {
+			container, _ := data[key].(map[string]any)
+			for _, id := range stage3DAssetIDs(container) {
+				if url := urls[id]; url != "" {
+					attached[id] = url
+				}
+			}
+		}
+		if len(attached) > 0 {
+			data["stage3dAssetUrls"] = attached
+		}
+	}
+	return json.Marshal(payload)
 }

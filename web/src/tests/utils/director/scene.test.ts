@@ -234,4 +234,62 @@ describe("读档校验", () => {
     ];
     expect(normalizeScene(raw)?.cameras[0].keys.map((k) => k.t)).toEqual([1, 3]);
   });
+
+  test("旧场景缺坐标、时长非法或条目不是对象时回退 undefined", () => {
+    type RawScene = {
+      duration: unknown;
+      characters: Array<Record<string, unknown>>;
+      cameras: Array<Record<string, unknown>>;
+      props: Array<Record<string, unknown>>;
+    };
+    const scene = createDefaultScene(ids());
+    for (const mutate of [
+      (raw: RawScene) => {
+        raw.characters[0]!.x = "bad";
+      },
+      (raw: RawScene) => {
+        delete raw.characters[0]!.scale;
+      },
+      (raw: RawScene) => {
+        raw.cameras[0]!.y = Number.NaN;
+      },
+      (raw: RawScene) => {
+        raw.props[0] = { id: "bad" };
+      },
+      (raw: RawScene) => {
+        raw.duration = "5";
+      },
+      (raw: RawScene) => {
+        raw.duration = Number.POSITIVE_INFINITY;
+      },
+    ]) {
+      const raw = JSON.parse(JSON.stringify(scene)) as RawScene;
+      mutate(raw);
+      expect(normalizeScene(raw)).toBeUndefined();
+    }
+  });
+
+  test("读档剔除坏关键帧并校验 lookAt 与当前机位引用", () => {
+    const scene = createDefaultScene(ids());
+    const raw = JSON.parse(JSON.stringify(scene));
+    raw.characters[0].keys = [
+      { ...raw.characters[0], t: -1, ease: "smooth" },
+      { ...raw.characters[0], t: 1, z: "bad", ease: "smooth" },
+      { ...raw.characters[0], t: 2, ease: "smooth" },
+    ];
+    raw.cameras[0].keys = [
+      { ...raw.cameras[0], t: -1, ease: "smooth" },
+      { ...raw.cameras[0], t: 2, y: "bad", ease: "smooth" },
+      { ...raw.cameras[0], t: 1, ease: "smooth" },
+      { ...raw.cameras[0], t: 3, ease: "smooth" },
+    ];
+    raw.cameras[0].lookAt = "missing";
+    raw.activeCameraId = "missing";
+    const normalized = normalizeScene(raw);
+    expect(normalized).toBeDefined();
+    expect(normalized?.characters[0].keys.map((k) => k.t)).toEqual([2]);
+    expect(normalized?.cameras[0].keys.map((k) => k.t)).toEqual([1, 3]);
+    expect(normalized?.cameras[0].lookAt).toBeUndefined();
+    expect(normalized?.activeCameraId).toBe(normalized?.cameras[0].id);
+  });
 });

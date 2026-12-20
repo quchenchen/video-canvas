@@ -9,6 +9,7 @@ import (
 
 // 任务模式：决定追加的系统提示词、默认挂载的技能和可用工具子集（见 docs/design/画布Agent助手设计）。
 const (
+	AgentModePersonal   = "personal"   // 小镜的独立对话（无画布，只读会话）
 	AgentModeAdmin      = "admin"      // 后台配置助手
 	AgentModeAll        = "all"        // 全能创作
 	AgentModeScript     = "script"     // 剧本创编
@@ -20,7 +21,7 @@ const (
 // ValidAgentMode 判断是不是认识的任务模式。
 func ValidAgentMode(m string) bool {
 	switch m {
-	case AgentModeAll, AgentModeScript, AgentModeStoryboard, AgentModePrompt, AgentModeDrama, AgentModeAdmin:
+	case AgentModeAll, AgentModeScript, AgentModeStoryboard, AgentModePrompt, AgentModeDrama, AgentModeAdmin, AgentModePersonal:
 		return true
 	}
 	return false
@@ -84,6 +85,7 @@ const (
 	MutationBind     = "bind"      // 批准生成后，把任务绑定到节点
 	MutationUndo     = "undo"      // 撤销本轮
 	MutationFrames   = "frames"    // 从视频里截帧，建成图片节点
+	MutationDirector = "director"  // 用语义操作编排 3D 导演台舞台
 )
 
 // AgentSession 是画布上的一个 Agent 对话。会话不写进 payload_json，避免拖大画布保存。

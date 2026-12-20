@@ -61,6 +61,9 @@ func Build(in ExportInput) (*Document, ExportReport, error) {
 			continue
 		}
 		if data, ok := node["data"].(map[string]any); ok {
+			if err := prepareStageOutput(data); err != nil {
+				return nil, ExportReport{}, err
+			}
 			e.rewriteData(data)
 		}
 		e.doc.Canvas.Nodes = append(e.doc.Canvas.Nodes, node)
@@ -112,6 +115,8 @@ func (e *exporter) resolveValue(v any) (string, bool) {
 
 // rewriteData 按设计 §7.4 就地改写一个节点的 data。
 func (e *exporter) rewriteData(data map[string]any) {
+	// 0. v2 舞台上旧 scene 只是迁移恢复副本，默认不随普通导出文件交付。
+	stripStage3DRecovery(data)
 	// 1. 只在原环境有意义的字段：任务、文件地址，以及旧版角色卡节点遗留的 characterId / labelCache
 	//    （角色卡已下线，这两个字段不再有任何含义）；activeOutputId 在 rewriteOutputs 里处理
 	for _, key := range []string{"src", "taskId", "pendingTaskIds", "voiceTaskId", "errorTaskRef", "characterId", "labelCache", "characterImageTaskId", "storyboardSplitRunning", "generationInput", "generationRevision", "voiceAfterImage"} {
@@ -138,6 +143,7 @@ func (e *exporter) rewriteData(data map[string]any) {
 	})
 	e.rewriteParamAssets(data)
 	e.rewriteScene(data)
+	e.rewriteStage3D(data)
 	e.rewriteCharacter(data)
 	e.rewriteStoryboard(data)
 	e.rewriteCutMedia(data)
@@ -218,18 +224,81 @@ func (e *exporter) rewriteParamAssets(data map[string]any) {
 
 // rewriteScene 把导演台缩略图 scene.thumb {assetId, url} 换成 scene.thumbHash，场景其余内容原样。
 func (e *exporter) rewriteScene(data map[string]any) {
-	scene, ok := data["scene"].(map[string]any)
+	e.rewriteThumb(data, "scene")
+}
+
+// rewriteStage3D 改写新版 Stage3D 舞台里的全部素材引用：缩略图→thumbHash，
+// glbAssetId / backdropAssetId / props[].glbAssetId / cameras[].lastCaptureAssetId 换成对应 *Hash，
+// snapshots[].assetId 换成 assetHash 且读不到素材时整项移除；其余状态原样。
+func (e *exporter) rewriteStage3D(data map[string]any) {
+	e.rewriteThumb(data, "stage3d")
+	container, ok := data["stage3d"].(map[string]any)
 	if !ok {
 		return
 	}
-	thumb, exists := scene["thumb"]
+	e.rewriteAssetIDField(container, "glbAssetId", "glbAssetHash")
+	e.rewriteAssetIDField(container, "backdropAssetId", "backdropAssetHash")
+	for _, item := range stage3DObjects(container["props"]) {
+		e.rewriteAssetIDField(item, "glbAssetId", "glbAssetHash")
+	}
+	for _, item := range stage3DObjects(container["cameras"]) {
+		e.rewriteAssetIDField(item, "lastCaptureAssetId", "lastCaptureAssetHash")
+	}
+	rawSnapshots, exists := container["snapshots"]
 	if !exists {
 		return
 	}
-	delete(scene, "thumb")
+	list, ok := rawSnapshots.([]any)
+	if !ok {
+		delete(container, "snapshots")
+		return
+	}
+	kept := make([]any, 0, len(list))
+	for _, raw := range list {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		rawID := item["assetId"]
+		delete(item, "assetId")
+		if hash, ok := e.resolveValue(rawID); ok {
+			item["assetHash"] = hash
+			kept = append(kept, item)
+		}
+	}
+	if len(kept) == 0 {
+		delete(container, "snapshots")
+		return
+	}
+	container["snapshots"] = kept
+}
+
+// rewriteAssetIDField 把 container[key] 的素材 ID 换成哈希并写入 hashKey；读不到素材时只删除该字段。
+func (e *exporter) rewriteAssetIDField(container map[string]any, idKey, hashKey string) {
+	rawID, exists := container[idKey]
+	if !exists {
+		return
+	}
+	delete(container, idKey)
+	if hash, ok := e.resolveValue(rawID); ok {
+		container[hashKey] = hash
+	}
+}
+
+// rewriteThumb 改写 data[key].thumb {assetId, url} → data[key].thumbHash；读不到素材时只删除缩略图。
+func (e *exporter) rewriteThumb(data map[string]any, key string) {
+	container, ok := data[key].(map[string]any)
+	if !ok {
+		return
+	}
+	thumb, exists := container["thumb"]
+	if !exists {
+		return
+	}
+	delete(container, "thumb")
 	m, _ := thumb.(map[string]any)
 	if hash, ok := e.resolveValue(m["assetId"]); ok {
-		scene["thumbHash"] = hash
+		container["thumbHash"] = hash
 	}
 }
 
@@ -291,6 +360,8 @@ func (e *exporter) rewriteStoryboard(data map[string]any) {
 var leakKeys = map[string]bool{
 	"assetId": true, "src": true, "url": true, "taskId": true, "pendingTaskIds": true, "voiceTaskId": true,
 	"errorTaskRef": true, "characterId": true, "activeOutputId": true, "labelCache": true,
+	// Stage3D 的其余素材 ID 字段在导出时改写为对应 *Hash，不得原样残留
+	"glbAssetId": true, "backdropAssetId": true, "lastCaptureAssetId": true,
 	"characterImageTaskId": true, "storyboardSplitRunning": true,
 }
 

@@ -68,11 +68,12 @@ export function platformToolCallId(id: string): string {
 
 /** 运行上下文 → 请求头的值：JSON 再做 base64url（无填充）。一个头装下所有字段，也不用操心非 ASCII 字符。 */
 export function encodeRunContext(rc: RunContext): string {
+  const withoutCanvas = rc.mode === "admin" || rc.mode === "personal";
   for (const f of ID_FIELDS) {
     const v = rc[f];
-    if (f === "canvas_id" && rc.mode === "admin" && v === "0") continue;
+    if (f === "canvas_id" && withoutCanvas && v === "0") continue;
     try {
-      if (f === "canvas_id" && rc.mode === "admin") throw new Error("admin canvas");
+      if (f === "canvas_id" && withoutCanvas) throw new Error("unexpected canvas");
       if (typeof v !== "string") throw new Error("not a string");
       if (parseDecimal(v) === 0n) throw new Error("zero");
     } catch {
@@ -142,6 +143,9 @@ export interface RunSetup {
   tools: ToolDecl[];
   disabled_tools?: string[];
   first_message?: string;
+  /** 仅供本次模型请求使用，不写回会话。版本 ID 保持十进制字符串。 */
+  skill_context?: string;
+  skill_versions?: Record<string, string>;
   harness: { prompt_version: number; tools_hash: string; build_sha: string; key: string };
 }
 
@@ -320,18 +324,21 @@ export function createPlatform({ baseUrl, serviceToken, fetchImpl = fetch }: Pla
     return env.data;
   }
 
-  const userCanvas = (userId: string, canvasId: string) => {
+  const userCanvas = (userId: string, canvasId: string, mode?: string) => {
+    const personal = mode === "personal";
+    if (personal && canvasId !== "0") throw new Error("独立对话不能携带画布");
     for (const [name, v] of [
       ["user_id", userId],
       ["canvas_id", canvasId],
     ] as const) {
+      if (personal && name === "canvas_id") continue;
       try {
         if (parseDecimal(v) === 0n) throw new Error("zero");
       } catch {
         throw new Error(`${name} 必须是正整数的十进制字符串，当前是 ${JSON.stringify(v)}`);
       }
     }
-    return { user_id: userId, canvas_id: canvasId };
+    return { user_id: userId, canvas_id: canvasId, ...(personal && { mode }) };
   };
 
   return {
@@ -371,13 +378,14 @@ export function createPlatform({ baseUrl, serviceToken, fetchImpl = fetch }: Pla
       message: string,
       selection: string[] = [],
       signal?: AbortSignal,
+      mode?: string,
     ): Promise<string[]> =>
       (
         await call<{ selection: string[] }>(
           "POST",
           "/messages/check",
           undefined,
-          { ...userCanvas(userId, canvasId), message, selection },
+          { ...userCanvas(userId, canvasId, mode), message, selection },
           { signal },
         )
       ).selection,
@@ -415,6 +423,8 @@ export function createPlatform({ baseUrl, serviceToken, fetchImpl = fetch }: Pla
         message?: string;
         max_steps?: number;
         page_context?: unknown;
+        interjection?: boolean;
+        skill_versions?: Record<string, string>;
       } = {},
       signal?: AbortSignal,
     ) => call<RunSetup>("POST", "/runs/prepare", rc, req, { signal }),

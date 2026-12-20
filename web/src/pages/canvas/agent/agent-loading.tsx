@@ -10,7 +10,15 @@ import { ShimmerText } from "./shimmer-text";
  * 等 SKELETON_DELAY 才淡入：缓存命中、很快返回时不闪一下；失败时立刻显示原因和「重试」。
  * 加载完才挂载消息流并直接停在底部，所以看不到从上滚到下的过程。
  */
-export function AgentLoading({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
+export function AgentLoading({
+  failed,
+  message,
+  onRetry,
+}: {
+  failed: boolean;
+  message?: string;
+  onRetry: () => void;
+}) {
   return (
     <motion.div
       role="status"
@@ -24,6 +32,11 @@ export function AgentLoading({ failed, onRetry }: { failed: boolean; onRetry: ()
       {failed ? (
         <>
           <p className="text-muted-foreground text-[12.5px]">对话加载失败</p>
+          {message && (
+            <p className="text-foreground max-w-xs text-center text-sm leading-relaxed">
+              {message}
+            </p>
+          )}
           <Button size="sm" variant="outline" onClick={onRetry}>
             重试
           </Button>

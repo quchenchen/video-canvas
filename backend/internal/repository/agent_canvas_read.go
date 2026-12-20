@@ -62,7 +62,7 @@ func (e *AgentCanvasContentConflict) Error() string {
 
 func agentContentField(field string) bool {
 	switch field {
-	case "data.prompt", "data.text", "data.label", "data.model", "data.params", "data.character", "data.storyboard", "data.color", "data.labelColor":
+	case "data.prompt", "data.text", "data.label", "data.model", "data.params", "data.character", "data.storyboard", "data.color", "data.labelColor", "data.stage3d":
 		return true
 	default:
 		return false

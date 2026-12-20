@@ -40,6 +40,26 @@ describe("openCanvasWindow：新建画布要在新窗口打开，但创建是异
     expect(win.location.href).toBe("/canvas/ab12");
   });
 
+  test("先向指定空白窗口交接再跳转，存储失败关窗并回退当前页", () => {
+    const win = makeWindow();
+    stubOpen(win);
+    const handle = openCanvasWindow();
+    const urls: string[] = [];
+    expect(
+      handle.go("/canvas/cc", (target) => {
+        urls.push(target.location.href);
+      }),
+    ).toBe(true);
+    expect(urls).toEqual(["about:blank"]);
+    const blocked = makeWindow();
+    stubOpen(blocked);
+    expect(
+      openCanvasWindow().go("/canvas/dd", () => {
+        throw Error("storage disabled");
+      }),
+    ).toBe(false);
+    expect(blocked.closed).toBe(true);
+  });
   test("创建失败时关掉空白窗口，不留一个空标签页", () => {
     const win = makeWindow();
     stubOpen(win);

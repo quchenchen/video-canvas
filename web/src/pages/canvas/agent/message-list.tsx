@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowDown,
@@ -24,7 +23,12 @@ import { describePageContext } from "@/utils/admin/assistant/page-context";
 import { parseMessage } from "@/utils/agent/chips";
 import { contextUsage, formatTokens } from "@/utils/agent/context-usage";
 import { anchoredScrollTop, trackHistoryKeys } from "@/utils/agent/message-scroll";
-import { withRunFooters, type FlowEntry } from "@/utils/agent/run-footer";
+import {
+  completedReplies,
+  withRunFooters,
+  type CompletedReply,
+  type FlowEntry,
+} from "@/utils/agent/run-footer";
 import type { TimelineItem } from "@/utils/agent/timeline";
 
 /** 还在排队、没被读到的插话 */
@@ -34,6 +38,7 @@ import { ActivityGroup } from "./activity-group";
 import type { RefNode } from "@/utils/agent/selection-refs";
 
 import type { NodeOption } from "./agent-editor";
+import { readDirectorMessage } from "@/utils/agent/director-message";
 import { SelectionRefs } from "./selection-refs";
 import { ApprovalRow } from "./approval-row";
 import { InfoCard } from "./info-card";
@@ -93,6 +98,7 @@ export function MessageList({
   nodes,
   refNodes,
   onScrolled,
+  renderReplyActions,
 }: {
   ctl: AgentController;
   showThinking: boolean;
@@ -102,6 +108,8 @@ export function MessageList({
   refNodes: RefNode[];
   /** 滚离顶部与否：顶栏据此显示分隔线 */
   onScrolled: (scrolled: boolean) => void;
+  /** 只在独立对话中已完成的答复下展示。 */
+  renderReplyActions?: (reply: CompletedReply) => ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -117,6 +125,11 @@ export function MessageList({
   const body = ctl.timeline.filter((item) => !isQueued(item));
   /** 每轮的改动摘要和反馈合成回答下面的一行底栏 */
   const entries = withRunFooters(body);
+  const showReplies = ctl.scope === "personal" && !!renderReplyActions;
+  const replies = useMemo(
+    () => (showReplies ? completedReplies(ctl.state.events, ctl.state.runs) : undefined),
+    [showReplies, ctl.state.events, ctl.state.runs],
+  );
   /** 最后一轮的底栏常显复制和评价，历史轮悬停才出现 */
   const lastFooterKey = entries.findLast((e) => e.kind === "footer")?.key;
 
@@ -192,6 +205,7 @@ export function MessageList({
               const { item } = entry;
               if (item.type === "assistant" && item.streaming && !item.text) return null;
             }
+            const reply = entry.kind === "footer" ? replies?.get(entry.runId) : undefined;
             const fresh =
               !historyKeys.has(entry.key) &&
               !reduce &&
@@ -213,6 +227,7 @@ export function MessageList({
                     ctl={ctl}
                     nodes={nodes}
                     quiet={entry.key !== lastFooterKey}
+                    actions={reply && renderReplyActions?.(reply)}
                   />
                 ) : (
                   <Item
@@ -289,22 +304,35 @@ function RunFooter({
   ctl,
   nodes,
   quiet,
+  actions,
 }: {
+  actions?: ReactNode;
   entry: Extract<FlowEntry, { kind: "footer" }>;
   ctl: AgentController;
   nodes: NodeOption[];
   quiet: boolean;
 }) {
   if (!entry.summary)
-    return <RunFeedback runId={entry.runId} ctl={ctl} copyText={entry.copyText} quiet={quiet} />;
+    return (
+      <RunFeedback
+        runId={entry.runId}
+        ctl={ctl}
+        copyText={entry.copyText}
+        quiet={quiet}
+        leading={actions}
+      />
+    );
   return (
-    <RunFooterWithChanges
-      entry={entry}
-      summary={entry.summary}
-      ctl={ctl}
-      nodes={nodes}
-      quiet={quiet}
-    />
+    <>
+      {actions}
+      <RunFooterWithChanges
+        entry={entry}
+        summary={entry.summary}
+        ctl={ctl}
+        nodes={nodes}
+        quiet={quiet}
+      />
+    </>
   );
 }
 
@@ -335,8 +363,24 @@ function RunFooterWithChanges({
 }
 
 function MessagePageContext({ context }: { context: Parameters<typeof describePageContext>[0] }) {
-  useTranslation("admin");
   return <ContextChips refs={describePageContext(context)} />;
+}
+
+/** 让用户看到原话；系统附加的舞台范围折成可查看的引用。 */
+function UserMessageText({ text }: { text: string }) {
+  const director = readDirectorMessage(text);
+  if (!director) return <MessageText text={text} />;
+  return (
+    <>
+      <span
+        className="text-muted-foreground mb-1 block truncate text-[11px]"
+        title={"导演台节点 " + director.nodeId}
+      >
+        3D 导演台
+      </span>
+      <MessageText text={director.text} />
+    </>
+  );
 }
 
 function Item({
@@ -363,7 +407,7 @@ function Item({
           {item.pageContext && <MessagePageContext context={item.pageContext} />}
           <MessageAttachments items={item.attachments} />
           <div className="agent-inset bg-foreground/7 max-w-[88%] rounded-2xl rounded-br-sm px-3 py-2 text-[13.5px] leading-[1.7] break-words whitespace-pre-wrap">
-            <MessageText text={item.text} />
+            <UserMessageText text={item.text} />
           </div>
         </div>
       );
@@ -529,7 +573,7 @@ function Steer({
           !missed && "agent-inset bg-foreground/7",
         )}
       >
-        <MessageText text={item.text} />
+        <UserMessageText text={item.text} />
       </motion.div>
     </div>
   );

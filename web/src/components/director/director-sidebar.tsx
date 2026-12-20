@@ -1,12 +1,16 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   Box,
+  Camera,
   ChevronDown,
   Eye,
   EyeOff,
   Layers,
+  RefreshCw,
   SlidersHorizontal,
+  Sun,
+  TriangleAlert,
   Users,
   Video,
   X,
@@ -24,10 +28,25 @@ import type {
   FigureModel,
   PoseId,
   PropShape,
+  Stage3DPoseJoints,
 } from "@/types";
-import { ASPECT_RATIO } from "@/utils/director/export";
+import { ASPECT_RATIO, aspectLabel } from "@/utils/director/export";
 import { PROP_CATEGORIES, propLabel, shapesOf } from "@/utils/director/prop-presets";
+import { retryDirectorAsset } from "@/utils/director/runtime-visuals";
+import { JOINT_FIELDS } from "@/utils/stage3d/joint-editor";
 import { FIGURE_LABELS, POSE_LABELS, canAdd, limitMessage } from "@/utils/director/scene";
+import { removeDirectorObject } from "./remove-object";
+import { ScenePanel } from "./scene-panel";
+import { SnapshotPanel } from "./snapshot-panel";
+
+type SidebarTab = "layers" | "props" | "scene" | "snapshots";
+
+const TABS: { id: SidebarTab; label: string; icon: ReactNode }[] = [
+  { id: "layers", label: "图层", icon: <Layers className="size-3.5" /> },
+  { id: "props", label: "属性", icon: <SlidersHorizontal className="size-3.5" /> },
+  { id: "scene", label: "场景", icon: <Sun className="size-3.5" /> },
+  { id: "snapshots", label: "快照", icon: <Camera className="size-3.5" /> },
+];
 
 /** 焦距档位（毫米）和对应的垂直视场角（全画幅 24mm 高） */
 const LENSES = [24, 35, 50, 85, 135].map((mm) => ({
@@ -40,12 +59,16 @@ const FIELD_CLASS =
   "border-input bg-background text-foreground focus-visible:ring-ring h-7 w-full min-w-0 rounded-md border px-2 text-xs outline-none focus-visible:ring-2 disabled:opacity-50";
 
 /**
- * 编辑器右侧面板：「图层」按人物 / 道具 / 机位分组列出对象，「属性」改选中对象的参数。
+ * 编辑器右侧面板：「图层」按人物 / 道具 / 机位分组列出对象，「属性」改选中对象的参数，
+ * 「场景」管理全局灯光、背景与场景提示词，「快照」管理持久快照（Phase 1B）。
  * 选中对象后自动切到属性。
  */
-export function DirectorSidebar() {
-  const [tab, setTab] = useState<"layers" | "props">("layers");
+export function DirectorSidebar({ onRevealAssets }: { onRevealAssets?: () => void }) {
+  const [tab, setTab] = useState<SidebarTab>("layers");
   const selectedId = useDirectorStore((state) => state.selectedId);
+  const nodeId = useDirectorStore((state) => state.nodeId);
+  const readOnly = useDirectorStore((state) => !!state.readOnlyReason);
+  const tabRefs = useRef<Partial<Record<SidebarTab, HTMLButtonElement | null>>>({});
   // 新选中一个对象时切到属性页：渲染时对比上一次的选中，不用 effect 再渲染一轮
   const [seen, setSeen] = useState(selectedId);
   if (selectedId !== seen) {
@@ -53,20 +76,58 @@ export function DirectorSidebar() {
     if (selectedId) setTab("props");
   }
 
+  const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const index = TABS.findIndex((item) => item.id === tab);
+    let next = index;
+    if (event.key === "ArrowRight") next = (index + 1) % TABS.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + TABS.length) % TABS.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = TABS.length - 1;
+    else return;
+    event.preventDefault();
+    const target = TABS[next];
+    setTab(target.id);
+    tabRefs.current[target.id]?.focus();
+  };
+
   return (
     <aside className="border-border bg-card flex min-h-0 flex-col border-l">
-      <div className="grid grid-cols-2 gap-1 p-2">
-        <TabButton active={tab === "layers"} onClick={() => setTab("layers")}>
-          <Layers className="size-3.5" />
-          图层
-        </TabButton>
-        <TabButton active={tab === "props"} onClick={() => setTab("props")}>
-          <SlidersHorizontal className="size-3.5" />
-          属性
-        </TabButton>
+      <div
+        role="tablist"
+        aria-label="导演台面板"
+        className="grid grid-cols-4 gap-1 p-2"
+        onKeyDown={onTabKeyDown}
+      >
+        {TABS.map((item) => (
+          <TabButton
+            key={item.id}
+            ref={(element) => {
+              tabRefs.current[item.id] = element;
+            }}
+            active={tab === item.id}
+            tabIndex={tab === item.id ? 0 : -1}
+            onClick={() => setTab(item.id)}
+          >
+            {item.icon}
+            {item.label}
+          </TabButton>
+        ))}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        {tab === "layers" ? <LayerList /> : <Properties />}
+      <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        {readOnly && (
+          <p className="text-status-running bg-status-running/10 border-status-running/30 mb-2 rounded-md border px-2 py-1.5 text-[11px] leading-relaxed">
+            只读模式：可以查看场景与快照，不能修改、上传或发送。
+          </p>
+        )}
+        {tab === "layers" ? (
+          <LayerList />
+        ) : tab === "props" ? (
+          <Properties />
+        ) : tab === "scene" ? (
+          <ScenePanel disabled={readOnly} onRevealAssets={onRevealAssets} />
+        ) : nodeId ? (
+          <SnapshotPanel nodeId={nodeId} />
+        ) : null}
       </div>
       <AddBar />
     </aside>
@@ -74,20 +135,28 @@ export function DirectorSidebar() {
 }
 
 function TabButton({
+  ref,
   active,
+  tabIndex,
   onClick,
   children,
 }: {
+  ref?: React.Ref<HTMLButtonElement>;
   active: boolean;
+  tabIndex?: number;
   onClick: () => void;
   children: ReactNode;
 }) {
   return (
     <button
+      ref={ref}
       type="button"
+      role="tab"
+      aria-selected={active}
+      tabIndex={tabIndex}
       onClick={onClick}
       className={cn(
-        "text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex h-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium outline-none focus-visible:ring-2",
+        "text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-md px-1 text-[11px] font-medium outline-none focus-visible:ring-2",
         active && "bg-muted text-foreground",
       )}
     >
@@ -96,17 +165,18 @@ function TabButton({
   );
 }
 
-/** 面板底部的添加按钮：到上限时禁用并写原因 */
+/** 面板底部的添加按钮：到上限或只读时禁用并写原因 */
 function AddBar() {
   const scene = useDirectorStore((state) => state.scene);
+  const readOnly = useDirectorStore((state) => !!state.readOnlyReason);
   const add = (kind: DirectorAddKind) => useDirectorStore.getState().addObject(kind);
   const button = (kind: DirectorAddKind, label: string) => {
-    const allowed = !!scene && canAdd(scene, kind);
+    const allowed = !!scene && !readOnly && canAdd(scene, kind);
     return (
       <button
         type="button"
         disabled={!allowed}
-        title={allowed ? undefined : limitMessage(kind)}
+        title={allowed ? undefined : readOnly ? "当前为只读，不能添加对象" : limitMessage(kind)}
         onClick={() => add(kind)}
         className="bg-muted text-foreground hover:bg-muted/70 focus-visible:ring-ring h-8 rounded-md text-xs outline-none focus-visible:ring-2 disabled:opacity-40"
       >
@@ -127,6 +197,7 @@ function AddBar() {
 function LayerList() {
   const scene = useDirectorStore((state) => state.scene);
   const selectedId = useDirectorStore((state) => state.selectedId);
+  const readOnly = useDirectorStore((state) => !!state.readOnlyReason);
   if (!scene) return null;
   const group = (
     title: string,
@@ -168,7 +239,8 @@ function LayerList() {
             <span className="ml-auto flex opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100">
               {!("fov" in item) && (
                 <RowAction
-                  title={hidden ? "显示" : "隐藏"}
+                  title={readOnly ? "只读，不能显隐" : hidden ? "显示" : "隐藏"}
+                  disabled={readOnly}
                   onClick={() =>
                     useDirectorStore.getState().updateObject(item.id, { hidden: !hidden })
                   }
@@ -177,8 +249,9 @@ function LayerList() {
                 </RowAction>
               )}
               <RowAction
-                title="删除"
-                onClick={() => useDirectorStore.getState().removeObject(item.id)}
+                title={readOnly ? "只读，不能删除" : "删除"}
+                disabled={readOnly}
+                onClick={() => removeDirectorObject(item.id)}
               >
                 <X className="size-3.5" />
               </RowAction>
@@ -203,10 +276,12 @@ function LayerList() {
 
 function RowAction({
   title,
+  disabled,
   onClick,
   children,
 }: {
   title: string;
+  disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -214,11 +289,12 @@ function RowAction({
     <button
       type="button"
       title={title}
+      disabled={disabled}
       onClick={(event) => {
         event.stopPropagation();
         onClick();
       }}
-      className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-6 items-center justify-center rounded outline-none focus-visible:ring-2"
+      className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-6 items-center justify-center rounded outline-none focus-visible:ring-2 disabled:opacity-40"
     >
       {children}
     </button>
@@ -237,6 +313,11 @@ const commitTransform = (id: string, patch: ObjectPatch) => {
 function Properties() {
   const scene = useDirectorStore((state) => state.scene);
   const selectedId = useDirectorStore((state) => state.selectedId);
+  const extras = useDirectorStore((state) => state.extras);
+  const assetUrls = useDirectorStore((state) => state.assetUrls);
+  const assetErrors = useDirectorStore((state) => state.assetErrors);
+  const jointEditId = useDirectorStore((state) => state.jointEditId);
+  const readOnly = useDirectorStore((state) => !!state.readOnlyReason);
   // 订阅播放头和临时姿态：站位字段显示的是播放头时刻的样子
   // poseOf 每次返回新对象，按字段浅比较，免得每次读都当成变化
   const pose = useDirectorStore(
@@ -275,7 +356,7 @@ function Properties() {
   );
 
   return (
-    <div className="space-y-2 pt-1">
+    <fieldset disabled={readOnly} className="min-w-0 space-y-2 pt-1">
       <Row label="名称">
         <TextField
           key={item.id}
@@ -311,6 +392,30 @@ function Properties() {
               ))}
             </select>
           </Row>
+          <Row label="关节">
+            <button
+              type="button"
+              title="进入关节微调：叠加在当前姿势预设上，不改 12 个姿势预设"
+              aria-pressed={jointEditId === character.id}
+              onClick={() =>
+                useDirectorStore
+                  .getState()
+                  .setJointEdit(jointEditId === character.id ? null : character.id)
+              }
+              className={cn(
+                "bg-muted text-foreground hover:bg-muted/70 focus-visible:ring-ring inline-flex h-7 items-center justify-center rounded-md px-2 text-xs outline-none focus-visible:ring-2 disabled:opacity-40",
+                jointEditId === character.id && "ring-border ring-1",
+              )}
+            >
+              {jointEditId === character.id ? "关节编辑中（点此退出）" : "编辑关节"}
+            </button>
+          </Row>
+          {jointEditId === character.id && (
+            <JointControls
+              actorId={character.id}
+              joints={extras.actorJoints?.[character.id] ?? {}}
+            />
+          )}
           <Row label="颜色">
             <input
               type="color"
@@ -355,22 +460,51 @@ function Properties() {
       {prop && (
         <>
           <Row label="形状">
-            <select
-              className={FIELD_CLASS}
-              value={prop.shape}
-              onChange={(event) => update({ shape: event.target.value as PropShape })}
-            >
-              {PROP_CATEGORIES.map((category) => (
-                <optgroup key={category.id} label={category.label}>
-                  {shapesOf(category.id).map((shape) => (
-                    <option key={shape} value={shape}>
-                      {propLabel(shape)}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+            {prop.shape === "glb" ? (
+              <span className="text-muted-foreground truncate text-xs">GLB 模型（外部导入）</span>
+            ) : (
+              <select
+                className={FIELD_CLASS}
+                value={prop.shape}
+                onChange={(event) => update({ shape: event.target.value as PropShape })}
+              >
+                {PROP_CATEGORIES.map((category) => (
+                  <optgroup key={category.id} label={category.label}>
+                    {shapesOf(category.id).map((shape) => (
+                      <option key={shape} value={shape}>
+                        {propLabel(shape)}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            )}
           </Row>
+          {prop.shape === "glb" && (
+            <div className="text-muted-foreground space-y-1 text-[11px] leading-relaxed">
+              {!prop.glbAssetId ? (
+                <p>缺少 GLB 资产引用，暂用占位体显示。</p>
+              ) : assetErrors[prop.glbAssetId] ? (
+                <div className="text-status-running flex items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1">
+                    <TriangleAlert className="size-3 shrink-0" />
+                    <span className="truncate">{assetErrors[prop.glbAssetId]}</span>
+                  </span>
+                  <button
+                    type="button"
+                    title="重新加载 GLB 模型"
+                    onClick={() => retryDirectorAsset(prop.glbAssetId!)}
+                    className="bg-muted text-foreground hover:bg-muted/70 focus-visible:ring-ring inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] outline-none focus-visible:ring-2"
+                  >
+                    <RefreshCw className="size-3" />
+                    重试
+                  </button>
+                </div>
+              ) : !assetUrls[prop.glbAssetId] ? (
+                <p>GLB 素材地址加载中或暂不可用。</p>
+              ) : null}
+            </div>
+          )}
           <NumberRow
             label="位置 X"
             unit="m"
@@ -429,14 +563,17 @@ function Properties() {
           <Row label="画幅">
             <select
               className={FIELD_CLASS}
-              value={camera.aspect}
+              value={typeof camera.aspect === "number" ? String(camera.aspect) : camera.aspect}
               onChange={(event) => update({ aspect: event.target.value as DirectorAspect })}
             >
               {(Object.keys(ASPECT_RATIO) as DirectorAspect[]).map((aspect) => (
                 <option key={aspect} value={aspect}>
-                  {aspect}
+                  {aspectLabel(aspect)}
                 </option>
               ))}
+              {typeof camera.aspect === "number" && (
+                <option value={String(camera.aspect)}>{aspectLabel(camera.aspect)}</option>
+              )}
             </select>
           </Row>
           <Row label="焦距">
@@ -518,8 +655,119 @@ function Properties() {
             onCommit={(pitch) => commitTransform(camera.id, { pitch })}
           />
           {keyHint(camera.keys.length)}
+          <div className="border-border mt-3 space-y-1.5 border-t pt-2">
+            <div className="text-muted-foreground text-[11px]">A→B 运镜</div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={extras.endCameraId === camera.id}
+                title={
+                  extras.endCameraId === camera.id
+                    ? "当前机位已是终点 B，起点与终点不能是同一机位"
+                    : "把当前机位设为 A→B 运镜的起点 A"
+                }
+                onClick={() =>
+                  useDirectorStore.getState().updateExtras({
+                    startCameraId: extras.startCameraId === camera.id ? undefined : camera.id,
+                  })
+                }
+                className={cn(
+                  "bg-muted text-foreground hover:bg-muted/70 focus-visible:ring-ring inline-flex h-7 items-center rounded-md px-2 text-[11px] outline-none focus-visible:ring-2 disabled:opacity-40",
+                  extras.startCameraId === camera.id && "ring-border ring-1",
+                )}
+              >
+                {extras.startCameraId === camera.id ? "已是起点 A" : "设为起点 A"}
+              </button>
+              <button
+                type="button"
+                disabled={extras.startCameraId === camera.id}
+                title={
+                  extras.startCameraId === camera.id
+                    ? "当前机位已是起点 A，起点与终点不能是同一机位"
+                    : "把当前机位设为 A→B 运镜的终点 B"
+                }
+                onClick={() =>
+                  useDirectorStore.getState().updateExtras({
+                    endCameraId: extras.endCameraId === camera.id ? undefined : camera.id,
+                  })
+                }
+                className={cn(
+                  "bg-muted text-foreground hover:bg-muted/70 focus-visible:ring-ring inline-flex h-7 items-center rounded-md px-2 text-[11px] outline-none focus-visible:ring-2 disabled:opacity-40",
+                  extras.endCameraId === camera.id && "ring-border ring-1",
+                )}
+              >
+                {extras.endCameraId === camera.id ? "已是终点 B" : "设为终点 B"}
+              </button>
+            </div>
+          </div>
         </>
       )}
+    </fieldset>
+  );
+}
+
+/** 关节微调滑块：拖动合并为一步撤销，叠在姿势预设上只保存在 stage3d.poseJoints */
+function JointControls({ actorId, joints }: { actorId: string; joints: Stage3DPoseJoints }) {
+  const store = () => useDirectorStore.getState();
+  const begin = () => {
+    if (!store().gestureBase) store().startGesture();
+    const finish = () => {
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      store().endGesture();
+    };
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  };
+  const update = (key: string, value: number) => {
+    const current = store().extras.actorJoints?.[actorId] ?? {};
+    if (!store().gestureBase) store().startGesture();
+    store().updateActorJoints(actorId, { ...current, [key]: value }, { commit: false });
+  };
+  return (
+    <div className="border-border space-y-1.5 border-t pt-2">
+      <div className="flex items-center justify-between">
+        <span className="text-muted-foreground text-[11px]">关节微调（叠加在姿势预设上）</span>
+        <button
+          type="button"
+          title="清空当前人物的关节微调"
+          onClick={() => store().updateActorJoints(actorId, {})}
+          className="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex h-6 items-center rounded px-1.5 text-[11px] outline-none focus-visible:ring-2"
+        >
+          重置
+        </button>
+      </div>
+      {JOINT_FIELDS.map((field) => {
+        const value = joints[field.key] ?? 0;
+        return (
+          <label
+            key={field.key}
+            title={field.hint}
+            className="grid grid-cols-[64px_minmax(0,1fr)_32px] items-center gap-1.5 text-[11px]"
+          >
+            <span className="text-muted-foreground truncate">{field.label}</span>
+            <input
+              type="range"
+              min={field.min}
+              max={field.max}
+              step={field.step}
+              value={value}
+              aria-label={field.label}
+              onPointerDown={begin}
+              onKeyDown={() => {
+                if (!store().gestureBase) store().startGesture();
+              }}
+              onBlur={() => store().endGesture()}
+              onChange={(event) => update(field.key, Number(event.target.value))}
+              className="accent-foreground h-6 min-w-0"
+            />
+            <span className="text-muted-foreground text-right tabular-nums">{value}°</span>
+          </label>
+        );
+      })}
+      <p className="text-muted-foreground text-[11px] leading-relaxed">
+        在视口顶部操作条可完成 / 重置 / 退出；关节不写关键帧。
+      </p>
     </div>
   );
 }

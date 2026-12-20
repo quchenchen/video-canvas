@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useContext, useMemo, useState } from "react";
 import { Position, useReactFlow } from "@xyflow/react";
 
 import { NodeCard, type NodeCardHandle } from "@/components/canvas";
@@ -9,8 +9,10 @@ import { NODE_META } from "@/constants/canvas";
 import type { CanvasNode, CanvasNodeData } from "@/types";
 import { useSharedCanvas } from "@/utils/canvas/read-only";
 import { NodeImage } from "@/components/canvas/node-image";
-import { createDefaultScene } from "@/utils/director/scene";
+import { CanvasIdContext } from "@/utils/canvas/canvas-id";
+import { projectedStageAssetUrls } from "@/utils/director/stage-visuals";
 import { supportsWebGL2 } from "@/utils/director/webgl";
+import { resolveEditorData } from "@/utils/stage3d/editor-scene";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 const SharedDirectorPreview = lazy(() => import("@/components/director/shared-director-preview"));
@@ -32,7 +34,13 @@ export function DirectorCanvasNode({ id, data }: { id: string; data: CanvasNodeD
   const { updateNodeData } = useReactFlow<CanvasNode>();
   const KindIcon = NODE_META.get("director")?.icon;
   const shared = useSharedCanvas();
+  const canvasId = useContext(CanvasIdContext);
   const [preview, setPreview] = useState(false);
+  const projectedAssetUrls = useMemo(() => projectedStageAssetUrls(data), [data]);
+  const view = useMemo(
+    () => resolveEditorData({ scene: data.scene, stage3d: data.stage3d }).scene,
+    [data.scene, data.stage3d],
+  );
 
   return (
     <NodeCard
@@ -44,7 +52,10 @@ export function DirectorCanvasNode({ id, data }: { id: string; data: CanvasNodeD
       <BaseNodeContent>
         <DirectorNodeBody
           scene={data.scene}
-          onEnter={() => (shared ? setPreview(true) : openDirector(id, data))}
+          stage3d={data.stage3d}
+          onEnter={() =>
+            shared ? setPreview(true) : openDirector(id, data, { canvasId: canvasId ?? undefined })
+          }
         />
       </BaseNodeContent>
       {preview && (
@@ -58,14 +69,18 @@ export function DirectorCanvasNode({ id, data }: { id: string; data: CanvasNodeD
             </DialogHeader>
             {supportsWebGL2() ? (
               <Suspense fallback={<p role="status">正在加载导演台…</p>}>
-                <SharedDirectorPreview scene={data.scene ?? createDefaultScene()} />
+                <SharedDirectorPreview
+                  scene={data.scene}
+                  stage3d={data.stage3d}
+                  assetUrls={projectedAssetUrls}
+                />
               </Suspense>
             ) : (
               <div className="space-y-2">
-                {data.scene?.thumb && (
+                {view.thumb && (
                   <NodeImage
                     alt="已保存的场景"
-                    src={data.scene.thumb.url}
+                    src={view.thumb.url}
                     className="max-h-[60dvh] w-full object-contain"
                   />
                 )}
