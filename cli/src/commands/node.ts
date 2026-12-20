@@ -65,10 +65,20 @@ interface NodeOps {
   lines: string[];
 }
 
+/** 结构命令探测为个人画布后，只允许向个人通道提交。 */
+export async function commitPersonalStructure(
+  ctx: Ctx,
+  code: string,
+  build: (graph: Graph) => Omit<NodeOps, "changes">,
+): Promise<void> {
+  return commitNodeOps(ctx, code, (graph) => ({ ...build(graph), changes: [] }), true);
+}
+
 async function commitNodeOps(
   ctx: Ctx,
   code: string,
   build: (graph: Graph) => NodeOps,
+  personalOnly = false,
 ): Promise<void> {
   requireInteractive(
     ctx,
@@ -77,6 +87,8 @@ async function commitNodeOps(
   );
 
   const canvas = await fetchCanvas(ctx, code);
+  if (personalOnly && canvas.collaboration_active)
+    throw new CollaborationError(30018, "请重新读取当前协作会话", 409, "epoch_expired");
   const { collaboration_role: role, collaboration_epoch: epoch } = canvas;
   if (role === "viewer") {
     throw new CollaborationError(-1, "仅查看成员不能修改画布", 403, "permission_denied");

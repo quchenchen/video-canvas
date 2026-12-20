@@ -126,12 +126,12 @@ const USAGE = cliText(
   canvas resume <code> --run <操作编号>                对账先前提交的协作操作
   canvas op status <code> <操作编号> [--epoch N]        查询本人操作收据
   canvas node list|get <code> [节点]                  查找节点与观察版本
-  canvas node move <code> <节点> --at x,y --epoch N --revision N
-  canvas node arrange <code> <节点...> --mode row|column|grid --epoch N --revision N
+  canvas node move <code> <节点> --at x,y [--group ID|none] [--epoch N --revision N]
+  canvas node arrange <code> <节点...> --mode row|column|grid [--epoch N --revision N]
   canvas node duplicate <code> <节点> --epoch N --revision N [--at x,y]
   canvas node refs <code> <节点> [--input 文件 --epoch N --revision N]
   canvas edge add|rm <code> <连线> [来源节点 目标节点] --epoch N --revision N
-  canvas group add|set|rm <code> <分组> --epoch N --revision N
+  canvas group add|set|rm <code> <分组> [--epoch N --revision N]  个人画布需终端确认，协作写入需版本参数
   canvas comment list|add <code> --node <节点>          查看或发表节点评论
   canvas mention list <code>                          查看提及提醒
   canvas history list|show|copy <code> [版本]           查看活动、预览或另存版本

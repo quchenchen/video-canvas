@@ -29,12 +29,12 @@ Canvas
   canvas resume <code> --run OPERATION_ID
   canvas op status <code> OPERATION_ID [--epoch N]
   canvas node list|get <code> [NODE]
-  canvas node move <code> NODE --at x,y --epoch N --revision N
-  canvas node arrange <code> NODE... --mode row|column|grid --epoch N --revision N
+  canvas node move <code> NODE --at x,y [--group ID|none] [--epoch N --revision N]
+  canvas node arrange <code> NODE... --mode row|column|grid [--epoch N --revision N]
   canvas node duplicate <code> NODE --epoch N --revision N [--at x,y]
   canvas node refs <code> NODE [--input FILE --epoch N --revision N]
   canvas edge add|rm <code> EDGE [SOURCE TARGET] --epoch N --revision N
-  canvas group add|set|rm <code> GROUP --epoch N --revision N
+  canvas group add|set|rm <code> GROUP [--epoch N --revision N]  Confirm personal edits in a terminal. Collaboration requires both versions.
   canvas comment list|add <code> --node NODE
   canvas mention list <code>
   canvas history list|show|copy <code> [REVISION]

@@ -168,6 +168,8 @@ vc generate video --model <模型> --prompt "..." --canvas <画布> --node <节�
 
 素材回到节点上之后，这一步改内容、调位置、增删片段。两条路：
 
+个人画布用 `node move` 移动或更换所属分组，`--group none` 移出分组。用 `node arrange` 排列 2 到 30 个普通节点。用 `group add|set|rm` 管理组框，解组保留成员和连线。操作前须在终端确认。协作写入仍须指定 `--epoch` 和 `--revision`。
+
 要改一两个节点，用节点级编辑（只提交差异，服务端用与 Agent 相同的图语义执行）：
 
 ```bash
