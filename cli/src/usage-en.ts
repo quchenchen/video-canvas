@@ -34,7 +34,9 @@ Canvas
   canvas node duplicate <code> NODE --epoch N --revision N [--at x,y]
   canvas node refs <code> NODE [--input FILE --epoch N --revision N]
   canvas edge add|rm <code> EDGE [SOURCE TARGET] --epoch N --revision N
-  canvas group add|set|rm <code> GROUP [--epoch N --revision N]  Confirm personal edits in a terminal. Collaboration requires both versions.
+  canvas group add <code> [--label NAME] [--at x,y]  Personal canvas assigns the group ID.
+  canvas group set <code> GROUP [--label NAME] [--at x,y]  Confirm personal edits in a terminal.
+  canvas group add|set|rm <code> GROUP --epoch N --revision N  Collaborative canvas
   canvas comment list|add <code> --node NODE
   canvas mention list <code>
   canvas history list|show|copy <code> [REVISION]

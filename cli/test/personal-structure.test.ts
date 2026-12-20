@@ -142,89 +142,55 @@ test(
 );
 
 test(
-  "个人画布：group add/set/rm 提交分组 ops 与删除",
+  "个人画布：按服务端分配的组编号创建分组，允许改名和移动",
   { skip: !hasPty && "需要 python3 造 pty" },
   async (context) => {
     const site = await personalSite();
     context.after(() => site.close());
     const env = { XDG_CONFIG_HOME: tempConfig({ base: site.base, token: "t" }) };
-
-    const added = await runInPty(
-      [
-        "canvas",
-        "group",
-        "add",
-        "c1",
-        "g1",
-        "--label",
-        "场景",
-        "--at",
-        "20,30",
-        "--width",
-        "500",
-        "--height",
-        "260",
-      ],
-      env,
-      "yes",
-    );
-    assert.equal(added.code, 0, added.stdout + added.stderr);
-
-    const set = await runInPty(
-      [
-        "canvas",
-        "group",
-        "set",
-        "c1",
-        "g",
-        "--label",
-        "新组",
-        "--at",
-        "40,50",
-        "--width",
-        "300",
-        "--height",
-        "200",
-      ],
-      env,
-      "yes",
-    );
-    assert.equal(set.code, 0, set.stdout + set.stderr);
-
-    const removed = await runInPty(["canvas", "group", "rm", "c1", "g"], env, "yes");
-    assert.equal(removed.code, 0, removed.stdout + removed.stderr);
-
-    const posts = site.requests.filter(
-      ({ method, path }) => method === "POST" && path.endsWith("/ops"),
-    );
+    for (const params of [
+      ["add", "c1", "--label", "场景", "--at", "20,30"],
+      ["set", "c1", "g", "--label", "新组", "--at", "40,50"],
+    ]) {
+      const result = await runInPty(["canvas", "group", ...params], env, "yes");
+      assert.equal(result.code, 0, result.stdout + result.stderr);
+    }
+    const posts = site.requests.filter(({ method }) => method === "POST");
     assert.deepEqual(
       posts.map(({ body }) => body),
       [
+        { revision: 3, ops: [{ op: "create_group", label: "场景", position: { x: 20, y: 30 } }] },
         {
           revision: 3,
           ops: [
-            {
-              op: "create_group",
-              id: "g1",
-              label: "场景",
-              position: { x: 20, y: 30 },
-              width: 500,
-              height: 260,
-            },
-          ],
-        },
-        {
-          revision: 3,
-          ops: [
-            { op: "set_group", id: "g", label: "新组", width: 300, height: 200 },
+            { op: "set_group", id: "g", label: "新组" },
             { op: "move", id: "g", position: { x: 40, y: 50 } },
           ],
         },
-        { revision: 3, deleteNodeIds: ["g"] },
       ],
     );
   },
 );
+
+test("个人画布：当前节点接口不能指定组 ID、尺寸或删除组，在确认前拒绝", async (context) => {
+  const site = await personalSite();
+  context.after(() => site.close());
+  const env = { XDG_CONFIG_HOME: tempConfig({ base: site.base, token: "t" }) };
+  for (const [params, message] of [
+    [["add", "c1", "g1"], /自动分配/],
+    [["add", "c1", "--width", "500"], /组框尺寸/],
+    [["set", "c1", "g", "--height", "200"], /组框尺寸/],
+    [["rm", "c1", "g"], /在画布中解组/],
+  ] as const) {
+    const result = await runCli(["canvas", "group", ...params, "--json"], env);
+    assert.equal(result.code, 2, result.stdout);
+    assert.match(JSON.parse(result.stdout).error.message, message);
+  }
+  assert.equal(
+    site.requests.some(({ method }) => method === "POST"),
+    false,
+  );
+});
 
 test(
   "个人画布：group set 只改坐标时只提交 move",
