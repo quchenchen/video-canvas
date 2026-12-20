@@ -11,6 +11,7 @@ Identity and sessions
   whoami                    Show current identity.
   version                   Show CLI version.
   skill path                Show bundled skill directory.
+  skill check [CANVAS] [--model KEY]    Check local tools, sign-in, canvas permissions and model inputs.
   skill install [--to DIRECTORY]
 
 Canvas
