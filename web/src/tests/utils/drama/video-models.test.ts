@@ -164,3 +164,13 @@ describe("默认模型", () => {
     expect(pickVideoModel(list, "", "gone")?.key).toBe("first");
   });
 });
+
+test("短剧选模型时分开显示图生视频和全能参考的图片上限", () => {
+  const video = caps();
+  video.refs.image.max_i2v = 2;
+  expect(modelSummary(model("a", video))).toContain("图生 ≤2 · 全能参考 ≤9");
+  video.ops = ["i2v"];
+  expect(modelSummary(model("a", video))).toContain("参考图 ≤2");
+  video.ops = ["omni"];
+  expect(modelSummary(model("a", video))).toContain("参考图 ≤9");
+});

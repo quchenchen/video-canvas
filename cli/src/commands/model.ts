@@ -1,6 +1,7 @@
 // 模型与积分：提交生成之前先看清「有哪些模型」「要多少积分」。
 
 import { APIError, request } from "../client.ts";
+import { cliText } from "../locale.ts";
 import { baseOf, emit, requireToken } from "./shared.ts";
 import type { Args, Ctx, Model, ModelParamField } from "../types.ts";
 
@@ -84,6 +85,22 @@ export async function modelShow(ctx: Ctx, args: Args): Promise<void> {
     if (!spec?.on) continue;
     lines.push(
       `参考素材：${type} 最多 ${spec.max ?? "-"} 个${spec.max_mb ? `，单个不超过 ${spec.max_mb} MB` : ""}`,
+    );
+  }
+  const image = caps.refs?.image;
+  if (
+    image?.on &&
+    caps.ops?.includes("i2v") &&
+    image.max_i2v &&
+    image.max_i2v > 0 &&
+    image.max &&
+    image.max_i2v < image.max
+  ) {
+    lines.push(
+      cliText(
+        `图生视频最多 ${image.max_i2v} 张参考图片`,
+        `Image-to-video: up to ${image.max_i2v} images`,
+      ),
     );
   }
   if (model.pricing) lines.push(`计价：${JSON.stringify(model.pricing)}`);
