@@ -123,7 +123,7 @@ interface NodeOps {
 export async function commitNodeOps(
   ctx: Ctx,
   code: string,
-  build: (graph: Graph) => NodeOps,
+  build: (graph: Graph, channel: ReturnType<typeof canvasWriteChannel>) => NodeOps,
 ): Promise<void> {
   requireInteractive(
     ctx,
@@ -134,7 +134,7 @@ export async function commitNodeOps(
   const canvas = await fetchCanvas(ctx, code);
   const channel = canvasWriteChannel(canvas);
   const graph: Graph = canvas.payload_json || { nodes: [], edges: [] };
-  const { ops, deleteNodeIds, changes, lines, requireBaseRevision, idMap } = build(graph);
+  const { ops, deleteNodeIds, changes, lines, requireBaseRevision, idMap } = build(graph, channel);
   const plan =
     channel === "collaboration"
       ? await newCollaborationPlan(

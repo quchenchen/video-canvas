@@ -168,7 +168,7 @@ vc generate video --model <模型> --prompt "..." --canvas <画布> --node <节�
 
 素材回到节点上之后，这一步改内容、调位置、增删片段。可按改动范围选择命令。
 
-要一次搭建多个节点、连线或分组，先用 `vc canvas workflow build <画布编号> --input workflow.json --dry-run --json` 核对布局和批次上限。节点、连线与分组合计最多 30 项，角色卡须填 `character.name`。文件格式见命令参考。用户确认后由本人在终端去掉 `--dry-run --json` 重新核对并输入 `yes`。记录返回的 key 与节点 ID 对应关系。搭建画布不代表授权生成。
+要一次搭建多个节点、连线或分组，先用 `vc canvas workflow build <画布编号> --input workflow.json --dry-run --json` 核对布局和批次上限。节点、连线与分组合计最多 30 项，个人画布省略组框尺寸，角色卡须填 `character.name`。文件格式见命令参考。用户确认后由本人在终端去掉 `--dry-run --json` 重新核对并输入 `yes`。记录返回的 key 与节点 ID 对应关系。搭建画布不代表授权生成。
 
 要改一两个节点，用节点级编辑（只提交差异，服务端用与 Agent 相同的图语义执行）：
 

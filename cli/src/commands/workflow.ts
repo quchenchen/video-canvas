@@ -622,7 +622,18 @@ function resolveWorkflowLayout(input: WorkflowInput, graph: Graph): WorkflowLayo
   return { positions, groups, nodeGroups };
 }
 
-function prepareWorkflow(input: WorkflowInput, graph: Graph): PreparedWorkflow {
+function prepareWorkflow(
+  input: WorkflowInput,
+  graph: Graph,
+  channel: ReturnType<typeof canvasWriteChannel>,
+): PreparedWorkflow {
+  // 个人画布的 create_group 由服务端按成员范围或最小尺寸确定组框。
+  if (
+    channel === "personal" &&
+    input.groups.some((group) => group.width !== undefined || group.height !== undefined)
+  ) {
+    throw new APIError(-1, "个人画布的组框尺寸由服务端自动计算，请移除 width 和 height。", 2);
+  }
   const existing = new Map((graph.nodes ?? []).map((node) => [node.id, node]));
   const keys = new Set(input.nodes.map((node) => node.key));
   for (const node of input.nodes) {
@@ -731,12 +742,6 @@ function prepareWorkflow(input: WorkflowInput, graph: Graph): PreparedWorkflow {
     };
     if (group.members.length > 0) op.memberIds = group.members;
     else op.position = resolved.position;
-    if (group.width !== undefined) op.width = group.width;
-    if (group.height !== undefined) op.height = group.height;
-    if (group.members.length === 0) {
-      if (group.width === undefined) op.width = resolved.width;
-      if (group.height === undefined) op.height = resolved.height;
-    }
     ops.push(op);
     lines.push(
       `+ 新建分组「${resolved.label}」（key ${group.key}${group.members.length ? `，成员 ${group.members.length} 个` : ""}）`,
@@ -847,7 +852,7 @@ export async function canvasWorkflowBuild(ctx: Ctx, args: Args): Promise<void> {
     const canvas = await fetchCanvas(ctx, code, "snapshot");
     const channel = canvasWriteChannel(canvas);
     const graph = canvas.payload_json || {};
-    const prepared = prepareWorkflow(input, graph);
+    const prepared = prepareWorkflow(input, graph, channel);
     let channelInfo: Record<string, unknown>;
     if (channel === "collaboration") {
       requireEditor({
@@ -916,8 +921,8 @@ export async function canvasWorkflowBuild(ctx: Ctx, args: Args): Promise<void> {
     return;
   }
 
-  await commitNodeOps(ctx, code, (graph) => {
-    const prepared = prepareWorkflow(input, graph);
+  await commitNodeOps(ctx, code, (graph, channel) => {
+    const prepared = prepareWorkflow(input, graph, channel);
     const built = buildChanges(input, graph, prepared.layout);
     return {
       ops: prepared.ops,

@@ -200,7 +200,7 @@ vc canvas workflow build <画布编号> --input workflow.json
 
 先预览布局、引用关系和批次限制。预览支持 `--input -` 从标准输入读取。正式提交会重读画布，请在终端核对变更后输入 `yes`。命令只搭建画布，不提交生成任务。
 
-- 至少提供一个新节点。节点、连线和组总计最多 30 项。协作画布还会校验展开后的变更数与字节数。
+- 至少提供一个新节点。节点、连线和组总计最多 30 项。个人画布自动计算组框尺寸，请省略组的 `width` 和 `height`。协作画布还会校验展开后的变更数与字节数。
 - 节点与组的 `key` 在本次输入中唯一。连线和组成员可引用节点 key 或画布已有节点 ID。省略 `position` 时按依赖排布。成功后可按 key 查找实际 ID。
 - 支持 `script`、`image`、`video`、`audio`、`character` 与空白 `storyboard`。角色卡须提供 `character.name`，可选 `look`、`description` 和 `voicePrompt`。
 

@@ -349,7 +349,7 @@ test("workflow build --dry-run：支持分组定义并按成员贴合组框", as
     ],
     groups: [
       { key: "g1", label: "镜头组", members: ["s", "i"] },
-      { key: "g2", label: "空组", position: { x: 100, y: 700 }, width: 300, height: 200 },
+      { key: "g2", label: "空组", position: { x: 100, y: 700 } },
     ],
   });
   const result = await runCli(
@@ -366,8 +366,6 @@ test("workflow build --dry-run：支持分组定义并按成员贴合组框", as
       tempId: "g2",
       label: "空组",
       position: { x: 100, y: 700 },
-      width: 300,
-      height: 200,
     },
   ]);
   assert.deepEqual(data.groups, [
@@ -384,8 +382,8 @@ test("workflow build --dry-run：支持分组定义并按成员贴合组框", as
       label: "空组",
       members: [],
       position: { x: 100, y: 700 },
-      width: 300,
-      height: 200,
+      width: 200,
+      height: 140,
     },
   ]);
 });
@@ -946,3 +944,32 @@ test("workflow build --dry-run：按真实画幅、mediaAspect 与音频尺寸�
     },
   ]);
 });
+
+test(
+  "个人画布：显式指定组框尺寸时预览和执行一致拒绝，不提交",
+  { skip: !hasPty && "需要 python3 造 pty" },
+  async (context) => {
+    const site = await workflowSite();
+    context.after(() => site.close());
+    const config = tempConfig({ base: site.base, token: "t" });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vc-workflow-"));
+    context.after(() => fs.rmSync(config, { recursive: true, force: true }));
+    context.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = writeInput(dir, {
+      nodes: [{ key: "s", kind: "script" }],
+      groups: [{ key: "g", width: 400 }],
+    });
+    const args = ["canvas", "workflow", "build", "c1", "--input", file];
+    const env = { XDG_CONFIG_HOME: config };
+    const preview = await runCli([...args, "--dry-run", "--json"], env);
+    assert.equal(preview.code, 2, preview.stdout);
+    assert.match(JSON.parse(preview.stdout).error.message, /组框尺寸/);
+    const apply = await runInPty(args, env, "yes");
+    assert.equal(apply.code, 2, apply.stdout + apply.stderr);
+    assert.match(apply.stdout + apply.stderr, /组框尺寸/);
+    assert.equal(
+      site.requests.some((r) => r.method === "POST"),
+      false,
+    );
+  },
+);
