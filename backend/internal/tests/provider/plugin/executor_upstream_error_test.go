@@ -65,3 +65,47 @@ module.exports = {
 		})
 	}
 }
+
+// 只有提交被明确拒绝才回到排队；不能靠插件自定义错误码或模糊匹配来重提。
+func TestExecutorQueueFull(t *testing.T) {
+	const plain = `module.exports={
+ buildSubmitRequest: function(ctx){return {method:"POST",path:"/run",json:{x:1}};},
+ parseSubmitResponse: function(ctx,resp){return {providerTaskId:"id"};}`
+	const full = `{"error":{"message":"视频队列已满，请稍后重试"}}`
+	const retry = `,classifyError:function(){return {class:"retryable",code:"queue_full"};}`
+	const blocked = `,classifyError:function(){return {class:"moderation",message:"blocked"};}`
+	const queueFull provider.ErrorClass = "queue_full"
+	for _, tc := range []struct {
+		name       string
+		status     int
+		body, hook string
+		want       provider.ErrorClass
+	}{
+		{"明确拒绝", 503, full, "", queueFull},
+		{"插件允许重试", 503, full, retry, queueFull},
+		{"英文满队列", 429, `{"message":"Queue is full, try later"}`, "", queueFull},
+		{"无关故障", 503, `{"message":"upstream unavailable"}`, retry, provider.ClassRetryable},
+		{"只说繁忙", 503, `{"message":"queue is busy"}`, "", provider.ClassRetryable},
+		{"引用提示词", 503, `{"message":"invalid prompt: queue full"}`, "", provider.ClassRetryable},
+		{"其他状态码", 500, full, "", provider.ClassRetryable},
+		{"插件拒绝", 503, full, blocked, provider.ClassModeration},
+		{"疑似已有任务", 503, `{"message":"queue full","task_id":"t1"}`, "", provider.ClassSubmitUnknown},
+		{"配额", 429, `{"message":"insufficient quota: queue full"}`, "", provider.ClassProviderBalance},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			code := plain + tc.hook + "};"
+			exec := testExecutor(t, code, "test-only")
+			snap := testSnapshot(server.URL, code, modelcfg.KindImage, pluginmeta.Auth{Type: pluginmeta.AuthBearer})
+			snap.Plugin.Meta.Endpoints = map[string]pluginmeta.Endpoint{modelcfg.KindImage: {Mode: pluginmeta.ModeAsync}}
+			_, err := exec.Submit(context.Background(), snap, provider.SubmitInput{Task: provider.TaskRef{ID: 1, UserID: 9}, Input: map[string]any{"prompt": "x"}})
+			if err == nil || provider.ClassOf(err) != tc.want {
+				t.Fatalf("want %s, got %v", tc.want, err)
+			}
+		})
+	}
+}

@@ -606,7 +606,11 @@ func (o *operation) execute(ctx context.Context, b *builtRequest, phase string) 
 			raw = scrubImageError(raw)
 		}
 		h := responseFromBytes(resp, raw, responseJSON)
-		return hookResponse{}, o.classifyHTTPError(ctx, h)
+		classified := o.classifyHTTPError(ctx, h)
+		if phase == "submit" && provider.ClassOf(classified) == provider.ClassRetryable {
+			classified = o.queueRejection(h, classified)
+		}
+		return hookResponse{}, classified
 	}
 	if b.responseType == responseImageJSON {
 		return o.imageJSONResponse(resp)
@@ -697,6 +701,71 @@ func (o *operation) classifyHTTPError(ctx context.Context, resp hookResponse) er
 	e := terminalErr(code, "上游拒绝请求", nil)
 	e.Upstream = upstream
 	return e
+}
+
+// queueRejection 只识别提交请求收到的完整拒绝语句。插件自定义错误码、模糊的忙碌提示、
+// 普通限流或网关故障都不能触发长时间重提。出现受理信号时按结果未知处理。
+func (o *operation) queueRejection(resp hookResponse, original error) error {
+	if resp.Status != http.StatusTooManyRequests && resp.Status != http.StatusServiceUnavailable {
+		return original
+	}
+	msg := o.upstreamText(resp)
+	switch strings.ToLower(strings.TrimSpace(msg)) {
+	case "队列已满", "视频队列已满", "队列已满，请稍后重试", "视频队列已满，请稍后重试",
+		"queue full", "queue is full", "queue full, try later", "queue is full, try later":
+	default:
+		return original
+	}
+	if o.task.ProviderTaskID != "" || !queueErrorOnly(resp.Body) {
+		return &provider.Error{Class: provider.ClassSubmitUnknown, Code: string(provider.ClassSubmitUnknown), Message: "提交响应无法确认是否已受理"}
+	}
+	return &provider.Error{Class: provider.ClassQueueFull, Message: "上游队列已满", Upstream: msg}
+}
+
+// queueErrorOnly 限定仅有错误信息的响应，带任务号、结果或其他未知业务字段的响应不重试。
+func queueErrorOnly(body any) bool {
+	if body == nil {
+		return true
+	}
+	obj, ok := body.(map[string]any)
+	if !ok {
+		return false
+	}
+	for key, value := range obj {
+		switch key {
+		case "error":
+			if _, ok := value.(string); !ok {
+				nested, ok := value.(map[string]any)
+				if !ok || !queueErrorFields(nested) {
+					return false
+				}
+			}
+		case "message", "msg", "request_id", "code":
+			if !queueErrorValue(value) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func queueErrorFields(obj map[string]any) bool {
+	for key, value := range obj {
+		if (key != "message" && key != "code" && key != "type") || !queueErrorValue(value) {
+			return false
+		}
+	}
+	return true
+}
+
+func queueErrorValue(v any) bool {
+	switch v.(type) {
+	case string, json.Number:
+		return true
+	}
+	return false
 }
 
 // maxUpstreamRunes 是给用户看的上游错误原文的字数上限（任务表 error_message 是 varchar(512)）。
