@@ -1,7 +1,9 @@
+import { personalDuplicatePosition } from "./duplicate-position.ts";
 import { randomUUID } from "node:crypto";
 
 import { APIError } from "../client.ts";
-import type { Args, CanvasNode, Ctx, Graph } from "../types.ts";
+import { kindName } from "./node.ts";
+import type { Args, CanvasEdge, CanvasNode, Ctx, Graph } from "../types.ts";
 import { intFlag, stringFlag } from "./args.ts";
 import { versionFlag } from "./collaboration-version.ts";
 import { fetchCanvas } from "./canvas.ts";
@@ -9,19 +11,22 @@ import { newCollaborationPlan, requireEditor, runCollaborationPlan } from "./col
 import {
   CollaborationError,
   getCollaboration,
+  tryCollaboration,
   type CollaborationChange,
   type CollaborationSnapshot,
 } from "./collaboration.ts";
 import { askYes, emit, readJSONFile, requireInteractive } from "./shared.ts";
 
+import {
+  announcePersonal,
+  commitPersonalInput,
+  filteredFilingRefs,
+  loadPersonalCanvas,
+  objectRecord,
+  referenceId,
+} from "./personal-node-input.ts";
+
 const referenceTypes = ["images", "videos", "audios"] as const;
-const maxAssetId = 18_446_744_073_709_551_615n;
-
-function referenceId(value: unknown): string | undefined {
-  const id = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
-  if (typeof id === "string" && /^[1-9]\d{0,19}$/.test(id) && BigInt(id) <= maxAssetId) return id;
-}
-
 function manualReferences(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new APIError(-1, "参考素材输入需要 JSON 对象", 2);
@@ -345,10 +350,91 @@ function duplicatePosition(graph: Graph, source: CanvasNode) {
   }
 }
 
+function personalDuplicateData(source: CanvasNode, graph: Graph) {
+  const { manualReferences, ...base } = duplicateData(source, graph);
+  const data = source.data;
+  if (data?.kind !== "script") delete base.text;
+  const activePrompt = objectRecord(data?.params)?.prompt;
+  if (typeof activePrompt === "string") base.prompt = activePrompt;
+  const filedImageRefs = filteredFilingRefs(graph, source.id, data);
+  const params: Record<string, unknown> = { ...base.params };
+  const paramAssets: Record<string, unknown> = {};
+  if (typeof activePrompt === "string") params.prompt = activePrompt;
+  const assets = source.data?.paramAssets;
+  for (const key of referenceTypes) {
+    const references = manualReferences?.[key];
+    if (!references?.length) continue;
+    params[key] = references.map(({ assetId }) => assetId);
+    for (const { assetId } of references) {
+      const asset =
+        assets && typeof assets === "object"
+          ? (assets as Record<string, unknown>)[assetId]
+          : undefined;
+      if (asset && typeof asset === "object") paramAssets[assetId] = asset;
+    }
+  }
+  return {
+    ...base,
+    ...(filedImageRefs ? { filedImageRefs } : {}),
+    ...(Object.keys(params).length ? { params } : {}),
+    ...(Object.keys(paramAssets).length ? { paramAssets } : {}),
+  };
+}
+
+async function personalNodeDuplicate(
+  ctx: Ctx,
+  code: string,
+  sourceId: string,
+  args: Args,
+): Promise<void> {
+  requireInteractive(ctx, "复制节点", "请在终端核对副本、位置与入边。");
+  const canvas = await loadPersonalCanvas(ctx, code);
+  const graph = canvas.payload_json ?? {};
+  const source = namedNode(graph, sourceId);
+  if (source.type === "group") throw new APIError(-1, "不能复制组框", 2);
+  const id = randomUUID();
+  const data = personalDuplicateData(source, graph);
+  const at =
+    args.flags.at === undefined ? personalDuplicatePosition(graph, source) : position(args);
+  const node: CanvasNode = { id, type: source.type ?? "canvas", position: at, data };
+  const sources = new Set(graph.nodes?.filter((n) => n.type !== "group").map((n) => n.id));
+  const edges: CanvasEdge[] = (graph.edges ?? [])
+    .filter(
+      (edge) => edge.target === source.id && edge.source !== source.id && sources.has(edge.source),
+    )
+    .map((edge) => {
+      const copy: CanvasEdge = { id: randomUUID(), source: edge.source, target: id };
+      if (edge.sourceHandle !== undefined) copy.sourceHandle = edge.sourceHandle;
+      if (edge.targetHandle !== undefined) copy.targetHandle = edge.targetHandle;
+      return copy;
+    });
+  const lines = [
+    `+ 复制${kindName(data.kind)}节点 ${sourceId}${source.data?.label ? `「${source.data.label}」` : ""} → ${id}`,
+    `  标题「${String(data.label ?? "")}」`,
+    `  位置 ${at.x},${at.y}`,
+  ];
+  if (edges.length) lines.push(`  同时复制 ${edges.length} 条入边`);
+  announcePersonal(ctx, canvas, code, lines);
+  await askYes(ctx, "确认执行？输入 yes 回车，其它任意输入取消：", "已取消，画布未修改");
+  const result = await commitPersonalInput(ctx, code, canvas, { nodeAppend: { node, edges } });
+  emit(
+    ctx,
+    { revision: result.revision, nodeId: id, position: at, edgeIds: edges.map((edge) => edge.id) },
+    `已保存，版本 ${result.revision}`,
+  );
+}
+
 export async function canvasNodeDuplicate(ctx: Ctx, args: Args): Promise<void> {
   const [code, sourceId] = args.positional;
-  const usage = "用法：canvas node duplicate <画布> <节点> --epoch N --revision N [--at x,y]";
+  const usage = "用法：canvas node duplicate <画布> <节点> [--epoch N --revision N] [--at x,y]";
   if (!code || !sourceId || args.positional.length !== 2) throw new APIError(-1, usage, 2);
+  if (
+    args.flags.epoch === undefined &&
+    args.flags.revision === undefined &&
+    !ctx.automation &&
+    !(await tryCollaboration(ctx, code))
+  )
+    return personalNodeDuplicate(ctx, code, sourceId, args);
   const snapshot = await loadEdit(ctx, code, args);
   const graph = snapshot.canvas.payload_json ?? {};
   const source = namedNode(graph, sourceId);
