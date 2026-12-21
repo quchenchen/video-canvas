@@ -62,11 +62,12 @@ type NavItem = {
 
 const NAV: NavItem[] = [
   { label: "nav.create", icon: Clapperboard, to: "/" },
-  { label: "nav.skills", icon: Sparkles, to: "/skills" },
+  { label: "nav.assistant", icon: Sparkles, to: "/assistant" },
   { label: "nav.explore", icon: Compass },
   { label: "nav.assets", icon: FolderOpen, to: "/assets" },
   { label: "nav.drama", icon: Film, to: "/drama" },
   { label: "nav.marketing", icon: ShoppingBag, to: "/marketing", badge: "New" },
+  { label: "nav.skills", icon: Sparkles, to: "/skills" },
 ];
 
 /** 每个分组最多列几项 */
@@ -128,7 +129,7 @@ function NavButton({ item, active }: { item: NavItem; active: boolean }) {
 
 /**
  * 首页、资产、对话和画布列表共用的左侧侧栏（设计稿 docs/品牌包装/登录与首页改版原型）：
- * 连镜 Logo、导航（创作 / 探索 / 资产）、「对话」和「画布」两组最近记录，
+ * 站点 Logo、导航（创作、小镜等）、「对话」和「画布」两组最近记录，
  * 底部是账号菜单（个人中心、管理后台入口只给已确认的管理员、退出登录）。
  * 对话和画布都是真实数据：对话来自 store/conversations，画布是最近画布。
  * 侧栏是底层，内容区是浮在上面的一张圆角页面（inset 变体）。
@@ -169,12 +170,6 @@ export function AppSidebar() {
                 />
               </SidebarMenuItem>
             ))}
-            <SidebarMenuItem>
-              <NavButton
-                item={{ label: "nav.assistant", icon: Sparkles, to: "/assistant" }}
-                active={pathname === "/assistant"}
-              />
-            </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
 

@@ -9,7 +9,7 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname}</div>;
 }
 
-test("侧栏技能广场进入独立路由，不打开对话框", async () => {
+test("侧栏小镜紧随创作，技能广场排在营销工作室后，两个入口独立跳转", async () => {
   const dom = await installStaticMotionDom();
   const { AppSidebar } = await import("@/components/home/app-sidebar");
   const { DialogHost } = await import("@/components/dialog-host");
@@ -43,6 +43,10 @@ test("侧栏技能广场进入独立路由，不打开对话框", async () => {
     expect(view.container.querySelector('[data-slot="dialog-content"]')).toBeNull();
     const entry = view.container.querySelector('a[href="/skills"]');
     expect(entry?.textContent).toContain("技能广场");
+    const menu = entry?.closest('[data-slot="sidebar-menu"]');
+    expect(
+      Array.from(menu?.querySelectorAll("a") ?? [], (link) => link.getAttribute("href")),
+    ).toEqual(["/", "/assistant", "/assets", "/drama", "/marketing", "/skills"]);
     await dom.click(entry);
     await dom.flush();
     expect(view.container.querySelector('[data-testid="location"]')?.textContent).toBe("/skills");
