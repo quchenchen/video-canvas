@@ -620,7 +620,7 @@ main(process.argv.slice(2)).catch((err: unknown) => {
         `${JSON.stringify({ ok: false, error: { code: err.code, message: err.message, ...(err instanceof CollaborationError && { reason: err.reason, details: err.details }) }, data: err.data })}\n`,
       );
     } else {
-      process.stderr.write(`错误：${err.message}\n`);
+      process.stderr.write(`${cliText("错误：", "Error: ")}${err.message}\n`);
     }
     // exitCode 优先：task wait 超时用 3，与「任务失败」的 1 区分开
     process.exitCode = err.exitCode ?? (err.status === 2 ? 2 : 1);
@@ -630,7 +630,9 @@ main(process.argv.slice(2)).catch((err: unknown) => {
   if (wantsJson) {
     process.stdout.write(`${JSON.stringify({ ok: false, error: { code: -1, message } })}\n`);
   } else {
-    process.stderr.write(`错误：${err instanceof Error ? err.stack : message}\n`);
+    process.stderr.write(
+      `${cliText("错误：", "Error: ")}${err instanceof Error ? err.stack : message}\n`,
+    );
   }
   process.exitCode = 1;
 });

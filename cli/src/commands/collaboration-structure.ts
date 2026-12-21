@@ -1,3 +1,4 @@
+import { cliText } from "../locale.ts";
 import { personalDuplicatePosition } from "./duplicate-position.ts";
 import { randomUUID } from "node:crypto";
 
@@ -70,7 +71,15 @@ function currentManualReferences(node: CanvasNode) {
       if (!Array.isArray(items) || !items.length) return [];
       const references = items.map((item: unknown) => {
         const assetId = referenceId(item);
-        if (!assetId) throw new APIError(-1, "画布包含无法精确读取的参考素材 ID", 409);
+        if (!assetId)
+          throw new APIError(
+            -1,
+            cliText(
+              "画布包含无法精确读取的参考素材 ID",
+              "A reference asset ID cannot be read without losing precision.",
+            ),
+            409,
+          );
         return { assetId };
       });
       return [[key, references]];
@@ -80,12 +89,21 @@ function currentManualReferences(node: CanvasNode) {
 
 function namedNode(graph: Graph, id: string): CanvasNode {
   const node = graph.nodes?.find((entry) => entry.id === id);
-  if (!node) throw new APIError(-1, `画布上没有节点 ${id}`, 2);
+  if (!node)
+    throw new APIError(
+      -1,
+      cliText(`画布上没有节点 ${id}`, `Node ${id} was not found on this canvas.`),
+      2,
+    );
   return node;
 }
 
 function position(args: Args) {
-  const raw = stringFlag(args.flags, "at", "请用 --at x,y 指定节点坐标");
+  const raw = stringFlag(
+    args.flags,
+    "at",
+    cliText("请用 --at x,y 指定节点坐标", "Specify the node position with --at x,y."),
+  );
   const parts = raw.split(",");
   const [x, y] = parts.map(Number);
   if (
@@ -95,7 +113,14 @@ function position(args: Args) {
     y === undefined ||
     ![x, y].every((coordinate) => Number.isFinite(coordinate) && Math.abs(coordinate) <= 1e6)
   ) {
-    throw new APIError(-1, "--at 需要两个在 ±1000000 范围内的坐标", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "--at 需要两个在 ±1000000 范围内的坐标",
+        "--at requires two coordinates between -1000000 and 1000000.",
+      ),
+      2,
+    );
   }
   return { x, y };
 }
@@ -104,7 +129,14 @@ async function loadEdit(ctx: Ctx, code: string, args: Args): Promise<Collaborati
   const epoch = versionFlag(args.flags, "epoch");
   const revision = versionFlag(args.flags, "revision");
   if (epoch === undefined || revision === undefined) {
-    throw new APIError(-1, "请先读取当前画布，再指定 --epoch 和 --revision", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "请先读取当前画布，再指定 --epoch 和 --revision",
+        "Read the canvas first, then supply --epoch and --revision.",
+      ),
+      2,
+    );
   }
   const snapshot = await getCollaboration(ctx, code);
   requireEditor(snapshot);
@@ -268,7 +300,14 @@ export async function canvasNodeArrange(ctx: Ctx, args: Args): Promise<void> {
 function duplicateData(source: CanvasNode, graph: Graph) {
   const { kind, text, prompt, model, params } = source.data ?? {};
   if (!kind || !["script", "image", "video", "audio"].includes(kind)) {
-    throw new APIError(-1, "复制支持文本、图片、视频和音频节点", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "复制支持文本、图片、视频和音频节点",
+        "Only text, image, video and audio nodes can be duplicated.",
+      ),
+      2,
+    );
   }
   const labels = new Set(graph.nodes?.map((node) => node.data?.label));
   const base = (source.data?.label || kind).replace(/\s副本[一二三四五六七八九十\d]*$/, "");
@@ -387,11 +426,19 @@ async function personalNodeDuplicate(
   sourceId: string,
   args: Args,
 ): Promise<void> {
-  requireInteractive(ctx, "复制节点", "请在终端核对副本、位置与入边。");
+  requireInteractive(
+    ctx,
+    cliText("复制节点", "Duplicating a node"),
+    cliText(
+      "请在终端核对副本、位置与入边。",
+      "Review the copy, its position and incoming edges in a terminal.",
+    ),
+  );
   const canvas = await loadPersonalCanvas(ctx, code);
   const graph = canvas.payload_json ?? {};
   const source = namedNode(graph, sourceId);
-  if (source.type === "group") throw new APIError(-1, "不能复制组框", 2);
+  if (source.type === "group")
+    throw new APIError(-1, cliText("不能复制组框", "Group frames cannot be duplicated."), 2);
   const id = randomUUID();
   const data = personalDuplicateData(source, graph);
   const at =
@@ -409,24 +456,40 @@ async function personalNodeDuplicate(
       return copy;
     });
   const lines = [
-    `+ 复制${kindName(data.kind)}节点 ${sourceId}${source.data?.label ? `「${source.data.label}」` : ""} → ${id}`,
-    `  标题「${String(data.label ?? "")}」`,
-    `  位置 ${at.x},${at.y}`,
+    cliText(
+      `+ 复制${kindName(data.kind)}节点 ${sourceId}${source.data?.label ? `「${source.data.label}」` : ""} → ${id}`,
+      `+ Duplicate ${data.kind} node ${sourceId}${source.data?.label ? ` “${source.data.label}”` : ""} → ${id}`,
+    ),
+    cliText(`  标题「${String(data.label ?? "")}」`, `  Title: ${String(data.label ?? "")}`),
+    cliText(`  位置 ${at.x},${at.y}`, `  Position ${at.x},${at.y}`),
   ];
-  if (edges.length) lines.push(`  同时复制 ${edges.length} 条入边`);
+  if (edges.length)
+    lines.push(
+      cliText(`  同时复制 ${edges.length} 条入边`, `  Incoming edges to copy: ${edges.length}`),
+    );
   announcePersonal(ctx, canvas, code, lines);
-  await askYes(ctx, "确认执行？输入 yes 回车，其它任意输入取消：", "已取消，画布未修改");
+  await askYes(
+    ctx,
+    cliText(
+      "确认执行？输入 yes 回车，其它任意输入取消：",
+      "Type yes to confirm, or anything else to cancel: ",
+    ),
+    cliText("已取消，画布未修改", "Cancelled. No changes were made to the canvas."),
+  );
   const result = await commitPersonalInput(ctx, code, canvas, { nodeAppend: { node, edges } });
   emit(
     ctx,
     { revision: result.revision, nodeId: id, position: at, edgeIds: edges.map((edge) => edge.id) },
-    `已保存，版本 ${result.revision}`,
+    cliText(`已保存，版本 ${result.revision}`, `Saved at revision ${result.revision}`),
   );
 }
 
 export async function canvasNodeDuplicate(ctx: Ctx, args: Args): Promise<void> {
   const [code, sourceId] = args.positional;
-  const usage = "用法：canvas node duplicate <画布> <节点> [--epoch N --revision N] [--at x,y]";
+  const usage = cliText(
+    "用法：canvas node duplicate <画布> <节点> [--epoch N --revision N] [--at x,y]",
+    "Usage: canvas node duplicate CANVAS NODE [--epoch N --revision N] [--at x,y]",
+  );
   if (!code || !sourceId || args.positional.length !== 2) throw new APIError(-1, usage, 2);
   if (
     args.flags.epoch === undefined &&
