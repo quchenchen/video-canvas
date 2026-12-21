@@ -38,7 +38,7 @@ test(
     const site = await startSite(({ method, path, body }) => {
       if (method === "GET" && path === "/api/v1/canvas/c1/collaboration")
         return { status: 404, body: { code: 404, msg: "not found" } };
-      if (method === "GET" && path === "/api/v1/canvas/c1") return ok(canvas);
+      if (method === "GET" && path === "/api/v1/canvas/c1/snapshot") return ok(canvas);
       if (method === "GET" && path === "/api/v1/me") return ok({ id: 1 });
       if (method === "POST" && path === "/api/v1/canvas/c1/ops")
         return ok({ revision: 4, changes: [] });
@@ -51,10 +51,7 @@ test(
 
     const listed = await runCli(["canvas", "node", "refs", "c1", "video", "--json"], env);
     assert.equal(listed.code, 0, listed.stdout + listed.stderr);
-    assert.equal(
-      site.requests.find((r) => r.path === "/api/v1/canvas/c1")?.query.get("view"),
-      "snapshot",
-    );
+    assert.ok(site.requests.some((r) => r.path === "/api/v1/canvas/c1/snapshot"));
     assert.ok(site.requests.every((r) => r.method === "GET"));
     assert.deepEqual(JSON.parse(listed.stdout).data, {
       revision: "3",
@@ -137,14 +134,14 @@ test("显式协作版本失效时绝不读取或写入个人画布", async (cont
   );
   assert.notEqual(result.code, 0);
   assert.equal(
-    site.requests.some((r) => r.path === "/api/v1/canvas/c1" || r.method !== "GET"),
+    site.requests.some((r) => r.path === "/api/v1/canvas/c1/snapshot" || r.method !== "GET"),
     false,
   );
 });
 test("取消或版本冲突时不重试，也不改用整图写入", { skip: !hasPty }, async (context) => {
   const site = await startSite(({ method, path }) => {
     if (path === "/api/v1/me") return ok({ id: 1 });
-    if (path === "/api/v1/canvas/c1" && method === "GET")
+    if (path === "/api/v1/canvas/c1/snapshot" && method === "GET")
       return ok({
         id: "c1",
         revision: 7,
@@ -185,3 +182,55 @@ test("取消或版本冲突时不重试，也不改用整图写入", { skip: !ha
   assert.equal(writes[0].body.revision, 7);
   assert.deepEqual(writes[0].body.dataPatch.paramDelete, ["images"]);
 });
+
+test("英文环境下个人节点操作拒绝脚本写入，错误不夹带中文", async (context) => {
+  const site = await startSite(({ path }) => {
+    if (path === "/api/v1/me") return ok({ id: 1 });
+  });
+  context.after(() => site.close());
+  const root = tempConfig({ base: site.base, token: "t" });
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const result = await runCli(["canvas", "node", "refs", "c1", "v", "--input", "-", "--json"], {
+    XDG_CONFIG_HOME: root,
+    VC_LOCALE: "en-US",
+  });
+  assert.equal(result.code, 2, result.stdout + result.stderr);
+  assert.match(result.stdout, /interactive confirmation/);
+  assert.doesNotMatch(result.stdout, /\p{Script=Han}/u);
+  assert.ok(site.requests.every((r) => r.method === "GET"));
+});
+
+test("旧服务拒绝快照读取时不打开详情或写入", async (context) => {
+  const site = await startSite(() => undefined);
+  context.after(() => site.close());
+  const root = tempConfig({ base: site.base, token: "t" });
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = { XDG_CONFIG_HOME: root, VC_LOCALE: "en-US" };
+  const result = await runCli(["canvas", "node", "refs", "c1", "v", "--json"], env);
+  assert.notEqual(result.code, 0);
+  assert.ok(site.requests.some((r) => r.path === "/api/v1/canvas/c1/snapshot"));
+  assert.ok(site.requests.every((r) => r.method === "GET" && r.path !== "/api/v1/canvas/c1"));
+  assert.match(result.stdout + result.stderr, /snapshot/i);
+});
+
+test(
+  "英文环境下损坏的输入文件会给出英文 JSON 提示，不提交写入",
+  { skip: !hasPty },
+  async (context) => {
+    const site = await startSite(() => undefined);
+    context.after(() => site.close());
+    const root = tempConfig({ base: site.base, token: "t" });
+    context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const file = path.join(root, "invalid.json");
+    fs.writeFileSync(file, "{");
+    const env = { XDG_CONFIG_HOME: root, VC_LOCALE: "en-US" };
+    const result = await runInPty(
+      ["canvas", "node", "refs", "c1", "v", "--input", file],
+      env,
+      "yes",
+    );
+    assert.equal(result.code, 2);
+    assert.match(result.stdout + result.stderr, /Invalid JSON/);
+    assert.ok(site.requests.every((r) => r.method === "GET"));
+  },
+);

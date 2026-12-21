@@ -46,14 +46,23 @@ func (h *CanvasProjectHandler) List(c *gin.Context) {
 	response.OKPage(c, items, total, q.Page, q.PageSize)
 }
 
-// 画布详情（含完整 payload_json）
+// Get 返回画布详情，按需同步短剧文稿与片段。
 func (h *CanvasProjectHandler) Get(c *gin.Context) {
+	h.readCanvas(c, false)
+}
+
+// Snapshot 只返回已保存的画布内容。独立路由让旧服务明确拒绝，不会误开详情并同步短剧。
+func (h *CanvasProjectHandler) Snapshot(c *gin.Context) {
+	h.readCanvas(c, true)
+}
+
+func (h *CanvasProjectHandler) readCanvas(c *gin.Context, snapshot bool) {
 	id, ok := CanvasPathID(c)
 	if !ok {
 		return
 	}
 	get := h.svc.Get
-	if c.Query("view") == "snapshot" {
+	if snapshot {
 		get = h.svc.GetSnapshot
 	}
 	p, err := get(c.Request.Context(), currentUserID(c), id)

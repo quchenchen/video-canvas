@@ -1,3 +1,4 @@
+import { cliText } from "../locale.ts";
 import { randomUUID } from "node:crypto";
 
 import { APIError } from "../client.ts";
@@ -27,7 +28,11 @@ import {
 const referenceTypes = ["images", "videos", "audios"] as const;
 function manualReferences(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new APIError(-1, "参考素材输入需要 JSON 对象", 2);
+    throw new APIError(
+      -1,
+      cliText("参考素材输入需要 JSON 对象", "References must be a JSON object."),
+      2,
+    );
   }
   return Object.fromEntries(
     Object.entries(value).map(([kind, items]) => {
@@ -36,7 +41,14 @@ function manualReferences(value: unknown) {
         !Array.isArray(items) ||
         items.length > 64
       ) {
-        throw new APIError(-1, "参考素材类型须为 images、videos 或 audios，每类最多 64 项", 2);
+        throw new APIError(
+          -1,
+          cliText(
+            "参考素材类型须为 images、videos 或 audios，每类最多 64 项",
+            "Use images, videos or audios, with up to 64 references of each type.",
+          ),
+          2,
+        );
       }
       return [
         kind,
@@ -47,10 +59,22 @@ function manualReferences(value: unknown) {
             Object.keys(item).length !== 1 ||
             !("assetId" in item)
           ) {
-            throw new APIError(-1, "参考素材每项只接受 assetId", 2);
+            throw new APIError(
+              -1,
+              cliText("参考素材每项只接受 assetId", "Each reference must contain only assetId."),
+              2,
+            );
           }
           const assetId = referenceId(item.assetId);
-          if (!assetId) throw new APIError(-1, "参考素材 ID 须为正整数，长编号请使用字符串", 2);
+          if (!assetId)
+            throw new APIError(
+              -1,
+              cliText(
+                "参考素材 ID 须为正整数，长编号请使用字符串",
+                "Reference IDs must be positive integers. Use strings for long IDs.",
+              ),
+              2,
+            );
           return { assetId };
         }),
       ];
@@ -68,7 +92,15 @@ function currentManualReferences(node: CanvasNode) {
       if (!Array.isArray(items) || !items.length) return [];
       const references = items.map((item: unknown) => {
         const assetId = referenceId(item);
-        if (!assetId) throw new APIError(-1, "画布包含无法精确读取的参考素材 ID", 409);
+        if (!assetId)
+          throw new APIError(
+            -1,
+            cliText(
+              "画布包含无法精确读取的参考素材 ID",
+              "A reference asset ID cannot be read without losing precision.",
+            ),
+            409,
+          );
         return { assetId };
       });
       return [[key, references]];
@@ -78,7 +110,12 @@ function currentManualReferences(node: CanvasNode) {
 
 function namedNode(graph: Graph, id: string): CanvasNode {
   const node = graph.nodes?.find((entry) => entry.id === id);
-  if (!node) throw new APIError(-1, `画布上没有节点 ${id}`, 2);
+  if (!node)
+    throw new APIError(
+      -1,
+      cliText(`画布上没有节点 ${id}`, `Node ${id} was not found on this canvas.`),
+      2,
+    );
   return node;
 }
 
@@ -102,7 +139,14 @@ async function loadEdit(ctx: Ctx, code: string, args: Args): Promise<Collaborati
   const epoch = versionFlag(args.flags, "epoch");
   const revision = versionFlag(args.flags, "revision");
   if (epoch === undefined || revision === undefined) {
-    throw new APIError(-1, "请先读取当前画布，再指定 --epoch 和 --revision", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "请先读取当前画布，再指定 --epoch 和 --revision",
+        "Read the canvas first, then supply --epoch and --revision.",
+      ),
+      2,
+    );
   }
   const snapshot = await getCollaboration(ctx, code);
   requireEditor(snapshot);
@@ -390,7 +434,14 @@ function validateManualReferenceTypes(
     for (const { assetId } of manual[key] ?? []) {
       const mediaType = objectRecord(assets[assetId])?.mediaType;
       if (typeof mediaType === "string" && mediaType && mediaType !== referenceMediaTypes[key]) {
-        throw new APIError(-1, `素材 ${assetId} 是 ${mediaType} 类型，不能作为 ${key} 参考素材`, 2);
+        throw new APIError(
+          -1,
+          cliText(
+            `素材 ${assetId} 是 ${mediaType} 类型，不能作为 ${key} 参考素材`,
+            `Asset ${assetId} is of type ${mediaType} and cannot be used in ${key}.`,
+          ),
+          2,
+        );
       }
     }
   }
@@ -401,7 +452,7 @@ function referenceSummary(manual: Record<string, Array<{ assetId: string }>>): s
     const list = manual[key];
     return list?.length ? [`${key}: ${list.map(({ assetId }) => assetId).join(", ")}`] : [];
   });
-  return parts.join("；") || "无";
+  return parts.join(cliText("；", "; ")) || cliText("无", "none");
 }
 
 function applyPersonalReferences(
@@ -445,21 +496,45 @@ async function personalNodeRefsWrite(
   id: string,
   args: Args,
 ): Promise<void> {
-  const usage = "用法：canvas node refs <画布> <节点> [--input 文件 [--epoch N --revision N]]";
-  requireInteractive(ctx, "修改参考素材", "请在终端核对节点与参考素材。");
+  const usage = cliText(
+    "用法：canvas node refs <画布> <节点> [--input 文件 [--epoch N --revision N]]",
+    "Usage: canvas node refs CANVAS NODE [--input FILE [--epoch N --revision N]]",
+  );
+  requireInteractive(
+    ctx,
+    cliText("修改参考素材", "Updating references"),
+    cliText("请在终端核对节点与参考素材。", "Review the node and references in a terminal."),
+  );
   const manual = manualReferences(readJSONFile(stringFlag(args.flags, "input", usage)));
   const canvas = await loadPersonalCanvas(ctx, code);
   const graph = canvas.payload_json ?? {};
   const node = namedNode(graph, id);
-  if (node.type === "group") throw new APIError(-1, "请选择普通节点", 2);
+  if (node.type === "group")
+    throw new APIError(-1, cliText("请选择普通节点", "Select a node instead of a group."), 2);
   validateManualReferenceTypes(manual, node.data?.paramAssets);
   const lines = [
-    `~ 设置节点 ${id}${node.data?.label ? `「${node.data.label}」` : ""} 的手动参考素材`,
-    `  当前参考：${referenceSummary(currentManualReferences(node))}`,
-    `替换后：${referenceSummary(manual)}`,
+    cliText(
+      `~ 设置节点 ${id}${node.data?.label ? `「${node.data.label}」` : ""} 的手动参考素材`,
+      `~ Set manual references for node ${id}${node.data?.label ? ` “${node.data.label}”` : ""}`,
+    ),
+    cliText(
+      `  当前参考：${referenceSummary(currentManualReferences(node))}`,
+      `  Current: ${referenceSummary(currentManualReferences(node))}`,
+    ),
+    cliText(
+      `替换后：${referenceSummary(manual)}`,
+      `After replacement: ${referenceSummary(manual)}`,
+    ),
   ];
   announcePersonal(ctx, canvas, code, lines);
-  await askYes(ctx, "确认执行？输入 yes 回车，其它任意输入取消：", "已取消，画布未修改");
+  await askYes(
+    ctx,
+    cliText(
+      "确认执行？输入 yes 回车，其它任意输入取消：",
+      "Type yes to confirm, or anything else to cancel: ",
+    ),
+    cliText("已取消，画布未修改", "Cancelled. No changes were made to the canvas."),
+  );
   const updated = applyPersonalReferences(node, manual, graph);
   const oldParams = objectRecord(node.data?.params) ?? {};
   const newParams = objectRecord(updated.params) ?? {};
@@ -483,11 +558,18 @@ async function personalNodeRefsWrite(
       ...(paramDelete.length ? { paramDelete } : {}),
     },
   });
-  emit(ctx, { revision: result.revision, nodeId: id, manual }, `已保存，版本 ${result.revision}`);
+  emit(
+    ctx,
+    { revision: result.revision, nodeId: id, manual },
+    cliText(`已保存，版本 ${result.revision}`, `Saved at revision ${result.revision}`),
+  );
 }
 export async function canvasNodeRefs(ctx: Ctx, args: Args): Promise<void> {
   const [code, id] = args.positional;
-  const usage = "用法：canvas node refs <画布> <节点> [--input 文件 [--epoch N --revision N]]";
+  const usage = cliText(
+    "用法：canvas node refs <画布> <节点> [--input 文件 [--epoch N --revision N]]",
+    "Usage: canvas node refs CANVAS NODE [--input FILE [--epoch N --revision N]]",
+  );
   if (!code || !id || args.positional.length !== 2) throw new APIError(-1, usage, 2);
   const writing = args.flags.input !== undefined;
   const scoped =
@@ -499,11 +581,19 @@ export async function canvasNodeRefs(ctx: Ctx, args: Args): Promise<void> {
     : await tryCollaboration(ctx, code);
   if (writing && !snapshot) return personalNodeRefsWrite(ctx, code, id, args);
   if (writing && !scoped)
-    throw new APIError(-1, "请先读取当前画布，再指定 --epoch 和 --revision", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "请先读取当前画布，再指定 --epoch 和 --revision",
+        "Read the canvas first, then supply --epoch and --revision.",
+      ),
+      2,
+    );
   const canvas = snapshot?.canvas ?? (await loadPersonalCanvas(ctx, code));
   const graph = canvas.payload_json ?? {};
   const node = namedNode(graph, id);
-  if (node.type === "group") throw new APIError(-1, "请选择普通节点", 2);
+  if (node.type === "group")
+    throw new APIError(-1, cliText("请选择普通节点", "Select a node instead of a group."), 2);
   if (writing && snapshot) {
     const manual = manualReferences(readJSONFile(stringFlag(args.flags, "input", usage)));
     return confirmEdit(ctx, snapshot, {

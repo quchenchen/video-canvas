@@ -97,6 +97,7 @@ func newCanvasRouter() (*gin.Engine, *fakeCanvasRepo) {
 	g.POST("", h.Create)
 	g.GET("", h.List)
 	g.GET("/:id", h.Get)
+	g.GET("/:id/snapshot", h.Snapshot)
 	g.POST("/:id/drama-layout", h.DramaLayout)
 	g.PUT("/:id", h.Update)
 	g.DELETE("/:id", h.Delete)
@@ -307,7 +308,7 @@ func TestCanvasDramaLayoutPreview(t *testing.T) {
 func TestCanvasProjectHandler_ReadStoredSnapshot(t *testing.T) {
 	r, repo := newCanvasRouter()
 	repo.items[1] = &model.CanvasProject{BaseModel: model.BaseModel{ID: 1}, UserID: 1, Title: "镜头", Revision: 7, PayloadJSON: datatypes.JSON(`{"nodes":[{"id":"n"}]}`)}
-	path := "/api/v1/canvas/" + idcodec.Encode(1) + "?view=snapshot"
+	path := "/api/v1/canvas/" + idcodec.Encode(1) + "/snapshot"
 	status, resp := canvasCall(t, r, http.MethodGet, path, "")
 	if status != http.StatusOK {
 		t.Fatal(status, resp)
@@ -320,5 +321,9 @@ func TestCanvasProjectHandler_ReadStoredSnapshot(t *testing.T) {
 	status, _ = canvasCall(t, r, http.MethodGet, path, "")
 	if status != http.StatusNotFound {
 		t.Fatalf("非所有者读取快照得到 %d", status)
+	}
+	status, resp = canvasCall(t, r, http.MethodGet, "/api/v1/canvas/not-a-code/snapshot", "")
+	if status != http.StatusBadRequest || resp["code"] != float64(errcode.ErrInvalidParams.Code) {
+		t.Fatalf("非法画布编号应返回参数错误，实际 %d %v", status, resp)
 	}
 }

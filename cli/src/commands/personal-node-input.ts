@@ -1,3 +1,4 @@
+import { cliText } from "../locale.ts";
 import { APIError } from "../client.ts";
 import type { Canvas, CanvasNodeData, Ctx, Graph, OpsResult } from "../types.ts";
 import { canvasPath, collaborationRequest, CollaborationError } from "./collaboration.ts";
@@ -76,17 +77,40 @@ export function filteredFilingRefs(
 
 /** 显式版本始终走协作计划。个人操作再核对所属画布和版本，防止探测后画布已开启协作。 */
 export async function loadPersonalCanvas(ctx: Ctx, code: string): Promise<Canvas> {
-  const canvas = await collaborationRequest<Canvas>(ctx, canvasPath(code), {
-    query: { view: "snapshot" },
-  });
+  // 旧站点可能忽略 view 参数并在打开短剧详情时同步文稿。缺少快照路由就停止。
+  let canvas: Canvas;
+  try {
+    canvas = await collaborationRequest<Canvas>(ctx, canvasPath(code) + "/snapshot");
+  } catch (err) {
+    if (err instanceof APIError && err.status === 404) {
+      throw new APIError(
+        err.code,
+        cliText(
+          "无法读取画布快照，请检查访问权限或站点版本",
+          "Cannot read the canvas snapshot. Check access and server support.",
+        ),
+        err.status,
+      );
+    }
+    throw err;
+  }
   if (canvas.collaboration_active || canvas.collaboration_role)
-    throw new CollaborationError(30018, "请重新读取当前协作会话", 409, "epoch_expired");
+    throw new CollaborationError(
+      30018,
+      cliText("请重新读取当前协作会话", "Reload the current collaboration session."),
+      409,
+      "epoch_expired",
+    );
   if (
     (canvas.id !== code && canvas.id !== code.toLowerCase()) ||
     !isWireVersion(canvas.revision) ||
     !canvas.payload_json
   )
-    throw new APIError(-1, "服务端返回了无效的画布快照", 502);
+    throw new APIError(
+      -1,
+      cliText("服务端返回了无效的画布快照", "The server returned an invalid canvas snapshot."),
+      502,
+    );
   return canvas;
 }
 
@@ -103,7 +127,12 @@ export function commitPersonalInput(
 }
 
 export function announcePersonal(ctx: Ctx, canvas: Canvas, code: string, lines: string[]): void {
-  ctx.stderr(`画布：${canvas.title}（${code}）当前版本 ${canvas.revision}`);
-  ctx.stderr("将提交以下改动：");
+  ctx.stderr(
+    cliText(
+      `画布：${canvas.title}（${code}）当前版本 ${canvas.revision}`,
+      `Canvas: ${canvas.title} (${code}), revision ${canvas.revision}`,
+    ),
+  );
+  ctx.stderr(cliText("将提交以下改动：", "Review these changes:"));
   for (const line of lines) ctx.stderr(`  ${line}`);
 }
