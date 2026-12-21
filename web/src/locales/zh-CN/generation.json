@@ -260,5 +260,12 @@
     "modelUsage": "模型积分消耗",
     "unknownModel": "模型未记录",
     "emptyKind": "该类型暂无消耗"
+  },
+  "videoModel": {
+    "imageLimit": "参考图 ≤{{max}}",
+    "modeLimits": "图生 ≤{{i2v}} · 全能参考 ≤{{max}}",
+    "audio": "参考音频",
+    "noImages": "不支持参考图，片段里的 @ 资产会失效",
+    "noImageMode": "只支持文生视频，没有图生 / 参考图方式"
   }
 }

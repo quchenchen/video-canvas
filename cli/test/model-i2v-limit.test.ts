@@ -21,6 +21,8 @@ test("model show 区分图生视频和通用的图片上限，保留原始 JSON"
     VC_LOCALE: "en-US",
   });
   assert.match(english.stdout, /Image-to-video: up to 2 images/);
+  assert.doesNotMatch(english.stdout, /\p{Script=Han}/u);
+  assert.match(english.stdout, /image.*up to 9/);
   refs.image.max = 1;
   assert.doesNotMatch((await show()).stdout, /图生视频最多 2 张/);
   refs.image.max_i2v = 0;

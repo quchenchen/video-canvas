@@ -260,5 +260,12 @@
     "modelUsage": "Credit usage by model",
     "unknownModel": "Model unavailable",
     "emptyKind": "No credit usage for this type"
+  },
+  "videoModel": {
+    "imageLimit": "Reference images ≤{{max}}",
+    "modeLimits": "Image-to-video ≤{{i2v}} · Multimodal reference ≤{{max}}",
+    "audio": "Reference audio",
+    "noImages": "Reference images are unsupported. Assets mentioned with @ will be ignored.",
+    "noImageMode": "This model only supports text-to-video and cannot use reference images."
   }
 }
