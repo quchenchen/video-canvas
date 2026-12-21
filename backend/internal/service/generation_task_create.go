@@ -17,6 +17,7 @@ import (
 
 	"video-canvas/internal/model"
 	"video-canvas/internal/pkg/errcode"
+	"video-canvas/internal/pkg/i18n"
 	"video-canvas/internal/pkg/logger"
 	"video-canvas/internal/provider"
 	"video-canvas/internal/provider/modelcfg"
@@ -567,7 +568,15 @@ func (s *GenerationTaskService) prepareInput(ctx context.Context, userID uint64,
 		}
 	}
 	if len(assetErrs) > 0 {
-		return nil, errcode.ErrTaskInput.WithMsg(taskUserVisibleErrPrefix + modelcfg.JoinFieldErrors(assetErrs))
+		details := modelcfg.JoinFieldErrors(assetErrs)
+		if i18n.FromContext(ctx) == i18n.EnUS {
+			parts := make([]string, len(assetErrs))
+			for i, fe := range assetErrs {
+				parts[i] = fe.Field + ": " + fe.Message
+			}
+			details = strings.Join(parts, "; ")
+		}
+		return nil, errcode.ErrTaskInput.WithMsg(i18n.T(i18n.FromContext(ctx), "errors.task.assetInput", taskUserVisibleErrPrefix+"{{details}}", map[string]any{"details": details}))
 	}
 	return input, nil
 }
@@ -598,25 +607,26 @@ func (s *GenerationTaskService) storedInput(input map[string]any) map[string]any
 func (s *GenerationTaskService) checkAsset(ctx context.Context, userID uint64, spec modelcfg.RefSpec, ref modelcfg.MediaRef, remainingMs map[string]int64) (*modelcfg.FieldError, error) {
 	asset, err := s.assets.Get(ctx, userID, ref.ID)
 	if errors.Is(err, provider.ErrAssetNotFound) {
-		return &modelcfg.FieldError{Field: ref.Key, Message: "素材不存在"}, nil
+		return &modelcfg.FieldError{Field: ref.Key, Message: i18n.T(i18n.FromContext(ctx), "errors.task.refMissing", "素材不存在", nil)}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	if asset.Kind != ref.Kind {
-		return &modelcfg.FieldError{Field: ref.Key, Message: "素材类型不匹配"}, nil
+		return &modelcfg.FieldError{Field: ref.Key, Message: i18n.T(i18n.FromContext(ctx), "errors.task.refKind", "素材类型不匹配", nil)}, nil
 	}
 	if mb := spec.MaxMB; mb > 0 && asset.ByteSize > int64(mb)<<20 {
-		return &modelcfg.FieldError{Field: ref.Key, Message: fmt.Sprintf("单个素材不能超过 %d MB", mb)}, nil
+		return &modelcfg.FieldError{Field: ref.Key, Message: i18n.T(i18n.FromContext(ctx), "errors.task.refSize", "单个素材不能超过 {{max}} MB", map[string]any{"max": mb})}, nil
 	}
 	if left, ok := remainingMs[ref.Kind]; ok && spec.MaxTotalSeconds > 0 && asset.DurationMs > 0 {
 		if asset.DurationMs > left {
 			delete(remainingMs, ref.Kind) // 同类超限只提示一次，其余素材仍校验归属、种类和大小
-			label := "视频"
+			key, zh := "errors.task.videoDuration", "视频参考素材总时长不能超过 {{max}} 秒"
 			if ref.Kind == modelcfg.KindAudio {
-				label = "音频"
+				key, zh = "errors.task.audioDuration", "音频参考素材总时长不能超过 {{max}} 秒"
 			}
-			return &modelcfg.FieldError{Field: ref.Key, Message: fmt.Sprintf("%s参考素材总时长不能超过 %d 秒", label, spec.MaxTotalSeconds)}, nil
+			msg := i18n.T(i18n.FromContext(ctx), key, zh, map[string]any{"max": spec.MaxTotalSeconds})
+			return &modelcfg.FieldError{Field: ref.Key, Message: msg}, nil
 		}
 		remainingMs[ref.Kind] = left - asset.DurationMs
 	}

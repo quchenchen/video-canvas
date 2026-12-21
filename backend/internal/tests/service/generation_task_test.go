@@ -1049,6 +1049,13 @@ func TestGenerationTaskService_Create_ReferenceDuration(t *testing.T) {
 				return
 			}
 			assertTaskCode(t, err, errcode.ErrTaskInput.Code)
+			ctx := i18n.WithLocale(context.Background(), i18n.EnUS)
+			_, enErr := createSingle(ctx, env.svc, 1, "", req)
+			assertTaskCode(t, enErr, errcode.ErrTaskInput.Code)
+			media := map[string]string{"视频": "video", "音频": "audio"}[tc.want]
+			if !strings.Contains(enErr.Error(), "Invalid generation parameters") || strings.Count(enErr.Error(), "Total "+media+" reference duration cannot exceed 30 seconds") != 1 {
+				t.Fatalf("英文应说明超限种类和上限：%v", enErr)
+			}
 			if strings.Count(err.Error(), tc.want+"参考素材总时长不能超过 30 秒") != 1 {
 				t.Fatalf("应说明超限种类与上限：%v", err)
 			}
