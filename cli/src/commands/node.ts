@@ -1,5 +1,6 @@
 // 节点级编辑：只提交差异，且必须由人在终端确认。
 
+import { cliText } from "../locale.ts";
 import { randomUUID } from "node:crypto";
 
 import { APIError, request } from "../client.ts";
@@ -92,20 +93,20 @@ function nodeById(graph: Graph, id: string): CanvasNode {
 
 /** 把服务端返回的差异排成人能读的几行。 */
 function formatChanges(res: OpsResult): string {
-  const lines = [`已保存，版本 ${res.revision}`];
+  const lines = [cliText(`已保存，版本 ${res.revision}`, `Saved at revision ${res.revision}`)];
   for (const c of res.changes || []) {
     const mark = c.op === "create" ? "+" : c.op === "update" ? "~" : "-";
-    const what = c.kind === "edge" ? "连线" : "节点";
+    const what = c.kind === "edge" ? cliText("连线", "Edge") : cliText("节点", "Node");
     const fields = c.op === "update" && c.after ? `（${Object.keys(c.after).join("、")}）` : "";
     lines.push(`${mark} ${what} ${c.id}${fields}`);
   }
-  if (lines.length === 1) lines.push("（没有实际改动）");
+  if (lines.length === 1) lines.push(cliText("（没有实际改动）", "(No changes)"));
   const mappings = Object.entries(res.id_map || {});
   if (mappings.length) {
-    lines.push("节点 key → 节点 id：");
+    lines.push(cliText("节点 key → 节点 id：", "Node key → node ID:"));
     for (const [key, id] of mappings) lines.push(`  ${key} → ${id}`);
   }
-  for (const w of res.warnings || []) lines.push(`提醒：${w}`);
+  for (const w of res.warnings || []) lines.push(cliText(`提醒：${w}`, `Warning: ${w}`));
   return lines.join("\n");
 }
 
@@ -128,8 +129,11 @@ export async function commitNodeOps(
 ): Promise<void> {
   requireInteractive(
     ctx,
-    "节点级修改",
-    "协作批量编辑请用 canvas plan + canvas apply。个人画布请用 canvas graph + canvas save --revision。",
+    cliText("节点级修改", "Editing nodes"),
+    cliText(
+      "协作批量编辑请用 canvas plan + canvas apply。个人画布请用 canvas graph + canvas save --revision。",
+      "For collaborative edits, use canvas plan and canvas apply. For personal canvases, use canvas graph and canvas save --revision.",
+    ),
   );
 
   const canvas = await fetchCanvas(ctx, code);
@@ -154,16 +158,33 @@ export async function commitNodeOps(
       : null;
   if (plan && idMap) plan.idMap = idMap;
 
-  ctx.stderr(`画布：${canvas.title}（${code}）当前版本 ${canvas.revision}`);
-  ctx.stderr("将提交以下改动：");
+  ctx.stderr(
+    cliText(
+      `画布：${canvas.title}（${code}）当前版本 ${canvas.revision}`,
+      `Canvas: ${canvas.title} (${code}), revision ${canvas.revision}`,
+    ),
+  );
+  ctx.stderr(cliText("将提交以下改动：", "Review these changes:"));
   for (const line of lines) ctx.stderr(`  ${line}`);
-  await askYes(ctx, "确认执行？输入 yes 回车，其它任意输入取消：", "已取消，画布未修改");
+  await askYes(
+    ctx,
+    cliText(
+      "确认执行？输入 yes 回车，其它任意输入取消：",
+      "Type yes to confirm, or anything else to cancel: ",
+    ),
+    cliText("已取消，画布未修改", "Cancelled. No changes were made to the canvas."),
+  );
   if (plan) {
     const commit = await runCollaborationPlan(ctx, plan);
     const result = idMap ? { ...commit, id_map: idMap } : commit;
-    const human = [`已确认操作 ${plan.opId}，版本 ${commit.revision}`];
+    const human = [
+      cliText(
+        `已确认操作 ${plan.opId}，版本 ${commit.revision}`,
+        `Confirmed operation ${plan.opId} at revision ${commit.revision}`,
+      ),
+    ];
     if (idMap) {
-      human.push("节点 key → 节点 id：");
+      human.push(cliText("节点 key → 节点 id：", "Node key → node ID:"));
       for (const [key, id] of Object.entries(idMap)) human.push(`  ${key} → ${id}`);
     }
     emit(ctx, result, human.join("\n"));

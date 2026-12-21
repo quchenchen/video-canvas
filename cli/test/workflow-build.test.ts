@@ -995,3 +995,51 @@ test(
     );
   },
 );
+
+test("英文环境下工作流预览和用法错误使用英文，用户提供的节点标题和操作不变", async (context) => {
+  const site = await workflowSite();
+  context.after(() => site.close());
+  const root = tempConfig({ base: site.base, token: "t" });
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = { XDG_CONFIG_HOME: root, VC_LOCALE: "en-US" };
+  const args = ["canvas", "workflow", "build", "c1", "--input", "-", "--dry-run"];
+  const preview = await runCli(args, env, { input: JSON.stringify(workflow) });
+  assert.equal(preview.code, 0, preview.stdout + preview.stderr);
+  assert.match(preview.stdout, /Dry run/);
+  assert.match(preview.stdout, /Create.*旁白/);
+  assert.match(preview.stdout, /Connect s1/);
+  const json = await runCli([...args, "--json"], env, { input: JSON.stringify(workflow) });
+  assert.deepEqual(JSON.parse(json.stdout).data.ops, expectedOps);
+  for (const input of [
+    { nodes: [] },
+    { nodes: [{ key: "n", kind: "director" }] },
+    {
+      nodes: [
+        { key: "n", kind: "image" },
+        { key: "n", kind: "image" },
+      ],
+    },
+  ]) {
+    const invalid = await runCli([...args, "--json"], env, { input: JSON.stringify(input) });
+    assert.equal(invalid.code, 2, invalid.stdout + invalid.stderr);
+    assert.doesNotMatch(invalid.stdout, /\p{Script=Han}/u);
+  }
+  assert.ok(site.requests.every((r) => r.method === "GET"));
+});
+
+test("英文环境下损坏的输入文件会给出英文 JSON 提示，不提交写入", async (context) => {
+  const site = await startSite(() => undefined);
+  context.after(() => site.close());
+  const root = tempConfig({ base: site.base, token: "t" });
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, "invalid.json");
+  fs.writeFileSync(file, "{");
+  const env = { XDG_CONFIG_HOME: root, VC_LOCALE: "en-US" };
+  const result = await runCli(
+    ["canvas", "workflow", "build", "c1", "--dry-run", "--input", file, "--json"],
+    env,
+  );
+  assert.equal(result.code, 2);
+  assert.match(result.stdout + result.stderr, /Invalid JSON/);
+  assert.ok(site.requests.every((r) => r.method === "GET"));
+});

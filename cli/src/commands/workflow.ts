@@ -1,4 +1,5 @@
 // 画布工作流批量构建：一次提交多节点与连线，节点用 key 引用，服务端生成 id 并返回映射。
+import { cliText } from "../locale.ts";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 
@@ -16,7 +17,10 @@ import { commitNodeOps, kindName, nodeSizeOf } from "./node.ts";
 import { emit, readJSONFile } from "./shared.ts";
 
 const MAX_OPS = 30;
-const usage = "用法：canvas workflow build <画布> --input <文件|-> [--dry-run]";
+const usage = cliText(
+  "用法：canvas workflow build <画布> --input <文件|-> [--dry-run]",
+  "Usage: canvas workflow build CANVAS --input FILE|- [--dry-run]",
+);
 
 const WORKFLOW_KINDS = ["script", "image", "video", "audio", "character", "storyboard"];
 
@@ -117,25 +121,50 @@ function readInput(raw: string): unknown {
   try {
     text = fs.readFileSync(0, "utf8");
   } catch (error) {
-    throw new APIError(-1, `读取标准输入失败：${errorMessage(error)}`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `读取标准输入失败：${errorMessage(error)}`,
+        `Cannot read standard input: ${errorMessage(error)}`,
+      ),
+      2,
+    );
   }
   try {
     return JSON.parse(text);
   } catch (error) {
-    throw new APIError(-1, `--input - 收到的不是合法 JSON：${errorMessage(error)}`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `--input - 收到的不是合法 JSON：${errorMessage(error)}`,
+        `Invalid JSON on standard input: ${errorMessage(error)}`,
+      ),
+      2,
+    );
   }
 }
 
 function parseKey(value: unknown, what: string): string {
   if (typeof value !== "string" || !value.trim() || value.length > 128 || value.includes("\0")) {
-    throw new APIError(-1, `${what}需要 1–128 个字符的 key`, 2);
+    throw new APIError(
+      -1,
+      cliText(`${what}需要 1–128 个字符的 key`, `${what} requires a key of 1–128 characters.`),
+      2,
+    );
   }
   return value;
 }
 
 function parsePosition(value: unknown, what: string): Point {
   if (!isRecord(value) || Object.keys(value).some((name) => name !== "x" && name !== "y")) {
-    throw new APIError(-1, `${what}的 position 需要 {x, y} 两个数字`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `${what}的 position 需要 {x, y} 两个数字`,
+        `${what} position must contain numeric x and y coordinates.`,
+      ),
+      2,
+    );
   }
   const { x, y } = value;
   if (
@@ -146,55 +175,118 @@ function parsePosition(value: unknown, what: string): Point {
     Math.abs(x) > 1_000_000 ||
     Math.abs(y) > 1_000_000
   ) {
-    throw new APIError(-1, `${what}的 position 需要 {x, y} 两个数字`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `${what}的 position 需要 {x, y} 两个数字`,
+        `${what} position must contain numeric x and y coordinates.`,
+      ),
+      2,
+    );
   }
   return { x, y };
 }
 
 function parseSize(value: unknown, what: string): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1_000_000) {
-    throw new APIError(-1, `${what}需要在 0–1000000 之间`, 2);
+    throw new APIError(
+      -1,
+      cliText(`${what}需要在 0–1000000 之间`, `${what} must be between 0 and 1000000.`),
+      2,
+    );
   }
   return value;
 }
 
 function parseGroup(value: unknown, index: number): WorkflowGroup {
-  const what = `第 ${index + 1} 个分组`;
-  if (!isRecord(value)) throw new APIError(-1, `${what}需要 JSON 对象`, 2);
+  const what = cliText(`第 ${index + 1} 个分组`, `Group ${index + 1}`);
+  if (!isRecord(value))
+    throw new APIError(-1, cliText(`${what}需要 JSON 对象`, `${what} must be a JSON object.`), 2);
   const allowed = new Set(["key", "label", "members", "position", "width", "height"]);
   const unknown = Object.keys(value).filter((name) => !allowed.has(name));
-  if (unknown.length) throw new APIError(-1, `${what}有不认识的字段：${unknown.join("、")}`, 2);
+  if (unknown.length)
+    throw new APIError(
+      -1,
+      cliText(
+        `${what}有不认识的字段：${unknown.join("、")}`,
+        `Unknown fields in ${what}: ${unknown.join(", ")}`,
+      ),
+      2,
+    );
   const key = parseKey(value.key, what);
   if (value.label !== undefined && typeof value.label !== "string")
-    throw new APIError(-1, `${what}的 label 需要字符串`, 2);
+    throw new APIError(
+      -1,
+      cliText(`${what}的 label 需要字符串`, `${what} label must be a string.`),
+      2,
+    );
   const rawMembers = value.members ?? [];
-  if (!Array.isArray(rawMembers)) throw new APIError(-1, `${what}的 members 需要数组`, 2);
+  if (!Array.isArray(rawMembers))
+    throw new APIError(
+      -1,
+      cliText(`${what}的 members 需要数组`, `${what} members must be an array.`),
+      2,
+    );
   if (rawMembers.length > MAX_GROUP_MEMBERS)
-    throw new APIError(-1, `${what}的成员最多 ${MAX_GROUP_MEMBERS} 个`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `${what}的成员最多 ${MAX_GROUP_MEMBERS} 个`,
+        `${what} supports up to ${MAX_GROUP_MEMBERS} members.`,
+      ),
+      2,
+    );
   const members = rawMembers.map((member, order) =>
-    parseKey(member, `${what}的第 ${order + 1} 个成员`),
+    parseKey(member, cliText(`${what}的第 ${order + 1} 个成员`, `${what} member ${order + 1}`)),
   );
   return {
     key,
     label: value.label as string | undefined,
     members,
     position: value.position === undefined ? undefined : parsePosition(value.position, what),
-    width: value.width === undefined ? undefined : parseSize(value.width, `${what}的 width `),
-    height: value.height === undefined ? undefined : parseSize(value.height, `${what}的 height `),
+    width:
+      value.width === undefined
+        ? undefined
+        : parseSize(value.width, cliText(`${what}的 width `, `${what} width`)),
+    height:
+      value.height === undefined
+        ? undefined
+        : parseSize(value.height, cliText(`${what}的 height `, `${what} height`)),
   };
 }
 
 function parseParams(value: unknown, index: number): Record<string, unknown> {
   if (!isRecord(value)) {
-    throw new APIError(-1, `第 ${index + 1} 个节点的 params 需要 JSON 对象`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `第 ${index + 1} 个节点的 params 需要 JSON 对象`,
+        `Node ${index + 1} params must be a JSON object.`,
+      ),
+      2,
+    );
   }
   for (const key of ["images", "videos", "audios"]) {
     if (key in value) {
-      throw new APIError(-1, `params.${key} 不能直接写入，需要参考素材请用连线`, 2);
+      throw new APIError(
+        -1,
+        cliText(
+          `params.${key} 不能直接写入，需要参考素材请用连线`,
+          `Cannot set params.${key} directly. Connect a source node to supply a reference.`,
+        ),
+        2,
+      );
     }
   }
   if ("op" in value) {
-    throw new APIError(-1, "params.op 不能直接写入，生成方式请用 mode 字段", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "params.op 不能直接写入，生成方式请用 mode 字段",
+        "Set the generation method using mode instead of params.op.",
+      ),
+      2,
+    );
   }
   return { ...value };
 }
@@ -206,13 +298,19 @@ function trimmedCharacterText(
   required = false,
 ): string | undefined {
   if (value === undefined) {
-    if (required) throw new APIError(-1, `${what}必填`, 2);
+    if (required) throw new APIError(-1, cliText(`${what}必填`, `${what} is required.`), 2);
     return undefined;
   }
-  if (typeof value !== "string") throw new APIError(-1, `${what}需要字符串`, 2);
+  if (typeof value !== "string")
+    throw new APIError(-1, cliText(`${what}需要字符串`, `${what} must be a string.`), 2);
   const text = value.trim();
-  if ([...text].length > max) throw new APIError(-1, `${what}最多 ${max} 字`, 2);
-  if (required && !text) throw new APIError(-1, `${what}必填`, 2);
+  if ([...text].length > max)
+    throw new APIError(
+      -1,
+      cliText(`${what}最多 ${max} 字`, `${what} must be at most ${max} characters.`),
+      2,
+    );
+  if (required && !text) throw new APIError(-1, cliText(`${what}必填`, `${what} is required.`), 2);
   return text;
 }
 
@@ -220,28 +318,47 @@ function parseCharacter(value: unknown, what: string): WorkflowCharacter {
   if (!isRecord(value)) {
     throw new APIError(
       -1,
-      `${what}的 character 需要 JSON 对象（name、look、description、voicePrompt）`,
+      cliText(
+        `${what}的 character 需要 JSON 对象（name、look、description、voicePrompt）`,
+        `${what} character must be a JSON object with name, look, description and voicePrompt fields.`,
+      ),
       2,
     );
   }
   const allowed = new Set(["name", "look", "description", "voicePrompt"]);
   const unknown = Object.keys(value).filter((name) => !allowed.has(name));
   if (unknown.length) {
-    throw new APIError(-1, `${what}的 character 有不认识的字段：${unknown.join("、")}`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `${what}的 character 有不认识的字段：${unknown.join("、")}`,
+        `Unknown fields in ${what} character: ${unknown.join(", ")}`,
+      ),
+      2,
+    );
   }
-  const name = trimmedCharacterText(value.name, `${what}的 character.name `, 64, true) as string;
+  const name = trimmedCharacterText(
+    value.name,
+    cliText(`${what}的 character.name `, `${what} character.name`),
+    64,
+    true,
+  ) as string;
   const character: WorkflowCharacter = { name };
-  const look = trimmedCharacterText(value.look, `${what}的 character.look `, 64);
+  const look = trimmedCharacterText(
+    value.look,
+    cliText(`${what}的 character.look `, `${what} character.look`),
+    64,
+  );
   if (look) character.look = look;
   const description = trimmedCharacterText(
     value.description,
-    `${what}的 character.description `,
+    cliText(`${what}的 character.description `, `${what} character.description`),
     500,
   );
   if (description) character.description = description;
   const voicePrompt = trimmedCharacterText(
     value.voicePrompt,
-    `${what}的 character.voicePrompt `,
+    cliText(`${what}的 character.voicePrompt `, `${what} character.voicePrompt`),
     500,
   );
   if (voicePrompt) character.voicePrompt = voicePrompt;
@@ -268,8 +385,13 @@ function collaborationCharacter(character: WorkflowCharacter) {
 }
 
 function parseNode(value: unknown, index: number): WorkflowNode {
-  if (!isRecord(value)) throw new APIError(-1, `第 ${index + 1} 个节点需要 JSON 对象`, 2);
-  const what = `第 ${index + 1} 个节点`;
+  if (!isRecord(value))
+    throw new APIError(
+      -1,
+      cliText(`第 ${index + 1} 个节点需要 JSON 对象`, `Node ${index + 1} must be a JSON object.`),
+      2,
+    );
+  const what = cliText(`第 ${index + 1} 个节点`, `Node ${index + 1}`);
   const allowed = new Set([
     "key",
     "kind",
@@ -284,36 +406,94 @@ function parseNode(value: unknown, index: number): WorkflowNode {
   ]);
   const unknown = Object.keys(value).filter((name) => !allowed.has(name));
   if (unknown.length) {
-    throw new APIError(-1, `${what}有不认识的字段：${unknown.join("、")}`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `${what}有不认识的字段：${unknown.join("、")}`,
+        `Unknown fields in ${what}: ${unknown.join(", ")}`,
+      ),
+      2,
+    );
   }
   const key = parseKey(value.key, what);
   const kind = value.kind;
   if (typeof kind !== "string") {
-    throw new APIError(-1, `${what}需要 kind（${WORKFLOW_KINDS.join(" / ")}）`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `${what}需要 kind（${WORKFLOW_KINDS.join(" / ")}）`,
+        `${what} requires a kind (${WORKFLOW_KINDS.join(" / ")}).`,
+      ),
+      2,
+    );
   }
   if (kind === "director") {
-    throw new APIError(-1, "导演台节点只能由用户在画布上手动创建", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "导演台节点只能由用户在画布上手动创建",
+        "Create director nodes manually on the canvas.",
+      ),
+      2,
+    );
   }
   if (!WORKFLOW_KINDS.includes(kind)) {
-    throw new APIError(-1, `${what}的 kind 只能是 ${WORKFLOW_KINDS.join(" / ")}`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `${what}的 kind 只能是 ${WORKFLOW_KINDS.join(" / ")}`,
+        `${what} kind must be one of ${WORKFLOW_KINDS.join(" / ")}.`,
+      ),
+      2,
+    );
   }
   if (value.label !== undefined && typeof value.label !== "string") {
-    throw new APIError(-1, `${what}的 label 需要字符串`, 2);
+    throw new APIError(
+      -1,
+      cliText(`${what}的 label 需要字符串`, `${what} label must be a string.`),
+      2,
+    );
   }
   if (kind === "script" && value.prompt !== undefined) {
-    throw new APIError(-1, "文本节点的正文用 text 传（服务端写进节点正文），不要用 prompt", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "文本节点的正文用 text 传（服务端写进节点正文），不要用 prompt",
+        "Use text for the body of a script node.",
+      ),
+      2,
+    );
   }
   if (kind !== "script" && value.text !== undefined) {
-    throw new APIError(-1, `text 只用于文本节点；${kindName(kind)}节点请用 prompt`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `text 只用于文本节点；${kindName(kind)}节点请用 prompt`,
+        `Use text only for script nodes. Use prompt for a ${kind} node.`,
+      ),
+      2,
+    );
   }
   if (value.text !== undefined && typeof value.text !== "string") {
-    throw new APIError(-1, `${what}的 text 需要字符串`, 2);
+    throw new APIError(
+      -1,
+      cliText(`${what}的 text 需要字符串`, `${what} text must be a string.`),
+      2,
+    );
   }
   if (value.prompt !== undefined && typeof value.prompt !== "string") {
-    throw new APIError(-1, `${what}的 prompt 需要字符串`, 2);
+    throw new APIError(
+      -1,
+      cliText(`${what}的 prompt 需要字符串`, `${what} prompt must be a string.`),
+      2,
+    );
   }
   if (value.model !== undefined && typeof value.model !== "string") {
-    throw new APIError(-1, `${what}的 model 需要字符串`, 2);
+    throw new APIError(
+      -1,
+      cliText(`${what}的 model 需要字符串`, `${what} model must be a string.`),
+      2,
+    );
   }
   const params = value.params === undefined ? undefined : parseParams(value.params, index);
   const hasParams = params !== undefined && Object.keys(params).length > 0;
@@ -325,31 +505,66 @@ function parseNode(value: unknown, index: number): WorkflowNode {
       value.mode !== undefined ||
       value.character !== undefined
     ) {
-      throw new APIError(-1, "分镜表节点不调模型，只能写标题和位置", 2);
+      throw new APIError(
+        -1,
+        cliText(
+          "分镜表节点不调模型，只能写标题和位置",
+          "Storyboard nodes accept only a label and position.",
+        ),
+        2,
+      );
     }
   }
   if (value.character !== undefined && kind !== "character") {
-    throw new APIError(-1, "character 只能写在角色节点（kind 为 character）上", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "character 只能写在角色节点（kind 为 character）上",
+        "Only character nodes accept a character field.",
+      ),
+      2,
+    );
   }
   let character: WorkflowCharacter | undefined;
   if (kind === "character") {
     if (value.character === undefined) {
-      throw new APIError(-1, `${what}是角色卡，需要 character 对象（至少包含 name）`, 2);
+      throw new APIError(
+        -1,
+        cliText(
+          `${what}是角色卡，需要 character 对象（至少包含 name）`,
+          `${what} requires a character object with at least a name.`,
+        ),
+        2,
+      );
     }
     character = parseCharacter(value.character, what);
   }
   if (value.mode !== undefined) {
     if (typeof value.mode !== "string") {
-      throw new APIError(-1, `${what}的 mode 需要字符串`, 2);
+      throw new APIError(
+        -1,
+        cliText(`${what}的 mode 需要字符串`, `${what} mode must be a string.`),
+        2,
+      );
     }
     const modeKind = kind === "character" ? "image" : kind;
     if (modeKind !== "image" && modeKind !== "video") {
-      throw new APIError(-1, "mode 只能用于图片、视频或角色卡节点", 2);
+      throw new APIError(
+        -1,
+        cliText(
+          "mode 只能用于图片、视频或角色卡节点",
+          "Only image, video and character nodes support mode.",
+        ),
+        2,
+      );
     }
     if (!VIDEO_MODES.includes(value.mode) && !IMAGE_MODES.includes(value.mode)) {
       throw new APIError(
         -1,
-        `生成方式 "${value.mode}" 不认识：视频节点可选 ${VIDEO_MODES.join(" / ")}，图片节点可选 ${IMAGE_MODES.join(" / ")}`,
+        cliText(
+          `生成方式 "${value.mode}" 不认识：视频节点可选 ${VIDEO_MODES.join(" / ")}，图片节点可选 ${IMAGE_MODES.join(" / ")}`,
+          `Unknown generation mode “${value.mode}”. Choose ${VIDEO_MODES.join(" / ")} for video or ${IMAGE_MODES.join(" / ")} for images.`,
+        ),
         2,
       );
     }
@@ -357,12 +572,19 @@ function parseNode(value: unknown, index: number): WorkflowNode {
     if (!allowedModes.includes(value.mode)) {
       throw new APIError(
         -1,
-        `${kindName(kind)}节点的生成方式只能是 ${allowedModes.join(" / ")}，不能是 ${value.mode}`,
+        cliText(
+          `${kindName(kind)}节点的生成方式只能是 ${allowedModes.join(" / ")}，不能是 ${value.mode}`,
+          `${kind} nodes support ${allowedModes.join(" / ")}. Invalid mode: ${value.mode}.`,
+        ),
         2,
       );
     }
     if (value.model === undefined) {
-      throw new APIError(-1, "设置 mode 时必须同时提供 model", 2);
+      throw new APIError(
+        -1,
+        cliText("设置 mode 时必须同时提供 model", "Specify model together with mode."),
+        2,
+      );
     }
   }
   const content = kind === "script" ? value.text : value.prompt;
@@ -381,46 +603,105 @@ function parseNode(value: unknown, index: number): WorkflowNode {
 
 function parseWorkflow(raw: unknown): WorkflowInput {
   if (!isRecord(raw))
-    throw new APIError(-1, "工作流文件需要是 JSON 对象（nodes、edges、groups）", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "工作流文件需要是 JSON 对象（nodes、edges、groups）",
+        "Supply a workflow JSON object with nodes and optional edges and groups.",
+      ),
+      2,
+    );
   const unknownTop = Object.keys(raw).filter(
     (name) => name !== "nodes" && name !== "edges" && name !== "groups",
   );
   if (unknownTop.length) {
-    throw new APIError(-1, `工作流文件有不认识的字段：${unknownTop.join("、")}`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `工作流文件有不认识的字段：${unknownTop.join("、")}`,
+        `Unknown workflow fields: ${unknownTop.join(", ")}`,
+      ),
+      2,
+    );
   }
   if (!Array.isArray(raw.nodes) || raw.nodes.length === 0) {
-    throw new APIError(-1, "nodes 需要至少包含 1 个节点", 2);
+    throw new APIError(
+      -1,
+      cliText("nodes 需要至少包含 1 个节点", "Include at least one node in nodes."),
+      2,
+    );
   }
   const nodes = raw.nodes.map(parseNode);
   const rawGroups = raw.groups ?? [];
-  if (!Array.isArray(rawGroups)) throw new APIError(-1, "groups 需要数组", 2);
+  if (!Array.isArray(rawGroups))
+    throw new APIError(-1, cliText("groups 需要数组", "groups must be an array."), 2);
   const groups = rawGroups.map(parseGroup);
   const keys = new Set<string>();
   for (const node of nodes) {
-    if (keys.has(node.key)) throw new APIError(-1, `节点 key "${node.key}" 重复`, 2);
+    if (keys.has(node.key))
+      throw new APIError(
+        -1,
+        cliText(`节点 key "${node.key}" 重复`, `Duplicate node key “${node.key}”.`),
+        2,
+      );
     keys.add(node.key);
   }
   for (const group of groups) {
-    if (keys.has(group.key)) throw new APIError(-1, `节点或分组 key "${group.key}" 重复`, 2);
+    if (keys.has(group.key))
+      throw new APIError(
+        -1,
+        cliText(
+          `节点或分组 key "${group.key}" 重复`,
+          `Duplicate node or group key “${group.key}”.`,
+        ),
+        2,
+      );
     keys.add(group.key);
   }
   const rawEdges = raw.edges ?? [];
-  if (!Array.isArray(rawEdges)) throw new APIError(-1, "edges 需要数组", 2);
+  if (!Array.isArray(rawEdges))
+    throw new APIError(-1, cliText("edges 需要数组", "edges must be an array."), 2);
   const seenEdges = new Set<string>();
   const edges = rawEdges.map((value, index): WorkflowEdge => {
-    if (!isRecord(value)) throw new APIError(-1, `第 ${index + 1} 条连线需要 JSON 对象`, 2);
+    if (!isRecord(value))
+      throw new APIError(
+        -1,
+        cliText(`第 ${index + 1} 条连线需要 JSON 对象`, `Edge ${index + 1} must be a JSON object.`),
+        2,
+      );
     const unknown = Object.keys(value).filter((name) => name !== "source" && name !== "target");
     if (unknown.length) {
-      throw new APIError(-1, `第 ${index + 1} 条连线有不认识的字段：${unknown.join("、")}`, 2);
+      throw new APIError(
+        -1,
+        cliText(
+          `第 ${index + 1} 条连线有不认识的字段：${unknown.join("、")}`,
+          `Unknown fields on edge ${index + 1}: ${unknown.join(", ")}`,
+        ),
+        2,
+      );
     }
-    const source = parseKey(value.source, `第 ${index + 1} 条连线的 source `);
-    const target = parseKey(value.target, `第 ${index + 1} 条连线的 target `);
+    const source = parseKey(
+      value.source,
+      cliText(`第 ${index + 1} 条连线的 source `, `Edge ${index + 1} source`),
+    );
+    const target = parseKey(
+      value.target,
+      cliText(`第 ${index + 1} 条连线的 target `, `Edge ${index + 1} target`),
+    );
     if (source === target) {
-      throw new APIError(-1, `连线不能连到自身：${source}`, 2);
+      throw new APIError(
+        -1,
+        cliText(`连线不能连到自身：${source}`, `A node cannot connect to itself: ${source}`),
+        2,
+      );
     }
     const pair = `${source}\0${target}`;
     if (seenEdges.has(pair)) {
-      throw new APIError(-1, `连线 ${source} → ${target} 重复`, 2);
+      throw new APIError(
+        -1,
+        cliText(`连线 ${source} → ${target} 重复`, `Duplicate edge ${source} → ${target}`),
+        2,
+      );
     }
     seenEdges.add(pair);
     return { source, target };
@@ -429,7 +710,10 @@ function parseWorkflow(raw: unknown): WorkflowInput {
     const total = nodes.length + edges.length + groups.length;
     throw new APIError(
       -1,
-      `一次最多提交 ${MAX_OPS} 项操作（节点 + 连线 + 分组），收到 ${total} 项`,
+      cliText(
+        `一次最多提交 ${MAX_OPS} 项操作（节点 + 连线 + 分组），收到 ${total} 项`,
+        `A batch supports up to ${MAX_OPS} nodes, edges and groups combined. Received ${total}.`,
+      ),
       2,
     );
   }
@@ -632,18 +916,39 @@ function prepareWorkflow(
     channel === "personal" &&
     input.groups.some((group) => group.width !== undefined || group.height !== undefined)
   ) {
-    throw new APIError(-1, "个人画布的组框尺寸由服务端自动计算，请移除 width 和 height。", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "个人画布的组框尺寸由服务端自动计算，请移除 width 和 height。",
+        "Personal canvas groups resize automatically. Remove width and height.",
+      ),
+      2,
+    );
   }
   const existing = new Map((graph.nodes ?? []).map((node) => [node.id, node]));
   const keys = new Set(input.nodes.map((node) => node.key));
   for (const node of input.nodes) {
     if (existing.has(node.key)) {
-      throw new APIError(-1, `节点 key "${node.key}" 与画布已有节点 id 冲突，请换一个 key`, 2);
+      throw new APIError(
+        -1,
+        cliText(
+          `节点 key "${node.key}" 与画布已有节点 id 冲突，请换一个 key`,
+          `Node key “${node.key}” conflicts with an existing node ID. Choose another key.`,
+        ),
+        2,
+      );
     }
   }
   for (const group of input.groups) {
     if (existing.has(group.key)) {
-      throw new APIError(-1, `分组 key "${group.key}" 与画布已有节点 id 冲突，请换一个 key`, 2);
+      throw new APIError(
+        -1,
+        cliText(
+          `分组 key "${group.key}" 与画布已有节点 id 冲突，请换一个 key`,
+          `Group key “${group.key}” conflicts with an existing node ID. Choose another key.`,
+        ),
+        2,
+      );
     }
   }
   const groupKeys = new Set(input.groups.map((group) => group.key));
@@ -651,19 +956,47 @@ function prepareWorkflow(
   for (const group of input.groups) {
     for (const ref of group.members) {
       if (groupKeys.has(ref)) {
-        throw new APIError(-1, `分组 ${group.key} 的成员 "${ref}" 是分组，分组不能嵌套`, 2);
+        throw new APIError(
+          -1,
+          cliText(
+            `分组 ${group.key} 的成员 "${ref}" 是分组，分组不能嵌套`,
+            `Member “${ref}” of group ${group.key} is a group. Groups cannot be nested.`,
+          ),
+          2,
+        );
       }
       if (!keys.has(ref)) {
         const target = existing.get(ref);
         if (!target) {
-          throw new APIError(-1, `分组 ${group.key} 的成员 "${ref}" 不存在`, 2);
+          throw new APIError(
+            -1,
+            cliText(
+              `分组 ${group.key} 的成员 "${ref}" 不存在`,
+              `Member “${ref}” of group ${group.key} does not exist.`,
+            ),
+            2,
+          );
         }
         if (target.type === "group") {
-          throw new APIError(-1, `分组 ${group.key} 的成员 "${ref}" 是分组，分组不能嵌套`, 2);
+          throw new APIError(
+            -1,
+            cliText(
+              `分组 ${group.key} 的成员 "${ref}" 是分组，分组不能嵌套`,
+              `Member “${ref}” of group ${group.key} is a group. Groups cannot be nested.`,
+            ),
+            2,
+          );
         }
       }
       if (memberGroups.has(ref)) {
-        throw new APIError(-1, `节点 "${ref}" 不能同时属于多个分组`, 2);
+        throw new APIError(
+          -1,
+          cliText(
+            `节点 "${ref}" 不能同时属于多个分组`,
+            `Node “${ref}” cannot belong to multiple groups.`,
+          ),
+          2,
+        );
       }
       memberGroups.set(ref, group.key);
     }
@@ -685,7 +1018,12 @@ function prepareWorkflow(
     if (node.character !== undefined) op.character = { ...node.character };
     op.position = layout.positions.get(node.key);
     ops.push(op);
-    lines.push(`+ 新建${kindName(node.kind)}节点「${nodeLabel(node)}」（key ${node.key}）`);
+    lines.push(
+      cliText(
+        `+ 新建${kindName(node.kind)}节点「${nodeLabel(node)}」（key ${node.key}）`,
+        `+ Create ${node.kind} node “${nodeLabel(node)}” (key ${node.key})`,
+      ),
+    );
   }
   const generationKind = (kind: string) => (kind === "character" ? "image" : kind);
   const canLink = (from: string, to: string) =>
@@ -695,7 +1033,10 @@ function prepareWorkflow(
     if (groupKeys.has(ref)) {
       throw new APIError(
         -1,
-        `连线 ${edge.source} → ${edge.target} 的端点 ${ref} 是分组，组不能连线`,
+        cliText(
+          `连线 ${edge.source} → ${edge.target} 的端点 ${ref} 是分组，组不能连线`,
+          `Edge ${edge.source} → ${edge.target} cannot connect to group ${ref}.`,
+        ),
         2,
       );
     }
@@ -703,14 +1044,20 @@ function prepareWorkflow(
     if (!target) {
       throw new APIError(
         -1,
-        `连线 ${edge.source} → ${edge.target} 引用了不存在的节点或 key：${ref}`,
+        cliText(
+          `连线 ${edge.source} → ${edge.target} 引用了不存在的节点或 key：${ref}`,
+          `Edge ${edge.source} → ${edge.target} references an unknown node or key: ${ref}`,
+        ),
         2,
       );
     }
     if (target.type === "group") {
       throw new APIError(
         -1,
-        `连线 ${edge.source} → ${edge.target} 的端点 ${ref} 是分组，组不能连线`,
+        cliText(
+          `连线 ${edge.source} → ${edge.target} 的端点 ${ref} 是分组，组不能连线`,
+          `Edge ${edge.source} → ${edge.target} cannot connect to group ${ref}.`,
+        ),
         2,
       );
     }
@@ -720,18 +1067,34 @@ function prepareWorkflow(
     const sourceKind = edgeKind(edge.source, edge);
     const targetKind = edgeKind(edge.target, edge);
     if (sourceKind === "director" || targetKind === "director") {
-      throw new APIError(-1, "导演台不能连线：要先在导演台里导出成视频或图片节点", 2);
-    }
-    if (!canLink(sourceKind, targetKind)) {
-      const downstream = (DOWNSTREAM_KINDS[generationKind(sourceKind)] ?? []).join(" / ") || "无";
       throw new APIError(
         -1,
-        `连线 ${edge.source} → ${edge.target} 不合法：${kindName(sourceKind)}（${sourceKind || "未知"}）节点只能连到 ${downstream}，不能连到 ${kindName(targetKind)}（${targetKind || "未知"}）`,
+        cliText(
+          "导演台不能连线：要先在导演台里导出成视频或图片节点",
+          "Export a video or image from the director before connecting nodes.",
+        ),
+        2,
+      );
+    }
+    if (!canLink(sourceKind, targetKind)) {
+      const downstream =
+        (DOWNSTREAM_KINDS[generationKind(sourceKind)] ?? []).join(" / ") || cliText("无", "none");
+      throw new APIError(
+        -1,
+        cliText(
+          `连线 ${edge.source} → ${edge.target} 不合法：${kindName(sourceKind)}（${sourceKind || "未知"}）节点只能连到 ${downstream}，不能连到 ${kindName(targetKind)}（${targetKind || "未知"}）`,
+          `Invalid edge ${edge.source} → ${edge.target}. A ${sourceKind || "unknown"} node can connect only to ${downstream}. Target: ${targetKind || "unknown"}.`,
+        ),
         2,
       );
     }
     ops.push({ op: "connect", source: edge.source, target: edge.target });
-    lines.push(`+ 连线 ${edge.source} → ${edge.target}`);
+    lines.push(
+      cliText(
+        `+ 连线 ${edge.source} → ${edge.target}`,
+        `+ Connect ${edge.source} → ${edge.target}`,
+      ),
+    );
   }
   for (const group of input.groups) {
     const resolved = layout.groups.find((item) => item.key === group.key)!;
@@ -744,7 +1107,10 @@ function prepareWorkflow(
     else op.position = resolved.position;
     ops.push(op);
     lines.push(
-      `+ 新建分组「${resolved.label}」（key ${group.key}${group.members.length ? `，成员 ${group.members.length} 个` : ""}）`,
+      cliText(
+        `+ 新建分组「${resolved.label}」（key ${group.key}${group.members.length ? `，成员 ${group.members.length} 个` : ""}）`,
+        `+ Create group “${resolved.label}” (key ${group.key}, members: ${group.members.length})`,
+      ),
     );
   }
   return { ops, lines, layout };
@@ -906,15 +1272,24 @@ export async function canvasWorkflowBuild(ctx: Ctx, args: Args): Promise<void> {
     const limits = channelInfo.limits as Record<string, number>;
     const channelLine =
       channel === "collaboration"
-        ? `通道：协作计划（展开 ${limits.records} 条变更、${limits.bytes} 字节；上限 ${limits.maxRecords} 条、${limits.maxBytes} 字节）${channelInfo.requireBaseRevision ? `，基于当前图计算坐标，要求基线版本保持 ${canvas.revision}` : ""}`
-        : `通道：个人节点编辑（${limits.records} 项操作；上限 ${limits.maxRecords} 项）`;
+        ? cliText(
+            `通道：协作计划（展开 ${limits.records} 条变更、${limits.bytes} 字节；上限 ${limits.maxRecords} 条、${limits.maxBytes} 字节）${channelInfo.requireBaseRevision ? `，基于当前图计算坐标，要求基线版本保持 ${canvas.revision}` : ""}`,
+            `Collaboration plan: ${limits.records} changes, ${limits.bytes} bytes. Limits: ${limits.maxRecords} changes, ${limits.maxBytes} bytes.${channelInfo.requireBaseRevision ? ` Layout requires revision ${canvas.revision}.` : ""}`,
+          )
+        : cliText(
+            `通道：个人节点编辑（${limits.records} 项操作；上限 ${limits.maxRecords} 项）`,
+            `Personal canvas: ${limits.records} of ${limits.maxRecords} operations.`,
+          );
     emit(
       ctx,
       data,
       [
-        `画布：${canvas.title}（${code}）当前版本 ${canvas.revision}`,
+        cliText(
+          `画布：${canvas.title}（${code}）当前版本 ${canvas.revision}`,
+          `Canvas: ${canvas.title} (${code}), revision ${canvas.revision}`,
+        ),
         channelLine,
-        "将提交以下改动（dry-run，未提交）：",
+        cliText("将提交以下改动（dry-run，未提交）：", "Dry run. No changes submitted:"),
         ...prepared.lines.map((line) => `  ${line}`),
       ].join("\n"),
     );

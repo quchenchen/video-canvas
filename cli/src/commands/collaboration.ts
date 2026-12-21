@@ -1,3 +1,4 @@
+import { cliText } from "../locale.ts";
 import { APIError, request, type RequestOptions } from "../client.ts";
 import type { Args, Canvas, Ctx, WireVersion } from "../types.ts";
 import { encodeCollaborationVersions, isWireVersion } from "./collaboration-version.ts";
@@ -159,11 +160,21 @@ export function snapshotCanvas(snapshot: CollaborationSnapshot): Canvas {
 /** 画布写入通道：仅查看成员拒绝，协作会话缺少角色或 epoch 时要求重新读取。 */
 export function canvasWriteChannel(canvas: Canvas): "personal" | "collaboration" {
   if (canvas.collaboration_role === "viewer") {
-    throw new CollaborationError(-1, "仅查看成员不能修改画布", 403, "permission_denied");
+    throw new CollaborationError(
+      -1,
+      cliText("仅查看成员不能修改画布", "Viewers cannot edit the canvas."),
+      403,
+      "permission_denied",
+    );
   }
   if (canvas.collaboration_active) {
     if (!canvas.collaboration_role || !canvas.collaboration_epoch) {
-      throw new CollaborationError(30018, "请重新读取当前协作会话", 409, "epoch_expired");
+      throw new CollaborationError(
+        30018,
+        cliText("请重新读取当前协作会话", "Reload the current collaboration session."),
+        409,
+        "epoch_expired",
+      );
     }
     return "collaboration";
   }

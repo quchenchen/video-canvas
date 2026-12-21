@@ -1,3 +1,4 @@
+import { cliText } from "../locale.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -129,10 +130,21 @@ function validateChanges(changes: unknown): CollaborationChange[] {
     changes.length > 100 ||
     !changes.every(validChange)
   ) {
-    throw new APIError(-1, "计划需要 1–100 条合法的节点、组或连线变更", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "计划需要 1–100 条合法的节点、组或连线变更",
+        "A plan must contain 1–100 valid node, group or edge changes.",
+      ),
+      2,
+    );
   }
   if (new Set(changes.map(({ kind, id }) => `${kind}:${id}`)).size !== changes.length) {
-    throw new APIError(-1, "同一批次中每条记录只能出现一次", 2);
+    throw new APIError(
+      -1,
+      cliText("同一批次中每条记录只能出现一次", "Each record can appear only once in a batch."),
+      2,
+    );
   }
   return changes;
 }
@@ -157,7 +169,11 @@ function batchLimits(capabilities?: CollaborationCapabilities): {
     (!isPositiveVersion(capabilities.maxRecordsPerBatch) ||
       !isPositiveVersion(capabilities.maxBatchBytes))
   ) {
-    throw new APIError(-1, "站点返回了无效的批次限制", 502);
+    throw new APIError(
+      -1,
+      cliText("站点返回了无效的批次限制", "The server returned invalid batch limits."),
+      502,
+    );
   }
   return {
     maxRecords: Math.min(capabilities?.maxRecordsPerBatch ?? 100, 100),
@@ -172,7 +188,14 @@ function batchSize(
   const { maxRecords, maxBytes } = batchLimits(capabilities);
   const bytes = Buffer.byteLength(JSON.stringify(batchOf(plan)));
   if (plan.changes.length > maxRecords || bytes > maxBytes) {
-    throw new APIError(-1, `每批次最多 ${maxRecords} 条变更、${maxBytes} 字节。请拆分独立变更`, 2);
+    throw new APIError(
+      -1,
+      cliText(
+        `每批次最多 ${maxRecords} 条变更、${maxBytes} 字节。请拆分独立变更`,
+        `Split the changes into batches of up to ${maxRecords} records and ${maxBytes} bytes.`,
+      ),
+      2,
+    );
   }
   return { bytes, maxRecords, maxBytes };
 }
@@ -191,7 +214,10 @@ export function checkCollaborationBatch(
   if (Array.isArray(changes) && changes.length > limits.maxRecords) {
     throw new APIError(
       -1,
-      `每批次最多 ${limits.maxRecords} 条变更、${limits.maxBytes} 字节。请拆分独立变更`,
+      cliText(
+        `每批次最多 ${limits.maxRecords} 条变更、${limits.maxBytes} 字节。请拆分独立变更`,
+        `Split the changes into batches of up to ${limits.maxRecords} records and ${limits.maxBytes} bytes.`,
+      ),
       2,
     );
   }
@@ -229,10 +255,23 @@ export function requireEditor(
   snapshot: Pick<CollaborationSnapshot, "role" | "capabilities">,
 ): void {
   if (snapshot.role === "viewer") {
-    throw new CollaborationError(-1, "仅查看成员不能提交画布变更", 403, "permission_denied");
+    throw new CollaborationError(
+      -1,
+      cliText("仅查看成员不能提交画布变更", "Viewers cannot submit canvas changes."),
+      403,
+      "permission_denied",
+    );
   }
   if (snapshot.capabilities && snapshot.capabilities.protocolVersion !== 1) {
-    throw new CollaborationError(-1, "当前 CLI 不支持站点使用的协作协议版本", 409, "unsupported");
+    throw new CollaborationError(
+      -1,
+      cliText(
+        "当前 CLI 不支持站点使用的协作协议版本",
+        "This CLI does not support the server’s collaboration protocol version.",
+      ),
+      409,
+      "unsupported",
+    );
   }
 }
 
