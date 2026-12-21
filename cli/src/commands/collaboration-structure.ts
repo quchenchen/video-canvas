@@ -1,3 +1,4 @@
+import { cliText } from "../locale.ts";
 import { randomUUID } from "node:crypto";
 
 import { APIError } from "../client.ts";
@@ -77,12 +78,21 @@ function currentManualReferences(node: CanvasNode) {
 
 function namedNode(graph: Graph, id: string): CanvasNode {
   const node = graph.nodes?.find((entry) => entry.id === id);
-  if (!node) throw new APIError(-1, `画布上没有节点 ${id}`, 2);
+  if (!node)
+    throw new APIError(
+      -1,
+      cliText(`画布上没有节点 ${id}`, `Node ${id} was not found on this canvas.`),
+      2,
+    );
   return node;
 }
 
 function position(args: Args) {
-  const raw = stringFlag(args.flags, "at", "请用 --at x,y 指定节点坐标");
+  const raw = stringFlag(
+    args.flags,
+    "at",
+    cliText("请用 --at x,y 指定节点坐标", "Specify the node position with --at x,y."),
+  );
   const parts = raw.split(",");
   const [x, y] = parts.map(Number);
   if (
@@ -92,7 +102,14 @@ function position(args: Args) {
     y === undefined ||
     ![x, y].every((coordinate) => Number.isFinite(coordinate) && Math.abs(coordinate) <= 1e6)
   ) {
-    throw new APIError(-1, "--at 需要两个在 ±1000000 范围内的坐标", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "--at 需要两个在 ±1000000 范围内的坐标",
+        "--at requires two coordinates between -1000000 and 1000000.",
+      ),
+      2,
+    );
   }
   return { x, y };
 }
@@ -183,7 +200,10 @@ async function structureSnapshot(ctx: Ctx, code: string, args: Args) {
   if (ctx.automation || args.flags.epoch !== undefined || args.flags.revision !== undefined) {
     throw new CollaborationError(
       30018,
-      "协作会话已变更，请重新读取当前协作会话",
+      cliText(
+        "协作会话已变更，请重新读取当前协作会话",
+        "The collaboration session changed. Reload it before editing.",
+      ),
       409,
       "epoch_expired",
     );
@@ -195,7 +215,10 @@ export async function canvasNodeMove(ctx: Ctx, args: Args): Promise<void> {
   if (!code || !id)
     throw new APIError(
       -1,
-      "用法：canvas node move <画布> <节点> --at x,y [--group 分组|none] [--epoch N --revision N]",
+      cliText(
+        "用法：canvas node move <画布> <节点> --at x,y [--group 分组|none] [--epoch N --revision N]",
+        "Usage: canvas node move CANVAS NODE --at x,y [--group GROUP|none] [--epoch N --revision N]",
+      ),
       2,
     );
   const at = position(args);
@@ -207,21 +230,33 @@ export async function canvasNodeMove(ctx: Ctx, args: Args): Promise<void> {
 
       const label = node.type === "group" ? "分组" : kindName(node.data?.kind);
       const lines = [
-        `~ 移动${label} ${id}${node.data?.label ? `「${node.data.label}」` : ""}`,
-        `  位置 ${at.x},${at.y}`,
+        cliText(
+          `~ 移动${label} ${id}${node.data?.label ? `「${node.data.label}」` : ""}`,
+          `~ Move ${node.type === "group" ? "group" : (node.data?.kind ?? "node")} ${id}${node.data?.label ? ` “${node.data.label}”` : ""}`,
+        ),
+        cliText(`  位置 ${at.x},${at.y}`, `  Position ${at.x},${at.y}`),
       ];
       if (args.flags.group !== undefined) {
-        if (node.type === "group") throw new APIError(-1, "分组不能嵌套", 2);
-        const group = stringFlag(args.flags, "group", "--group <分组|none>");
+        if (node.type === "group")
+          throw new APIError(-1, cliText("分组不能嵌套", "Groups cannot be nested."), 2);
+        const group = stringFlag(
+          args.flags,
+          "group",
+          cliText("--group <分组|none>", "--group GROUP|none"),
+        );
         if (group !== "none" && namedNode(graph, group).type !== "group")
-          throw new APIError(-1, "目标节点不是分组", 2);
+          throw new APIError(-1, cliText("目标节点不是分组", "The target is not a group."), 2);
         const oldParent = typeof node.parentId === "string" ? node.parentId : "";
         const nextParent = group === "none" ? "" : group;
         if (oldParent !== nextParent) {
           if (oldParent) ops.push({ op: "set_group", id: oldParent, removeMembers: [id] });
           if (nextParent) ops.push({ op: "set_group", id: nextParent, addMembers: [id] });
 
-          lines.push(nextParent ? `  移入分组 ${nextParent}` : "  移出分组");
+          lines.push(
+            nextParent
+              ? cliText(`  移入分组 ${nextParent}`, `  Add to group ${nextParent}`)
+              : cliText("  移出分组", "  Remove from group"),
+          );
         }
       }
       ops.push({ op: "move", id, position: at });
@@ -234,10 +269,15 @@ export async function canvasNodeMove(ctx: Ctx, args: Args): Promise<void> {
   const node = namedNode(graph, id);
   const fields: Record<string, unknown> = { position: at };
   if (args.flags.group !== undefined) {
-    if (node.type === "group") throw new APIError(-1, "分组不能嵌套", 2);
-    const group = stringFlag(args.flags, "group", "--group <分组|none>");
+    if (node.type === "group")
+      throw new APIError(-1, cliText("分组不能嵌套", "Groups cannot be nested."), 2);
+    const group = stringFlag(
+      args.flags,
+      "group",
+      cliText("--group <分组|none>", "--group GROUP|none"),
+    );
     if (group !== "none" && namedNode(graph, group).type !== "group")
-      throw new APIError(-1, "目标节点不是分组", 2);
+      throw new APIError(-1, cliText("目标节点不是分组", "The target is not a group."), 2);
     fields.parentId = group === "none" ? null : group;
   }
   return confirmEdit(ctx, snapshot, { kind: node.type === "group" ? "group" : "node", id, fields });
@@ -254,7 +294,12 @@ function nodeSize(value: unknown, fallback: number) {
 function arrangeNodes(graph: Graph, ids: string[], mode: "row" | "column" | "grid") {
   const entries = ids.map((id) => {
     const node = namedNode(graph, id);
-    if (node.type === "group") throw new APIError(-1, "请指定组内要整理的普通节点", 2);
+    if (node.type === "group")
+      throw new APIError(
+        -1,
+        cliText("请指定组内要整理的普通节点", "Select individual nodes in the group to arrange."),
+        2,
+      );
     const local = canvasPosition(node);
     const parent = canvasPosition(graph.nodes?.find((item) => item.id === node.parentId));
     return {
@@ -298,15 +343,24 @@ function arrangeNodes(graph: Graph, ids: string[], mode: "row" | "column" | "gri
 export async function canvasNodeArrange(ctx: Ctx, args: Args): Promise<void> {
   const [code, ...selection] = args.positional;
   const ids = [...new Set(selection)];
-  const usage =
-    "用法：canvas node arrange <画布> <节点...> --mode row|column|grid [--epoch N --revision N]";
+  const usage = cliText(
+    "用法：canvas node arrange <画布> <节点...> --mode row|column|grid [--epoch N --revision N]",
+    "Usage: canvas node arrange CANVAS NODE... --mode row|column|grid [--epoch N --revision N]",
+  );
   if (!code || ids.length < 2 || ids.length > 100) throw new APIError(-1, usage, 2);
   const mode = stringFlag(args.flags, "mode", usage);
   if (mode !== "row" && mode !== "column" && mode !== "grid") throw new APIError(-1, usage, 2);
   const snapshot = await structureSnapshot(ctx, code, args);
   if (!snapshot) {
     if (ids.length > 30)
-      throw new APIError(-1, "个人画布一次最多排列 30 个节点，请分批处理或改用协作画布", 2);
+      throw new APIError(
+        -1,
+        cliText(
+          "个人画布一次最多排列 30 个节点，请分批处理或改用协作画布",
+          "Personal canvases support arranging up to 30 nodes at a time. Split the selection or use a collaborative canvas.",
+        ),
+        2,
+      );
     await commitPersonalStructure(ctx, code, (graph) => {
       const changes = arrangeNodes(graph, ids, mode);
       const ops = changes.map((change) => {
@@ -314,7 +368,10 @@ export async function canvasNodeArrange(ctx: Ctx, args: Args): Promise<void> {
         return { op: "move", id: change.id, position: point };
       });
       const lines = [
-        `~ 排列 ${ids.length} 个节点（${mode}）`,
+        cliText(
+          `~ 排列 ${ids.length} 个节点（${mode}）`,
+          `~ Arrange ${ids.length} nodes (${mode})`,
+        ),
         ...changes.map((change) => {
           const point = change.fields?.position as { x: number; y: number };
           return `  ${change.id} → ${point.x},${point.y}`;
@@ -523,16 +580,24 @@ export async function canvasGroup(ctx: Ctx, args: Args): Promise<void> {
   ) {
     throw new APIError(
       -1,
-      "用法：canvas group add|set|rm <画布> [分组ID] [--label 名称] [--at x,y] [--width N --height N] [--epoch N --revision N]",
+      cliText(
+        "用法：canvas group add|set|rm <画布> [分组ID] [--label 名称] [--at x,y] [--width N --height N] [--epoch N --revision N]",
+        "Usage: canvas group add|set|rm CANVAS [GROUP_ID] [--label NAME] [--at x,y] [--width N --height N] [--epoch N --revision N]",
+      ),
       2,
     );
   }
   const snapshot = await structureSnapshot(ctx, code, args);
   if (!snapshot) return personalCanvasGroup(ctx, code, action, id ?? "", args);
-  if (!id) throw new APIError(-1, "协作画布需要提供分组 ID", 2);
+  if (!id)
+    throw new APIError(
+      -1,
+      cliText("协作画布需要提供分组 ID", "Collaborative canvases require a group ID."),
+      2,
+    );
   const graph = snapshot.canvas.payload_json ?? {};
   if (action !== "add" && namedNode(graph, id).type !== "group")
-    throw new APIError(-1, "目标不是分组", 2);
+    throw new APIError(-1, cliText("目标不是分组", "The target is not a group."), 2);
   if (action === "rm") {
     requireInteractive(ctx, "删除分组", "请在终端核对分组和成员。");
     const members = (graph.nodes ?? []).filter((node) => node.parentId === id);
@@ -552,12 +617,16 @@ export async function canvasGroup(ctx: Ctx, args: Args): Promise<void> {
       label:
         args.flags.label === undefined
           ? "分组"
-          : stringFlag(args.flags, "label", "--label <分组名称>"),
+          : stringFlag(args.flags, "label", cliText("--label <分组名称>", "--label NAME")),
     };
     return confirmEdit(ctx, snapshot, { kind: "group", id, action: "create", value: fields });
   }
   if (args.flags.label !== undefined)
-    fields["data.label"] = stringFlag(args.flags, "label", "--label <分组名称>");
+    fields["data.label"] = stringFlag(
+      args.flags,
+      "label",
+      cliText("--label <分组名称>", "--label NAME"),
+    );
   if (!Object.keys(fields).length)
     throw new APIError(-1, "请指定需要更新的分组名称、位置或大小", 2);
   return confirmEdit(ctx, snapshot, { kind: "group", id, fields });
@@ -572,41 +641,73 @@ async function personalCanvasGroup(
 ): Promise<void> {
   // 个人画布的节点接口按内容计算组框并分配编号，不能静默丢弃用户指定的参数。
   if (action === "rm")
-    throw new APIError(-1, "个人画布请在画布中解组。仅需移出成员可用 node move --group none。", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "个人画布请在画布中解组。仅需移出成员可用 node move --group none。",
+        "Ungroup on the personal canvas. To remove a member, use node move --group none.",
+      ),
+      2,
+    );
   if (action === "add" && id)
-    throw new APIError(-1, "个人画布的分组 ID 由服务端自动分配，请省略分组 ID。", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "个人画布的分组 ID 由服务端自动分配，请省略分组 ID。",
+        "The server assigns the group ID on personal canvases. Omit the group ID.",
+      ),
+      2,
+    );
   if (args.flags.width !== undefined || args.flags.height !== undefined)
-    throw new APIError(-1, "个人画布的组框尺寸随成员自动调整，请去掉 --width 和 --height。", 2);
+    throw new APIError(
+      -1,
+      cliText(
+        "个人画布的组框尺寸随成员自动调整，请去掉 --width 和 --height。",
+        "Personal canvas groups resize to fit their members. Remove --width and --height.",
+      ),
+      2,
+    );
   await commitPersonalStructure(ctx, code, (graph) => {
     if (action === "add") {
       const label =
         args.flags.label === undefined
           ? "分组"
-          : stringFlag(args.flags, "label", "--label <分组名称>");
+          : stringFlag(args.flags, "label", cliText("--label <分组名称>", "--label NAME"));
       const op: Record<string, unknown> = { op: "create_group", label };
-      const lines = [`+ 新建分组「${label}」`];
+      const lines = [cliText(`+ 新建分组「${label}」`, `+ Create group “${label}”`)];
       if (args.flags.at !== undefined) {
         const at = position(args);
         op.position = at;
-        lines.push(`  位置 ${at.x},${at.y}`);
+        lines.push(cliText(`  位置 ${at.x},${at.y}`, `  Position ${at.x},${at.y}`));
       }
       return { ops: [op], lines };
     }
     const node = namedNode(graph, id);
-    if (node.type !== "group") throw new APIError(-1, "目标不是分组", 2);
+    if (node.type !== "group")
+      throw new APIError(-1, cliText("目标不是分组", "The target is not a group."), 2);
     const ops: Array<Record<string, unknown>> = [];
-    const lines = [`~ 修改分组 ${id}${node.data?.label ? `「${node.data.label}」` : ""}`];
+    const lines = [
+      cliText(
+        `~ 修改分组 ${id}${node.data?.label ? `「${node.data.label}」` : ""}`,
+        `~ Edit group ${id}${node.data?.label ? ` “${node.data.label}”` : ""}`,
+      ),
+    ];
     if (args.flags.label !== undefined) {
-      const label = stringFlag(args.flags, "label", "--label <分组名称>");
+      const label = stringFlag(args.flags, "label", cliText("--label <分组名称>", "--label NAME"));
       ops.push({ op: "set_group", id, label });
-      lines.push(`  标题 → ${label}`);
+      lines.push(cliText(`  标题 → ${label}`, `  Title → ${label}`));
     }
     if (args.flags.at !== undefined) {
       const at = position(args);
       ops.push({ op: "move", id, position: at });
-      lines.push(`  位置 → ${at.x},${at.y}`);
+      lines.push(cliText(`  位置 → ${at.x},${at.y}`, `  Position → ${at.x},${at.y}`));
     }
-    if (!ops.length) throw new APIError(-1, "请指定需要更新的分组名称或位置", 2);
+    if (!ops.length)
+      throw new APIError(
+        -1,
+        cliText("请指定需要更新的分组名称或位置", "Provide a new group name or position."),
+        2,
+      );
     return { ops, lines };
   });
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 
 import { hasPty, ok, runCli, runInPty, startSite, tempConfig } from "./helpers/site.ts";
@@ -294,3 +295,33 @@ test("探测后切换到协作画布时停止操作，不向任一通道写入",
   assert.match(result.stdout + result.stderr, /请重新读取当前协作会话/);
   assert.ok(site.requests.every((r) => r.method === "GET"));
 });
+
+test(
+  "英文环境下移动、排列与个人组框限制均可读，不改输入参数",
+  { skip: !hasPty },
+  async (context) => {
+    const site = await personalSite();
+    context.after(() => site.close());
+    const root = tempConfig({ base: site.base, token: "t" });
+    context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const env = { XDG_CONFIG_HOME: root, VC_LOCALE: "en-US" };
+    const rejected = await runCli(["canvas", "group", "add", "c1", "my-id", "--json"], env);
+    assert.equal(rejected.code, 2);
+    assert.match(rejected.stdout, /group ID/);
+    assert.doesNotMatch(rejected.stdout, /\p{Script=Han}/u);
+    const moved = await runInPty(["canvas", "node", "move", "c1", "a", "--at", "80,40"], env, "no");
+    assert.equal(moved.code, 4, moved.stdout + moved.stderr);
+    assert.match(moved.stdout, /Move/);
+    assert.match(moved.stdout, /Position 80,40/);
+    assert.match(moved.stdout, /Cancelled/);
+    const arranged = await runInPty(
+      ["canvas", "node", "arrange", "c1", "a", "b", "--mode", "row"],
+      env,
+      "yes",
+    );
+    assert.equal(arranged.code, 0, arranged.stdout + arranged.stderr);
+    assert.match(arranged.stdout, /Arrange 2 nodes/);
+    assert.match(arranged.stdout, /Saved.*revision 4/);
+    assert.equal(site.requests.filter((r) => r.method === "POST").length, 1);
+  },
+);
