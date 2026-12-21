@@ -1,4 +1,21 @@
 {
+  "move": {
+    "tracks": "Keyframes",
+    "mode": "A→B move",
+    "from": "Start A",
+    "to": "End B",
+    "choose": "Select camera",
+    "swap": "Swap cameras",
+    "duration": "Move duration",
+    "play": "Play move",
+    "pause": "Pause move",
+    "reset": "Back to start",
+    "seek": "Move preview position",
+    "need": "Add a second camera in the preview to plan a move.",
+    "missing": "Select two different cameras.",
+    "hint": "Preview uses the starting aspect ratio. This move is temporary and keeps your keyframes.",
+    "invalid": "Waiting for cameras"
+  },
   "cameraPresets": {
     "fixed": {
       "label": "Static",
@@ -165,5 +182,14 @@
   "figures": {
     "male": "Male",
     "female": "Female"
+  },
+  "panels": {
+    "assets": "Assets",
+    "sidebar": "Layers and properties",
+    "timeline": "Open timeline",
+    "collapse": "Collapse timeline",
+    "more": "More tools",
+    "preview": "Camera preview",
+    "failed": "3D view unavailable. Close the director and try again."
   }
 }

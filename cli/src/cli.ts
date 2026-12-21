@@ -3,10 +3,6 @@
 // 运行时只依赖 Node 22.18+ 内置能力（技能脚本是 .ts，需要默认的类型擦除）；源码是 TypeScript，构建产物是 dist/cli.js，
 // 经 GitHub Release 分发：npm i -g <Release 上的 video-canvas-cli.tgz>，或站点的一键安装脚本。
 
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
 import { insecureBaseWarning, isInsecureRemoteBase, sameBase } from "./base.ts";
 import { APIError, normalizeBase } from "./client.ts";
 import { assetDownload } from "./commands/asset-download.ts";
@@ -89,6 +85,8 @@ import {
   whoami,
 } from "./commands/index.ts";
 import { credentialsPath, loadCredentials } from "./config.ts";
+import { diagnostics, diagnosticBase } from "./commands/status.ts";
+import { CLI_CHANNEL, cliInfo, cliVersion } from "./meta.ts";
 import { cliText } from "./locale.ts";
 import { ENGLISH_USAGE } from "./usage-en.ts";
 import type { Args, Ctx, Flags } from "./types.ts";
@@ -106,6 +104,8 @@ const USAGE = cliText(
                                                   授权页与 API 不在同一个域名时，用 --web（或 VC_WEB_URL）指定网页地址
   logout                                          只清本机凭据；服务端登录态到期或改密码后才失效
   whoami                                          查看当前身份
+  status                                          查看 CLI 版本、接口、登录态、账号与可用积分
+  doctor                                          逐项自检站点健康、登录态及本机 ffmpeg/ffprobe
   version                                         打印 CLI 版本（与站点版本独立）
   skill path                                      打印随包技能目录
   skill check [画布编号] [--model KEY]             预检随包技能、本机工具、登录、画布授权和模型参考类型
@@ -142,6 +142,7 @@ const USAGE = cliText(
   canvas share invite|revoke|leave|copy|transfer|receipt <code>
   canvas asset attach|replace|collect <code> <节点> --asset-id <素材>
   canvas output list|select <code> <节点> [--output-id <结果>]
+  canvas media inspect <code> <节点> | --asset ID [--canvas <code>]  用本机 ffprobe 探测素材
   canvas media frame|trim <code> <节点> --epoch N --revision N -o <文件>
   canvas media grid <code> <图片节点> --epoch N --revision N -o <目录> [--rows N --columns N | --input 文件]
   canvas media annotate <code> <图片节点> --epoch N --revision N --input <笔画文件> -o <PNG>
@@ -171,7 +172,7 @@ const USAGE = cliText(
 
 画布节点级编辑（每次都要在终端确认；这是约定性的软闸门，不是安全边界）
   canvas node add <code> --kind <script|image|video|audio> [--label 标题] [--text 正文] [--prompt 提示词]
-                        [--model 模型] [--at x,y]
+                        [--model 模型] [--at x,y]（协作画布省略坐标时放在已有内容右侧）
   canvas node set <code> <节点id> [--label 标题] [--text 正文] [--prompt 提示词] [--model 模型]
   canvas node rm <code> <节点id> [更多节点id...]
                                         只提交差异；服务端按 revision 乐观锁写入
@@ -452,14 +453,15 @@ async function runDrama(ctx: Ctx, positional: string[], flags: Flags): Promise<v
   }
 }
 
-function buildContext(flags: Flags): Ctx {
+function buildContext(flags: Flags, check = false): Ctx {
   const env = process.env;
   const creds = loadCredentials(env);
+  const parseBase = check ? diagnosticBase : normalizeBase;
   let base: string | null = null;
   let baseError: unknown = null;
   try {
     if (flags.base || env.VC_API_BASE || creds?.base) {
-      base = normalizeBase(flags.base || env.VC_API_BASE || creds?.base);
+      base = parseBase(flags.base || env.VC_API_BASE || creds?.base);
     }
   } catch (err) {
     // 不要吞掉原因：--base 少了 http:// 时要让用户看到「必须以 http:// 开头」，
@@ -470,7 +472,10 @@ function buildContext(flags: Flags): Ctx {
   let token = creds?.token;
   let baseMismatch: Ctx["baseMismatch"] = null;
   if (token && base && !(creds?.base && sameBase(creds.base, base))) {
-    baseMismatch = { saved: creds?.base ? normalizeBase(creds.base) : null, requested: base };
+    baseMismatch = {
+      saved: !check && creds?.base ? normalizeBase(creds.base) : null,
+      requested: base,
+    };
     token = undefined;
   }
   return {
@@ -496,14 +501,7 @@ async function main(argv: string[]): Promise<void> {
   }
   if (command === "version" || command === "--version" || command === "-v") {
     // 版本只认 package.json：安装包、站点界面、这里三处不会各写一个数（以前就漂过）
-    const data = {
-      name: "video-canvas-cli",
-      version: cliVersion(),
-      channel: CLI_CHANNEL,
-      node: process.version,
-      os: process.platform,
-      arch: process.arch,
-    };
+    const data = cliInfo();
     if (rest.includes("--json")) {
       process.stdout.write(`${JSON.stringify({ ok: true, data })}\n`);
     } else {
@@ -513,7 +511,8 @@ async function main(argv: string[]): Promise<void> {
   }
 
   const { positional, flags } = parseArgs(rest);
-  const ctx = buildContext(flags);
+  const check = command === "status" || command === "doctor";
+  const ctx = buildContext(flags, check);
   if (flags.help) {
     process.stdout.write(`${USAGE}\n`);
     return;
@@ -530,6 +529,9 @@ async function main(argv: string[]): Promise<void> {
   ) {
     ctx.stderr(insecureBaseWarning(ctx.base));
   }
+
+  // 只读诊断不额外请求更新服务，离线检查仍能输出本机结果。
+  if (check) return diagnostics(ctx, command);
 
   // 升级提醒在后台查，命令照跑；提示只写 stderr，且命令结束时最多等 400ms（见 startUpdateCheck）
   const updater = startUpdateCheck(ctx, rest);
@@ -576,12 +578,6 @@ async function main(argv: string[]): Promise<void> {
   }
 }
 
-/**
- * CLI 目前是 beta：命令名与参数会尽量稳定，但输出格式、提示语、子命令仍可能调整。
- * 这个标记同时出现在 --help、--version 与站点文档里，不要只在其中一处改。
- */
-const CLI_CHANNEL = "beta";
-
 interface Updater {
   finish(): Promise<void>;
 }
@@ -619,24 +615,6 @@ function startUpdateCheck(ctx: Ctx, argv: string[]): Updater {
       ctx.stderr("  不想每次都查：VC_NO_UPDATE_CHECK=1");
     },
   };
-}
-
-/**
- * CLI 自己的版本号，与站点版本无关：命令行可以单独发版、单独修 bug。
- * 安装包会把 package.json 一起带上，所以装完之后读到的就是安装时的那个版本。
- *
- * 源码在 src/、产物在 dist/，两种位置的上一级都是 cli/（package.json 所在）。
- */
-function cliVersion(): string {
-  try {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const raw = fs.readFileSync(path.join(here, "..", "package.json"), "utf8");
-    const parsed = JSON.parse(raw) as { version?: string };
-    return typeof parsed.version === "string" && parsed.version ? parsed.version : "0.0.0";
-  } catch {
-    // 源码被单独拷走、package.json 不在旁边：不报错，给一个显然不是正式版的值
-    return "0.0.0";
-  }
 }
 
 const wantsJson = process.argv.slice(2).some((arg) => arg === "--json" || arg === "--json=true");
