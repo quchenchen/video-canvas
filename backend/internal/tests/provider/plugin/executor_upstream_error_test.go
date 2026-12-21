@@ -87,6 +87,8 @@ func TestExecutorQueueFull(t *testing.T) {
 	}{
 		{"明确拒绝", 503, full, "", queueFull},
 		{"插件允许重试", 503, full, retry, queueFull},
+		{"完整视频队列提示", 429, `{"message":"video queue is full"}`, "", queueFull},
+		{"拒绝包含匹配", 429, `{"message":"video queue is full for another request"}`, "", provider.ClassRetryable},
 		{"英文满队列", 429, `{"message":"Queue is full, try later"}`, "", queueFull},
 		{"无关故障", 503, `{"message":"upstream unavailable"}`, retry, provider.ClassRetryable},
 		{"只说繁忙", 503, `{"message":"queue is busy"}`, "", provider.ClassRetryable},

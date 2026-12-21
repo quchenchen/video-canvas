@@ -725,7 +725,7 @@ func (o *operation) queueRejection(resp hookResponse, original error) error {
 	msg := o.upstreamText(resp)
 	switch strings.ToLower(strings.TrimSpace(msg)) {
 	case "队列已满", "视频队列已满", "队列已满，请稍后重试", "视频队列已满，请稍后重试",
-		"queue full", "queue is full", "queue full, try later", "queue is full, try later":
+		"video queue is full", "queue full", "queue is full", "queue full, try later", "queue is full, try later":
 	default:
 		return original
 	}
