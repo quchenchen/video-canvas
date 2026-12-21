@@ -232,6 +232,15 @@ flowchart LR
 
 <a href="docs/assets/screenshots/%E6%94%B6%E6%AC%BE%E7%A0%81.jpg"><img src="docs/assets/screenshots/%E6%94%B6%E6%AC%BE%E7%A0%81.jpg" alt="微信收款码" width="240" /></a>
 
+## Star 趋势
+
+<a href="https://www.star-history.com/?repos=zaylora%2Fvideo-canvas&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=zaylora/video-canvas&amp;type=date&amp;legend=top-left&amp;theme=dark" />
+    <img src="https://api.star-history.com/chart?repos=zaylora/video-canvas&amp;type=date&amp;legend=top-left" alt="连镜 GitHub Star 增长趋势" />
+  </picture>
+</a>
+
 ## 许可证
 
 [MIT](LICENSE)
