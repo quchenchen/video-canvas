@@ -38,10 +38,12 @@ type Phase = "idle" | "running" | "done";
  * 画在编辑器里面（不走 Portal），跟着编辑器的深色主题；导出中锁住，只能取消。
  */
 export function DirectorExportDialog({
+  moveScene,
   nodeId,
   onClose,
   onBackToCanvas,
 }: {
+  moveScene?: DirectorScene | null;
   nodeId: string;
   onClose: () => void;
   onBackToCanvas: () => void;
@@ -51,7 +53,7 @@ export function DirectorExportDialog({
     CanvasEdge
   >();
   const history = useCanvasHistoryContext();
-  const scene = useDirectorStore((state) => state.scene);
+  const scene = useDirectorStore((state) => moveScene ?? state.scene);
   const [cameraIds, setCameraIds] = useState<string[]>(() =>
     scene?.activeCameraId ? [scene.activeCameraId] : scene?.cameras[0] ? [scene.cameras[0].id] : [],
   );
@@ -121,7 +123,7 @@ export function DirectorExportDialog({
   };
 
   const run = async (ids: string[]) => {
-    const snapshot = useDirectorStore.getState().scene;
+    const snapshot = moveScene ?? useDirectorStore.getState().scene;
     if (!snapshot || ids.length === 0) return;
     const abort = new AbortController();
     controller.current = abort;
@@ -143,6 +145,7 @@ export function DirectorExportDialog({
         },
         createExportEngine(),
       );
+      abort.signal.throwIfAborted();
       const ok: Extract<CameraExportResult, { ok: true }>[] = [];
       const failed: Record<string, string> = {};
       for (const result of results) {
