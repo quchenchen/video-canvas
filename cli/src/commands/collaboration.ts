@@ -206,9 +206,9 @@ export async function readOwnedCanvas(
   view?: "snapshot",
 ): Promise<Canvas | null> {
   try {
-    return await collaborationRequest<Canvas>(ctx, canvasPath(code), {
-      query: view ? { view } : undefined,
-    });
+    // 旧服务会忽略未知查询参数，预览必须使用独立路径，不能回退到打开画布。
+    const path = canvasPath(code);
+    return await collaborationRequest<Canvas>(ctx, view === "snapshot" ? `${path}/snapshot` : path);
   } catch (err) {
     if (err instanceof APIError && err.status === 404) return null;
     throw err;

@@ -77,7 +77,11 @@ const expectedOps = [
 
 async function workflowSite(): Promise<Site> {
   return startSite((req) => {
-    if (req.method === "GET" && req.path === "/api/v1/canvas/c1") return ok(canvas);
+    if (
+      req.method === "GET" &&
+      ["/api/v1/canvas/c1", "/api/v1/canvas/c1/snapshot"].includes(req.path)
+    )
+      return ok(canvas);
     if (req.method === "POST" && req.path === "/api/v1/canvas/c1/ops") {
       return ok({
         revision: 4,
@@ -129,8 +133,25 @@ test("workflow build --dry-run：只读取画布并打印节点、连线与 ops�
   );
   assert.equal(site.requests.length, 1, "dry-run 只能读取画布，不能提交");
   assert.equal(site.requests[0]?.method, "GET");
-  assert.equal(site.requests[0]?.query.get("view"), "snapshot");
+  assert.equal(site.requests[0]?.path, "/api/v1/canvas/c1/snapshot");
   assert.ok(flattened(data).includes("s1"));
+});
+
+test("workflow build --dry-run：旧服务没有快照接口时不回退到可能同步文稿的详情接口", async (context) => {
+  const site = await startSite(({ method, path }) => {
+    if (method === "GET" && path === "/api/v1/canvas/c1") return ok(canvas);
+  });
+  context.after(() => site.close());
+  const config = tempConfig({ base: site.base, token: "test-token" });
+  context.after(() => fs.rmSync(config, { recursive: true, force: true }));
+  const result = await runCli(
+    ["canvas", "workflow", "build", "c1", "--input", "-", "--dry-run", "--json"],
+    { XDG_CONFIG_HOME: config },
+    { input: JSON.stringify(workflow) },
+  );
+  assert.notEqual(result.code, 0);
+  assert.equal(site.requests[0]?.path, "/api/v1/canvas/c1/snapshot");
+  assert.ok(site.requests.every((req) => req.method === "GET" && req.path !== "/api/v1/canvas/c1"));
 });
 
 test("workflow build --dry-run：支持从 stdin 读取输入", async (context) => {
@@ -903,7 +924,7 @@ test("workflow build --dry-run：按真实画幅、mediaAspect 与音频尺寸�
     },
   };
   const site = await startSite(({ method, path }) => {
-    if (method === "GET" && path === "/api/v1/canvas/c1") return ok(canvas);
+    if (method === "GET" && path === "/api/v1/canvas/c1/snapshot") return ok(canvas);
   });
   context.after(() => site.close());
   const config = tempConfig({ base: site.base, token: "test-token" });
