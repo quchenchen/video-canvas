@@ -13,7 +13,7 @@
 
 This independently maintained community fork of [Kule](https://github.com/zaylora/video-canvas) connects the Skill Gallery, Xiaojing (小镜), the canvas and the 3D Director. Try the framing and camera movement before spending credits on generation.
 
-[Special Edition features](#special-edition-features) · [Self-hosting](#self-hosting) · [Latest stable release](https://github.com/quchenchen/video-canvas/releases/latest) · [Upstream demo](https://canvas.vbing.site) · [简体中文](README.zh-CN.md)
+[Try the Special Edition](https://tv.scriptnow.ai) · [Special Edition features](#special-edition-features) · [Self-hosting](#self-hosting) · [Latest stable release](https://github.com/quchenchen/video-canvas/releases/latest) · [简体中文](README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
 [![GitHub Release](https://img.shields.io/github/v/release/quchenchen/video-canvas?label=version)](https://github.com/quchenchen/video-canvas/releases)
@@ -36,7 +36,7 @@ For a concert entrance, start with the multi-reference performance example in th
 
 **Setup** — An administrator must enable the models for Xiaojing and media generation. [Sculta modeling](docs/design/3D导演台/3D导演台.md#sculta-建模) is optional and its executable ships separately. Manual staging, GLB import and camera previews work without it.
 
-**Releases** — `master` tracks upstream. We publish Special Edition from `main`. For example, `v0.8.5-fork.1` is the first revision based on upstream v0.8.5. Tags ending in `-rc.N` are test builds. The installer selects this fork’s latest stable release. The upstream demo may show a different feature set. See the [changelog](CHANGELOG.md) and [release guide](docs/fork-release.md).
+**Releases** — `master` tracks upstream. We publish Special Edition from `main`. For example, `v0.8.5-fork.1` is the first revision based on upstream v0.8.5. Tags ending in `-rc.N` are test builds. The installer selects this fork’s latest stable release. The [upstream demo](https://canvas.vbing.site) may show a different feature set. See the [changelog](CHANGELOG.md) and [release guide](docs/fork-release.md).
 
 ## Upstream sponsorship
 
@@ -125,7 +125,7 @@ For a concert entrance, start with the multi-reference performance example in th
 
 ## Get started in three steps
 
-1. Open your [self-hosted Special Edition](#self-hosting) and register.
+1. Register at [tv.scriptnow.ai](https://tv.scriptnow.ai) or on your [own installation](#self-hosting).
 2. Share your idea or import your material: write what you want to make on the home page, or import a script, a novel or product images.
 3. Let AI break it down, then connect the steps into a video: confirm each step in a studio, or connect nodes into a flow on the canvas and generate.
 

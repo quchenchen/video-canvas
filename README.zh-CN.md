@@ -13,7 +13,7 @@
 
 这是基于 [连镜 Kule](https://github.com/zaylora/video-canvas) 独立维护的社区 Fork。特制版把技能广场、小镜对话、画布和 3D 导演台连在一起，让你先试构图和运镜，再决定生成哪些素材。
 
-[特制版功能](#特制版功能) · [部署特制版](#自己部署) · [最新正式版](https://github.com/quchenchen/video-canvas/releases/latest) · [上游演示站](https://canvas.vbing.site) · [English](README.md)
+[在线体验特制版](https://tv.scriptnow.ai) · [特制版功能](#特制版功能) · [部署特制版](#自己部署) · [最新正式版](https://github.com/quchenchen/video-canvas/releases/latest) · [English](README.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
 [![GitHub Release](https://img.shields.io/github/v/release/quchenchen/video-canvas?label=version)](https://github.com/quchenchen/video-canvas/releases)
@@ -36,7 +36,7 @@
 
 **使用条件**　小镜和生成模型需由管理员配置并启用。Sculta 建模为可选扩展，发行镜像不含其可执行文件。未安装时仍可手动布景、导入模型和预演。详见 [Sculta 配置](docs/design/3D导演台/3D导演台.md#sculta-建模)。
 
-**版本与上游**　`master` 跟随上游，`main` 发布特制版。例如 `v0.8.5-fork.1` 表示以上游 v0.8.5 为基线的第 1 个特制版修订。带 `-rc.N` 的版本供测试使用。部署脚本默认安装本仓库的最新正式版。上游演示站展示的功能可能不同。参阅[版本日志](CHANGELOG.md)和[分支与发行说明](docs/fork-release.md)。
+**版本与上游**　`master` 跟随上游，`main` 发布特制版。例如 `v0.8.5-fork.1` 表示以上游 v0.8.5 为基线的第 1 个特制版修订。带 `-rc.N` 的版本供测试使用。部署脚本默认安装本仓库的最新正式版。[上游演示站](https://canvas.vbing.site)展示的功能可能不同。参阅[版本日志](CHANGELOG.md)和[分支与发行说明](docs/fork-release.md)。
 
 ## 上游项目赞助
 
@@ -125,7 +125,7 @@
 
 ## 三步开始
 
-1. 打开[自行部署的特制版](#自己部署)，注册账号。
+1. 在 [tv.scriptnow.ai](https://tv.scriptnow.ai) 或[自行部署的特制版](#自己部署)上注册账号。
 2. 说出想法，或导入素材：在首页写下你想做的，或者导入剧本、小说、商品图。
 3. 让 AI 帮你拆解，再连起来出片：在工作室里一步步确认，或在画布上把节点连成流程，生成视频。
 
