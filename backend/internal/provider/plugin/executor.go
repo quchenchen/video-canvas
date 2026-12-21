@@ -598,19 +598,7 @@ func (o *operation) execute(ctx context.Context, b *builtRequest, phase string) 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, o.e.opts.MaxResponseBytes+1))
-		if readErr != nil {
-			return hookResponse{}, o.requestError(phase, readErr)
-		}
-		if b.responseType == responseImageJSON {
-			raw = scrubImageError(raw)
-		}
-		h := responseFromBytes(resp, raw, responseJSON)
-		classified := o.classifyHTTPError(ctx, h)
-		if phase == "submit" && provider.ClassOf(classified) == provider.ClassRetryable {
-			classified = o.queueRejection(h, classified)
-		}
-		return hookResponse{}, classified
+		return hookResponse{}, o.httpFailure(ctx, resp, b, phase)
 	}
 	if b.responseType == responseImageJSON {
 		return o.imageJSONResponse(resp)
@@ -644,6 +632,31 @@ func (o *operation) execute(ctx context.Context, b *builtRequest, phase string) 
 		return hookResponse{}, pluginFault("上游响应体超过大小上限")
 	}
 	return responseFromBytes(resp, raw, b.responseType), nil
+}
+
+// httpFailure 只有完整的提交错误响应才能证明上游拒绝受理。截断的前缀即使能解析也不能重提。
+func (o *operation) httpFailure(ctx context.Context, resp *http.Response, b *builtRequest, phase string) error {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, o.e.opts.MaxResponseBytes+1))
+	if phase == "submit" {
+		if err != nil {
+			return o.submitUnknown(b, err)
+		}
+		if int64(len(raw)) > o.e.opts.MaxResponseBytes {
+			return o.submitUnknown(b, errors.New("上游错误响应体超过大小上限"))
+		}
+	}
+	if err != nil {
+		return o.requestError(phase, err)
+	}
+	if b.responseType == responseImageJSON {
+		raw = scrubImageError(raw)
+	}
+	h := responseFromBytes(resp, raw, responseJSON)
+	classified := o.classifyHTTPError(ctx, h)
+	if phase == "submit" && provider.ClassOf(classified) == provider.ClassRetryable {
+		return o.queueRejection(h, classified)
+	}
+	return classified
 }
 
 // submitUnknown 是提交请求已发给上游之后出错的结果：上游可能已经受理、计费，失败退积分并告警人工核对，不自动重提。
@@ -712,7 +725,7 @@ func (o *operation) queueRejection(resp hookResponse, original error) error {
 	msg := o.upstreamText(resp)
 	switch strings.ToLower(strings.TrimSpace(msg)) {
 	case "队列已满", "视频队列已满", "队列已满，请稍后重试", "视频队列已满，请稍后重试",
-		"queue full", "queue is full", "queue full, try later", "queue is full, try later":
+		"video queue is full", "queue full", "queue is full", "queue full, try later", "queue is full, try later":
 	default:
 		return original
 	}

@@ -4,7 +4,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"video-canvas/internal/provider/plugin"
+	"video-canvas/internal/provider/pluginrunner"
 
 	"video-canvas/internal/provider"
 	"video-canvas/internal/provider/modelcfg"
@@ -83,6 +87,8 @@ func TestExecutorQueueFull(t *testing.T) {
 	}{
 		{"明确拒绝", 503, full, "", queueFull},
 		{"插件允许重试", 503, full, retry, queueFull},
+		{"完整视频队列提示", 429, `{"message":"video queue is full"}`, "", queueFull},
+		{"拒绝包含匹配", 429, `{"message":"video queue is full for another request"}`, "", provider.ClassRetryable},
 		{"英文满队列", 429, `{"message":"Queue is full, try later"}`, "", queueFull},
 		{"无关故障", 503, `{"message":"upstream unavailable"}`, retry, provider.ClassRetryable},
 		{"只说繁忙", 503, `{"message":"queue is busy"}`, "", provider.ClassRetryable},
@@ -105,6 +111,43 @@ func TestExecutorQueueFull(t *testing.T) {
 			_, err := exec.Submit(context.Background(), snap, provider.SubmitInput{Task: provider.TaskRef{ID: 1, UserID: 9}, Input: map[string]any{"prompt": "x"}})
 			if err == nil || provider.ClassOf(err) != tc.want {
 				t.Fatalf("want %s, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestSubmitIncompleteRejection(t *testing.T) {
+	const code = `module.exports={
+        buildSubmitRequest: function(){return {method:"POST",path:"/run",json:{x:1}};},
+        parseSubmitResponse: function(){return {providerTaskId:"id"};}
+    };`
+	const body = `{"message":"queue full"}`
+	for _, tc := range []struct {
+		name    string
+		short   bool
+		padding int
+		want    provider.ErrorClass
+	}{
+		{"503 响应中途断开", true, 0, provider.ClassSubmitUnknown},
+		{"有效拒绝后还有超限内容", false, 2, provider.ClassSubmitUnknown},
+		{"响应恰好达到上限", false, 1, provider.ClassQueueFull},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.short {
+					w.Header().Set("Content-Length", "80")
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(body + strings.Repeat(" ", tc.padding)))
+			}))
+			defer server.Close()
+			runner := plugin.NewInProcessRunnerClient(pluginrunner.NewServer(pluginrunner.Options{}).Handler())
+			exec := plugin.New(plugin.Options{Runner: runner, Codes: codeStore{"code": code}, Secrets: secretResolver{value: "test-only"}, IPAllowed: allowLoopback, MaxResponseBytes: int64(len(body) + 1)})
+			snap := testSnapshot(server.URL, code, modelcfg.KindImage, pluginmeta.Auth{Type: pluginmeta.AuthBearer})
+			snap.Plugin.Meta.Endpoints = map[string]pluginmeta.Endpoint{modelcfg.KindImage: {Mode: pluginmeta.ModeAsync}}
+			_, err := exec.Submit(context.Background(), snap, provider.SubmitInput{Task: provider.TaskRef{ID: 1, UserID: 9}, Input: map[string]any{"prompt": "x"}})
+			if err == nil || provider.ClassOf(err) != tc.want {
+				t.Fatalf("want %s, got %s (%v)", tc.want, provider.ClassOf(err), err)
 			}
 		})
 	}
