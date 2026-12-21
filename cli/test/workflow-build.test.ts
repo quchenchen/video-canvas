@@ -150,6 +150,7 @@ test("workflow build --dry-run：旧服务没有快照接口时不回退到可�
     { input: JSON.stringify(workflow) },
   );
   assert.notEqual(result.code, 0);
+  assert.match(JSON.parse(result.stdout).error.message, /只读快照.*升级/);
   assert.equal(site.requests[0]?.path, "/api/v1/canvas/c1/snapshot");
   assert.ok(site.requests.every((req) => req.method === "GET" && req.path !== "/api/v1/canvas/c1"));
 });

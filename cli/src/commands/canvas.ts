@@ -2,6 +2,7 @@
 import path from "node:path";
 
 import { APIError, request } from "../client.ts";
+import { cliText } from "../locale.ts";
 import { boolFlag, intFlag, stringFlag, toInt } from "./args.ts";
 import {
   CollaborationError,
@@ -92,7 +93,22 @@ export async function fetchCanvas(ctx: Ctx, code: string, view?: "snapshot"): Pr
   const snapshot = await tryCollaboration(ctx, owned?.id ?? code);
   if (snapshot) return snapshotCanvas(snapshot);
   if (owned) throw new CollaborationError(30018, "请重新读取当前协作会话", 409, "epoch_expired");
-  return readSharedCanvas(ctx, code);
+  try {
+    return await readSharedCanvas(ctx, code);
+  } catch (err) {
+    // 仅在所有可用的只读入口都找不到画布时提示检查版本，保留登录和权限错误。
+    if (view === "snapshot" && err instanceof APIError && err.status === 404) {
+      throw new APIError(
+        err.code,
+        cliText(
+          "无法读取画布的只读快照。请检查画布编号和访问权限，若服务端版本过旧，请升级后重试。",
+          "Could not load the read-only canvas snapshot. Check the canvas ID and access, or upgrade an older server and retry.",
+        ),
+        err.status,
+      );
+    }
+    throw err;
+  }
 }
 
 export async function canvasGet(ctx: Ctx, args: Args): Promise<void> {
