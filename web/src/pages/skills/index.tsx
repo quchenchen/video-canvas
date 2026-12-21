@@ -1,27 +1,39 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Search, Sparkles } from "lucide-react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { formatNumber } from "@/i18n/format";
+import { useLocale } from "@/i18n/use-locale";
+import { filterSkills } from "@/utils/agent/skills";
 import { useSkillCatalog } from "@/pages/canvas/agent/use-skill-catalog";
 import { Cover, ExampleActions, examples, type Example } from "./examples";
+
+/** 同一示例的推荐入口和列表卡片指向相同地址，返回时还需区分入口。 */
+type ListPosition = { top: number; href: string; featured: boolean };
 
 /** 广场里的示例和已启用的技能分别寻址，导入技能不能冒用示例内容。 */
 export default function SkillsPage() {
   const { pathname } = useLocation();
-  const position = useRef<{ top: number; href: string } | null>(null);
+  const position = useRef<ListPosition | null>(null);
+  const [index, setIndex] = useState(0);
   return (
     <Gallery
       key={pathname}
-      remember={(href) => {
-        position.current = { top: document.documentElement.scrollTop, href };
+      remember={(link) => {
+        position.current = {
+          top: document.documentElement.scrollTop,
+          href: link.href,
+          featured: link.hasAttribute("data-featured"),
+        };
       }}
       restore={() => {
         const saved = position.current;
         position.current = null;
         return saved;
       }}
+      featured={<Featured index={index} onChange={setIndex} />}
     />
   );
 }
@@ -30,12 +42,14 @@ export default function SkillsPage() {
 function Gallery({
   remember,
   restore,
+  featured,
 }: {
-  remember: (href: string) => void;
-  restore: () => { top: number; href: string } | null;
+  remember: (link: HTMLAnchorElement) => void;
+  restore: () => ListPosition | null;
+  featured: ReactNode;
 }) {
   const { kind, name } = useParams();
-  const { t } = useTranslation("home");
+  const { t, i18n } = useTranslation("home");
   const { search } = useLocation();
   const [params, setParams] = useSearchParams();
   const { skills, status, reload } = useSkillCatalog(kind !== "example");
@@ -51,7 +65,7 @@ function Gallery({
     const { top, href } = saved;
     document.documentElement.scrollTop = top;
     Array.from(list.current?.querySelectorAll("a") ?? [])
-      .find((link) => link.href === href)
+      .find((link) => link.href === href && link.hasAttribute("data-featured") === saved.featured)
       ?.focus({ preventScroll: true });
   }, [kind, status, restore]);
   const back = (
@@ -114,7 +128,7 @@ function Gallery({
               <blockquote className="bg-muted rounded-2xl p-5 leading-relaxed">
                 {t(`gallery.${example}.text`)}
               </blockquote>
-              <ExampleActions key={example} id={example} />
+              <ExampleActions key={i18n.language} id={example} />
             </div>
           </article>
         ) : (
@@ -126,20 +140,19 @@ function Gallery({
   const filter = params.get("type");
   const tab = filter === "example" || filter === "skill" ? filter : "all";
   const query = params.get("q") ?? "";
-  const match = (text: string) => text.toLowerCase().includes(query.trim().toLowerCase());
-  const items =
-    tab === "example"
-      ? []
-      : skills.filter((s) => match([s.title, s.name, s.description].join(" ")));
+  const keyword = query.trim().toLowerCase();
+  const items = tab === "example" ? [] : filterSkills(skills, query);
   const cards =
     tab === "skill"
       ? []
       : examples.filter((id) =>
-          match(
-            [t(`gallery.${id}.title`), t(`gallery.${id}.result`), t(`gallery.${id}.text`)].join(
-              " ",
-            ),
-          ),
+          [
+            t(`gallery.${id}.title`),
+            t(`gallery.${id}.need`),
+            t(`gallery.${id}.alt`),
+            t(`gallery.${id}.result`),
+            t(`gallery.${id}.text`),
+          ].some((value) => value.toLowerCase().includes(keyword)),
         );
   function update(field: string, value: string) {
     const next = new URLSearchParams(params);
@@ -155,7 +168,7 @@ function Gallery({
         if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.button !== 0)
           return;
         const link = event.target instanceof Element && event.target.closest("a");
-        if (link) remember(link.href);
+        if (link) remember(link);
       }}
     >
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -172,7 +185,7 @@ function Gallery({
           />
         </label>
       </div>
-      {tab === "all" && !query && <Featured />}
+      {tab === "all" && !keyword && featured}
       <div className="my-6 flex flex-wrap gap-1">
         {(["all", "example", "skill"] as const).map((key) => (
           <Button
@@ -255,9 +268,9 @@ function Card({
   );
 }
 
-function Featured() {
+function Featured({ index, onChange }: { index: number; onChange: (index: number) => void }) {
   const { t } = useTranslation("home");
-  const [index, setIndex] = useState(0);
+  const { locale } = useLocale();
   const id = examples[index]!;
   return (
     <div className="bg-muted/50 grid items-center overflow-hidden rounded-2xl lg:grid-cols-[2fr_3fr]">
@@ -268,6 +281,7 @@ function Featured() {
         <p className="text-muted-foreground">{t(`gallery.${id}.result`)}</p>
         <Link
           className={buttonVariants({ className: "rounded-full" })}
+          data-featured
           to={"/skills/example/" + id}
         >
           {t("gallery.detail")}
@@ -279,19 +293,22 @@ function Featured() {
             size="icon-sm"
             className="rounded-full"
             aria-label={t("gallery.prev")}
-            onClick={() => setIndex((index + examples.length - 1) % examples.length)}
+            onClick={() => onChange((index + examples.length - 1) % examples.length)}
           >
             <ChevronLeft />
           </Button>
           <span aria-live="polite" className="text-muted-foreground text-xs tabular-nums">
-            {index + 1} / {examples.length}
+            {t("gallery.position", {
+              current: formatNumber(index + 1, locale),
+              total: formatNumber(examples.length, locale),
+            })}
           </span>
           <Button
             variant="outline"
             size="icon-sm"
             className="rounded-full"
             aria-label={t("gallery.next")}
-            onClick={() => setIndex((index + 1) % examples.length)}
+            onClick={() => onChange((index + 1) % examples.length)}
           >
             <ChevronRight />
           </Button>

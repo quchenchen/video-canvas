@@ -12,16 +12,20 @@ export type Example = (typeof examples)[number];
 const cells = { bottle: 2, station: 0, dunes: 8 };
 
 export function Cover({ id }: { id: Example }) {
+  const { t } = useTranslation("home");
+  const alt = t(`gallery.${id}.alt`);
   const [failed, setFailed] = useState(false);
   const cell = id === "casting" ? null : cells[id];
   return (
     <div className="bg-muted text-muted-foreground relative grid aspect-video w-full place-items-center overflow-hidden rounded-2xl">
       {failed ? (
-        <ImageIcon aria-hidden />
+        <span role="img" aria-label={alt}>
+          <ImageIcon aria-hidden />
+        </span>
       ) : (
         <img
           src={cell === null ? "/skills/hero.webp" : "/skills/atlas1.webp"}
-          alt=""
+          alt={alt}
           onError={() => setFailed(true)}
           className="absolute size-full max-w-none object-cover"
           style={
