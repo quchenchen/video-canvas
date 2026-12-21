@@ -119,6 +119,9 @@ export async function installDom(): Promise<DomEnv> {
     Object.defineProperty(win.HTMLElement.prototype, key, { configurable: true, get: () => value });
   }
   (win.HTMLElement.prototype as { scrollIntoView?: () => void }).scrollIntoView = () => {};
+  /** jsdom 没有选区布局，ProseMirror 在滚动到光标时仍会读取 Range 的矩形。 */
+  win.Range.prototype.getClientRects ??= () => Object.assign([], { item: () => null });
+  win.Range.prototype.getBoundingClientRect ??= () => new win.DOMRect();
   g.IS_REACT_ACT_ENVIRONMENT = true;
   const React = await import("react");
   // Base UI 在模块加载时判断 typeof document，没有 DOM 就把 useIsoLayoutEffect 定成空函数。
@@ -129,8 +132,18 @@ export async function installDom(): Promise<DomEnv> {
   }));
   const { act } = React;
   const { createRoot } = await import("react-dom/client");
+  const roots = new Set<Root>();
 
   const restore = () => {
+    /** 容器被移除时 React 不会自动卸载，先清理遗漏的组件订阅。 */
+    if (roots.size > 0) {
+      act(() => {
+        for (const root of roots) root.unmount();
+      });
+      roots.clear();
+    }
+    /** 清掉旧文档的事件监听和窗口定时器，避免异步 selectionchange 等事件进入下一个测试。 */
+    win.close();
     for (const [key, desc] of Object.entries(saved)) {
       if (desc) Object.defineProperty(g, key, desc);
       else delete g[key];
@@ -149,11 +162,16 @@ export async function installDom(): Promise<DomEnv> {
       let root: Root;
       await act(async () => {
         root = createRoot(container);
+        roots.add(root);
         root.render(element);
       });
       return {
         container,
-        unmount: () => act(async () => root.unmount()),
+        unmount: () =>
+          act(async () => {
+            root.unmount();
+            roots.delete(root);
+          }),
       };
     },
     click: (el) =>

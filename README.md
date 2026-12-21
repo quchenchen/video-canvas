@@ -234,6 +234,15 @@ If Kule helps you, you can buy the author a coffee by scanning the WeChat code b
 
 <a href="docs/assets/screenshots/%E6%94%B6%E6%AC%BE%E7%A0%81.jpg"><img src="docs/assets/screenshots/%E6%94%B6%E6%AC%BE%E7%A0%81.jpg" alt="WeChat payment QR code" width="240" /></a>
 
+## Star History
+
+<a href="https://www.star-history.com/?repos=zaylora%2Fvideo-canvas&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=zaylora/video-canvas&amp;type=date&amp;legend=top-left&amp;theme=dark" />
+    <img src="https://api.star-history.com/chart?repos=zaylora/video-canvas&amp;type=date&amp;legend=top-left" alt="Kule GitHub star history" />
+  </picture>
+</a>
+
 ## License
 
 [MIT](LICENSE)
