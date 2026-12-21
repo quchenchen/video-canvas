@@ -408,3 +408,15 @@ test("skill check：协作编辑权限不代表生成授权，回填和成片分
   assert.equal(data.canvas.compose, true);
   assert.match(result.stdout, /临时任务/);
 });
+
+test("skill check：英文环境下缺少参数仅返回英文说明，保留用法错误退出码", async (context) => {
+  const root = tempConfig();
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = { XDG_CONFIG_HOME: root, VC_LOCALE: "en-US" };
+  for (const args of [["skill", "check", "--model"], ["skill"]]) {
+    const result = await runCli([...args, "--json"], env);
+    assert.equal(result.code, 2);
+    assert.match(result.stdout, /skill check/);
+    assert.doesNotMatch(result.stdout, /\p{Script=Han}/u);
+  }
+});
