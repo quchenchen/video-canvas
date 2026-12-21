@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"video-canvas/internal/pkg/i18n"
 	"video-canvas/internal/provider"
 	. "video-canvas/internal/service/agent"
 )
@@ -279,4 +280,44 @@ func TestAgentBridge_SkillCapabilityScanning(t *testing.T) {
 			t.Errorf("应提示依赖的 web_fetch 不可用:\n%s", res.Content)
 		}
 	})
+}
+
+// 英文技能的否定步骤不要求调用工具，句号或转折后的另一个工具仍要检查。
+func TestAgentBridge_SkillCapabilityEnglishInstructions(t *testing.T) {
+	const body = "Do not call `canvas_compose`. Use canvas_arrange. NEVER USE generate_media; " +
+		"don’t invoke web_fetch, but use web_search. 请保留我的标题。"
+	ctx := context.Background()
+	se := newSkillEnv(t)
+	mustConfirm(t, se, 1, standardPkg(t, "mixed-language", body))
+	if _, err := se.svc.SetEnabled(ctx, 1, "mixed-language", true); err != nil {
+		t.Fatal(err)
+	}
+	b := newBridgeEnvWith(t, se.svc, nil)
+	for _, locale := range []string{i18n.ZhCN, i18n.EnUS} {
+		t.Run(locale, func(t *testing.T) {
+			tok, _ := b.token(t, "script")
+			res, err := b.br.ExecutePlatformTool(i18n.WithLocale(ctx, locale), b.rcs[tok], "read-mixed", "skill_read", []byte(`{"name":"mixed-language"}`))
+			if err != nil || res.IsError {
+				t.Fatalf("读取技能失败：%+v, %v", res, err)
+			}
+			original, note, ok := strings.Cut(res.Content, "<运行时能力提示>")
+			if !ok || !strings.Contains(original, body) {
+				t.Fatalf("缺少原始正文或能力提示：%s", res.Content)
+			}
+			for _, excluded := range []string{"canvas_compose", "generate_media", "web_fetch"} {
+				if strings.Contains(note, excluded) {
+					t.Errorf("否定句里的 %s 被误报为依赖：%s", excluded, note)
+				}
+			}
+			want := []string{"工具 canvas_arrange 当前不可用：当前任务模式「剧本创编」", "工具 web_search 当前不可用：当前站点未启用联网能力"}
+			if locale == i18n.EnUS {
+				want = []string{"Tool canvas_arrange is unavailable", "script mode", "Tool web_search is unavailable", "Web access is disabled"}
+			}
+			for _, part := range want {
+				if !strings.Contains(note, part) {
+					t.Errorf("缺少 %q：%s", part, note)
+				}
+			}
+		})
+	}
 }
