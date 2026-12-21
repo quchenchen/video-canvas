@@ -229,18 +229,12 @@ Thanks to everyone who has contributed to Kule:
 
 - [LINUX DO](https://linux.do) — a new kind of ideal community
 
-## Contact the upstream project
+## Contact CozeAI
 
-<table>
-  <tr>
-    <th>Contact the author</th>
-    <th>WeChat group</th>
-  </tr>
-  <tr>
-    <td><img src="docs/assets/community/wechat-author.jpg" alt="Kule author WeChat QR code" width="240" /></td>
-    <td><img src="docs/assets/community/wechat-group.jpg" alt="Kule WeChat group QR code" width="240" /></td>
-  </tr>
-</table>
+- **WeChat Official Account** — Search for **CozeAI** under Official Accounts.
+- **Personal WeChat** — Add `cozeai` by WeChat ID or scan the QR code below.
+
+<a href="docs/assets/community/cozeai-wechat.jpg"><img src="docs/assets/community/cozeai-wechat.jpg" alt="Add CozeAI as a friend on WeChat" width="240" /></a>
 
 ## Buy the upstream author a coffee
 
