@@ -177,3 +177,12 @@ test("输入是检查报告时拒绝生成，不把报告摘要当作时间证�
 test("两镜五段对白逐行匹配预期字幕", async () => {
   expect(await convert(read("joint.txt"))).toBe(read("joint.srt"));
 });
+
+test("跨镜重复台词各自保留，换稿再转换不会沿用上一次的时码和序号", async () => {
+  const cue = "[0-0.5] 甲：等等";
+  const single = "镜头 1｜1.25秒\n" + cue;
+  const repeated = single + "\n镜头 2｜0.5秒\n" + cue;
+  const expected = "1\n00:00:00,000 --> 00:00:00,500\n等等\n";
+  expect(await convert(repeated)).toBe(expected + "\n2\n00:00:01,250 --> 00:00:01,750\n等等\n");
+  expect(await convert(single)).toBe(expected);
+});
