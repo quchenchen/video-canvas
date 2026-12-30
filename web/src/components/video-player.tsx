@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { DURATION, EASE_OUT, TAP } from "@/lib/motion";
+import { reportMediaAspect } from "@/hooks/use-media-aspect";
 import { useCorsFallback } from "@/hooks/use-cors-fallback";
 import { createVideoSlotPool, formatMediaDuration } from "@/utils/canvas/media-lod";
 import {
@@ -215,6 +216,16 @@ function FacadeVideo({ src, phase, onFrame, onError, onRevoke, onVideo }: Facade
         ref={videoRef}
         playsInline
         preload="auto"
+        onLoadedMetadata={({ currentTarget }) => {
+          if (isPresent)
+            reportMediaAspect(
+              src,
+              "video",
+              currentTarget.videoWidth,
+              currentTarget.videoHeight,
+              true,
+            );
+        }}
         onLoadedData={onFrame}
         onError={onLoadError}
         className="size-full object-contain"

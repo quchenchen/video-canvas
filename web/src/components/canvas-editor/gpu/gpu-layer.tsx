@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { useStoreApi } from "@xyflow/react";
 import { Application, Container, Graphics, GraphicsPath, Text, WebGLRenderer } from "pixi.js";
+import { PreviewBridgeContext, type PreviewBridge } from "@/components/canvas/preview-bridge";
 import type { CanvasEdge, FlowNode } from "@/types";
 import { isEdgeHighlighted } from "@/utils/canvas/edge-sweep";
 import {
@@ -195,7 +196,12 @@ function geometry(scene: OverviewScene, paint: ThemePaint, paints: ReturnType<ty
 }
 
 /** 一个场景更新器负责图元和封面资源，GPU 上下文在图谱变化时可以复用。 */
-function createScenePainter(app: Application, host: HTMLElement, scheduleDraw: () => void) {
+function createScenePainter(
+  app: Application,
+  host: HTMLElement,
+  scheduleDraw: () => void,
+  bridge: PreviewBridge | null,
+) {
   let current: Container | undefined;
   let sceneDrawn: OverviewScene | undefined;
   let paintWindow: OverviewRect | undefined;
@@ -211,7 +217,7 @@ function createScenePainter(app: Application, host: HTMLElement, scheduleDraw: (
   let dropGlow: ReturnType<ThemePaint>;
   let paints: ReturnType<typeof edgePaints>;
   let ring = 0;
-  const covers = createOverviewCovers(scheduleDraw);
+  const covers = createOverviewCovers(scheduleDraw, bridge);
   let still: ReturnType<typeof geometry>;
   let moving: ReturnType<typeof geometry> | undefined;
   let stillScene: OverviewScene;
@@ -219,8 +225,6 @@ function createScenePainter(app: Application, host: HTMLElement, scheduleDraw: (
   let viewportSignature = "";
   let lastContentRefresh = -Infinity;
   let refreshTimer: number | undefined;
-  let firstVisibleDraw = true;
-  let contentTimer: number | undefined;
   const { paint, length, refresh } = createThemeReader(host);
   const fontFamily = getComputedStyle(host).fontFamily;
 
@@ -299,6 +303,7 @@ function createScenePainter(app: Application, host: HTMLElement, scheduleDraw: (
   ) {
     const signature = `${x},${y},${zoom},${width},${height}`;
     if (signature === viewportSignature) return;
+    covers.motion();
     const now = performance.now();
     const wait = CONTENT_REFRESH_MS - (now - lastContentRefresh);
     if (wait > 0) {
@@ -313,14 +318,7 @@ function createScenePainter(app: Application, host: HTMLElement, scheduleDraw: (
     viewportSignature = signature;
     lastContentRefresh = now;
     const viewport = { x: -x / zoom, y: -y / zoom, width: width / zoom, height: height / zoom };
-    /** 提前加载视口边缘外一小段，轻微平移时封面能连续显示。 */
-    const padded = {
-      x: viewport.x - viewport.width * 0.1,
-      y: viewport.y - viewport.height * 0.1,
-      width: viewport.width * 1.2,
-      height: viewport.height * 1.2,
-    };
-    covers.show(padded, movingIds);
+    covers.show(viewport, movingIds);
     showLabels(stillScene, still.labels, viewport, zoom);
     if (movingScene && moving) showLabels(movingScene, moving.labels, viewport, zoom);
   }
@@ -331,7 +329,6 @@ function createScenePainter(app: Application, host: HTMLElement, scheduleDraw: (
     width: number,
     height: number,
     transform: readonly [number, number, number],
-    visible: boolean,
   ) {
     const ids = gesture?.type === "move" ? gesture.ids : undefined;
     const [x, y, zoom] = transform;
@@ -343,15 +340,8 @@ function createScenePainter(app: Application, host: HTMLElement, scheduleDraw: (
     const rebuildScene = sceneDrawn !== scene || movingIds !== ids || bounds !== paintWindow;
     paintWindow = bounds;
     if (rebuildScene) rebuild(scene, gesture?.type === "move" ? gesture : undefined, bounds);
-    if (visible) {
-      /** 首帧先画结构，封面和文字纹理交给下一帧。 */
-      if (firstVisibleDraw) {
-        firstVisibleDraw = false;
-        contentTimer = window.setTimeout(scheduleDraw, 0);
-      } else {
-        refreshContent(width, height, transform);
-      }
-    }
+    /** 在近景卸载前借用已经解码的素材；纯预热帧不进入这里。 */
+    refreshContent(width, height, transform);
     if (!rebuildScene && gesture === lastGesture) return;
     lastGesture = gesture;
     dropHighlight?.clear();
@@ -391,6 +381,13 @@ function createScenePainter(app: Application, host: HTMLElement, scheduleDraw: (
 
   return {
     draw,
+    pause() {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = undefined;
+      viewportSignature = "";
+      lastContentRefresh = -Infinity;
+      covers.pause();
+    },
     refreshTheme: () => {
       refresh();
       sceneDrawn = undefined;
@@ -398,7 +395,6 @@ function createScenePainter(app: Application, host: HTMLElement, scheduleDraw: (
     },
     destroy: () => {
       window.clearTimeout(refreshTimer);
-      window.clearTimeout(contentTimer);
       current?.destroy({ children: true });
       covers.destroy();
     },
@@ -438,10 +434,11 @@ export default function GpuLayer({
   requested?: boolean;
   gestures?: OverviewGestureStore;
 }) {
+  const bridge = useContext(PreviewBridgeContext);
   const host = useRef<HTMLDivElement>(null);
   const sceneRef = useRef(scene);
   const requestDraw = useRef(noop);
-  const activeRef = useRef(active);
+  const pauseCovers = useRef(noop);
   const drawRef = useRef(draw);
   const requestedRef = useRef(requested);
   const store = useStoreApi<FlowNode, CanvasEdge>();
@@ -450,9 +447,9 @@ export default function GpuLayer({
     requestDraw.current();
   }, [scene]);
   useEffect(() => {
-    activeRef.current = active;
     drawRef.current = draw;
     requestedRef.current = requested;
+    if (!draw || !requested || !active) pauseCovers.current();
     if (draw) requestDraw.current();
   }, [active, draw, requested]);
   useEffect(() => {
@@ -477,6 +474,7 @@ export default function GpuLayer({
       themeObserver?.disconnect();
       cancelAnimationFrame(frame);
       requestDraw.current = noop;
+      pauseCovers.current = noop;
       if (!app.renderer) return;
       app.canvas.removeEventListener("webglcontextlost", contextLost);
       painter?.destroy();
@@ -525,14 +523,7 @@ export default function GpuLayer({
             }
             app.stage.position.set(transform[0], transform[1]);
             app.stage.scale.set(transform[2]);
-            painter?.draw(
-              sceneRef.current,
-              gestures?.getState() ?? null,
-              width,
-              height,
-              transform,
-              activeRef.current,
-            );
+            painter?.draw(sceneRef.current, gestures?.getState() ?? null, width, height, transform);
             app.render();
             warmed = true;
             if (!ready) {
@@ -548,7 +539,8 @@ export default function GpuLayer({
             frame = requestAnimationFrame(paintFrame);
         };
         requestDraw.current = scheduleDraw;
-        painter = createScenePainter(app, element, scheduleDraw);
+        painter = createScenePainter(app, element, scheduleDraw, bridge);
+        pauseCovers.current = painter.pause;
         themeObserver = new MutationObserver(() => painter?.refreshTheme());
         themeObserver.observe(document.documentElement, {
           attributes: true,
@@ -572,7 +564,7 @@ export default function GpuLayer({
       stopped = true;
       if (initialized) destroy();
     };
-  }, [gestures, onError, onReady, store]);
+  }, [bridge, gestures, onError, onReady, store]);
 
   return (
     <div

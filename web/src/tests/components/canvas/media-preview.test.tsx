@@ -1,7 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { MediaPreview } from "@/components/canvas/media-preview";
+import { MediaPreview, VideoPoster } from "@/components/canvas/media-preview";
+import { installStaticMotionDom } from "@/tests/helpers/dom";
+import { posterRetryDelay } from "@/utils/canvas/media-lod";
 
 const SRC = "/files/abc/a.png";
 
@@ -37,4 +40,197 @@ describe("MediaPreview 的 full 模式（不依赖画布缩放）", () => {
     expect(imgCount(out, "cdn.example.com")).toBe(1);
     expect(imgCount(out, "v=thumb")).toBe(0);
   });
+});
+
+const scoped = "/api/v1/canvas-media/room/asset?variants=1";
+
+function captureRetryTimers() {
+  const pending: Array<() => void> = [];
+  const timer = spyOn(window, "setTimeout").mockImplementation(((
+    callback: () => void,
+    delay: number,
+  ) => {
+    if (delay >= 2000) pending.push(callback);
+    return pending.length;
+  }) as never);
+  return { pending, restore: () => timer.mockRestore() };
+}
+
+test("受限缩略图与视频封面在补图后直接展示响应，不额外探测或回退原件", async () => {
+  const dom = await installStaticMotionDom();
+  const timers = captureRetryTimers();
+  const fetchImage = spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 502 }))
+    .mockResolvedValueOnce(new Response(null, { status: 502 }))
+    .mockImplementation(
+      async () => new Response("preview", { headers: { "Content-Type": "image/jpeg" } }),
+    );
+  const revoke = spyOn(URL, "revokeObjectURL");
+  let released = 0;
+  const view = await dom.mount(
+    <>
+      <MediaPreview src={scoped} mode="thumb" />
+      <VideoPoster src={scoped.replace("asset", "video")} />
+    </>,
+  );
+  try {
+    await dom.flush();
+    expect(fetchImage).toHaveBeenCalledTimes(2);
+    expect(timers.pending).toHaveLength(2);
+    expect(view.container.querySelectorAll("img[src]")).toHaveLength(0);
+    await dom.act(async () => {
+      for (const retry of timers.pending.splice(0)) retry();
+    });
+    await dom.flush();
+    const urls = [scoped + "&v=thumb", scoped.replace("asset", "video") + "&v=poster"];
+    expect(fetchImage.mock.calls.map(([url]) => url)).toEqual([...urls, ...urls]);
+    for (const [, options] of fetchImage.mock.calls) {
+      expect(options?.redirect).toBe("error");
+      expect(options?.cache).toBe("no-store");
+    }
+    const images = view.container.querySelectorAll("img");
+    expect(images).toHaveLength(2);
+    for (const image of images) {
+      expect(image.src.startsWith("blob:")).toBe(true);
+      await dom.act(() => {
+        image.dispatchEvent(new Event("load"));
+      });
+    }
+    expect(timers.pending).toHaveLength(0);
+    expect(view.container.querySelector('[role="img"]')).toBeNull();
+  } finally {
+    await view.unmount();
+    fetchImage.mockRestore();
+    timers.restore();
+    dom.restore();
+    released = revoke.mock.calls.length;
+    revoke.mockRestore();
+  }
+  expect(released).toBe(2);
+}, 30000);
+
+test("受限预览拒绝无权、缺失和非图片响应，旧图片地址保留原来入口", async () => {
+  const dom = await installStaticMotionDom();
+  const timers = captureRetryTimers();
+  const fetchImage = spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(new Response("not an image"));
+  const old = "/api/v1/canvas-media/room/old";
+  const view = await dom.mount(
+    <>
+      {[1, 2, 3, 4].map((i) => (
+        <MediaPreview key={i} src={scoped + "&id=" + i} mode="thumb" />
+      ))}
+      <MediaPreview src={old} mode="thumb" />
+      <VideoPoster src={old + "-video"} />
+    </>,
+  );
+  try {
+    await dom.flush();
+    expect(fetchImage).toHaveBeenCalledTimes(4);
+    expect(timers.pending).toHaveLength(0);
+    expect(view.container.querySelectorAll('[role="img"]')).toHaveLength(4);
+    expect(
+      [...view.container.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+    ).toEqual([old, old + "-video?v=poster"]);
+  } finally {
+    await view.unmount();
+    fetchImage.mockRestore();
+    timers.restore();
+    dom.restore();
+  }
+});
+
+test("持续未就绪时有限退避，离开画布后旧任务不得再请求", async () => {
+  const dom = await installStaticMotionDom();
+  const timers = captureRetryTimers();
+  const fetchImage = spyOn(globalThis, "fetch").mockImplementation(
+    async () => new Response(null, { status: 502 }),
+  );
+  const view = await dom.mount(<MediaPreview src={scoped} mode="thumb" />);
+  try {
+    await dom.flush();
+    let attempt = 0;
+    while (posterRetryDelay(attempt) !== null) {
+      expect(timers.pending).toHaveLength(1);
+      await dom.act(async () => timers.pending.shift()!());
+      attempt++;
+    }
+    expect(fetchImage).toHaveBeenCalledTimes(attempt + 1);
+    expect(timers.pending).toHaveLength(0);
+    expect(view.container.querySelector('[role="img"]')).not.toBeNull();
+    const next = await dom.mount(<MediaPreview src={scoped} mode="thumb" />);
+    await dom.flush();
+    await next.unmount();
+    expect(fetchImage.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true);
+    await dom.act(async () => timers.pending.shift()!());
+    expect(fetchImage).toHaveBeenCalledTimes(attempt + 2);
+  } finally {
+    await view.unmount();
+    fetchImage.mockRestore();
+    timers.restore();
+    dom.restore();
+  }
+});
+
+test("原图先到后的缩小过程在缩略图加载完前保留原图，不闪占位", async () => {
+  const dom = await installStaticMotionDom();
+  function Switching() {
+    const [small, setSmall] = useState(false);
+    return (
+      <>
+        <button onClick={() => setSmall(!small)}>toggle</button>
+        <MediaPreview src="/files/downgrade.png" mode={small ? "thumb" : "full"} />
+      </>
+    );
+  }
+  const { container, unmount } = await dom.mount(<Switching />);
+  try {
+    const [thumb, full] = container.querySelectorAll("img");
+    await dom.act(() => {
+      full.dispatchEvent(new Event("load"));
+    });
+    await dom.click(container.querySelector("button"));
+    expect(full.isConnected).toBe(true);
+    await dom.act(() => {
+      thumb.dispatchEvent(new Event("load"));
+    });
+    expect(full.isConnected).toBe(false);
+    expect(thumb.isConnected).toBe(true);
+    await dom.click(container.querySelector("button"));
+    expect(thumb.isConnected).toBe(true);
+  } finally {
+    await unmount();
+    dom.restore();
+  }
+});
+
+test("旧版受限封面失败不绕行，普通封面仍按退避间隔重试", async () => {
+  const dom = await installStaticMotionDom();
+  const { container, unmount } = await dom.mount(
+    <>
+      <VideoPoster src="/api/v1/canvas-media/room/clip" />
+      <VideoPoster src="/files/preview/retry.mp4" />
+    </>,
+  );
+  const timer = spyOn(globalThis, "setTimeout");
+  const retries = () =>
+    timer.mock.calls.filter(([, delay]) => delay === posterRetryDelay(0)).length;
+  try {
+    const [scoped, owner] = container.querySelectorAll("img");
+    await dom.act(() => {
+      scoped.dispatchEvent(new Event("error"));
+    });
+    expect(retries()).toBe(0);
+    await dom.act(() => {
+      owner.dispatchEvent(new Event("error"));
+    });
+    expect(retries()).toBe(1);
+  } finally {
+    timer.mockRestore();
+    await unmount();
+    dom.restore();
+  }
 });
