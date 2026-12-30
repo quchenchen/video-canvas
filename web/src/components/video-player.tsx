@@ -214,8 +214,6 @@ function FacadeVideo({ src, phase, onFrame, onError, onRevoke, onVideo }: Facade
     >
       <video
         ref={videoRef}
-        playsInline
-        preload="auto"
         onLoadedMetadata={({ currentTarget }) => {
           if (isPresent)
             reportMediaAspect(
@@ -226,6 +224,8 @@ function FacadeVideo({ src, phase, onFrame, onError, onRevoke, onVideo }: Facade
               true,
             );
         }}
+        playsInline
+        preload="auto"
         onLoadedData={onFrame}
         onError={onLoadError}
         className="size-full object-contain"
