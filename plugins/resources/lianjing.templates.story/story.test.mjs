@@ -25,3 +25,19 @@ test("分镜叙事模板保留原画布引用和提示词用途", () => {
     assert.ok(item.prompt.includes(phrase), id);
   });
 });
+
+test("宫格分镜与前后帧推演保留各自的输出画幅和时间方向", () => {
+  const { templates } = JSON.parse(
+    readFileSync(new URL("./manifest.json", import.meta.url), "utf8"),
+  );
+  const prompts = new Map(templates.map(({ id, prompt }) => [id, prompt]));
+  assert.match(prompts.get("storyboard_25_grid"), /twenty-five same-ratio frames.*5x5 grid/);
+  assert.match(prompts.get("story_pitch_four_grid"), /four same-ratio frames.*2x2 grid/);
+  for (const [id, direction] of [
+    ["image_projection_before_5s", "past"],
+    ["image_projection_after_3s", "future"],
+  ]) {
+    assert.ok(prompts.get(id).includes(direction + " keyframe"));
+    assert.match(prompts.get(id), /one single frame with no collage/);
+  }
+});
