@@ -186,3 +186,14 @@ test("跨镜重复台词各自保留，换稿再转换不会沿用上一次的�
   expect(await convert(repeated)).toBe(expected + "\n2\n00:00:01,250 --> 00:00:01,750\n等等\n");
   expect(await convert(single)).toBe(expected);
 });
+
+test("输入缺失或文本类型不正确时仍给出可操作的提示", () => {
+  const convertAction = plugin.actions[0];
+  for (const source of [
+    undefined,
+    null,
+    { kind: "script", text: 42 },
+    { kind: "script", text: [] },
+  ])
+    expect(() => convertAction.run({ source, values: {} })).toThrow("请选择含时码的独立文本");
+});

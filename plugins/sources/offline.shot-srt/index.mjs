@@ -144,7 +144,7 @@ export default {
       permissions: ["script.read", "script.create"],
       controls: [],
       run({ source }) {
-        if (source.kind !== "script" || !source.text?.trim())
+        if (source?.kind !== "script" || typeof source.text !== "string" || !source.text.trim())
           throw new Error("请选择含时码的独立文本");
         return { op: "script.create", text: convert(source.text) };
       },
