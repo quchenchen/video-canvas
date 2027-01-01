@@ -30,6 +30,7 @@ const manifest: PluginManifest = {
     },
   ],
 };
+const author = { name: "当前版本作者", url: "https://example.org/creator/" };
 const row: PluginInstallation = {
   pluginId: manifest.pluginId,
   active: manifest.version,
@@ -39,7 +40,13 @@ const row: PluginInstallation = {
     {
       version: "2.0.0",
       digest: "other",
-      manifest: { ...manifest, title: "旧版名称", version: "2.0.0", contributions: [] },
+      manifest: {
+        ...manifest,
+        title: "旧版名称",
+        author: { name: "其他版本作者" },
+        version: "2.0.0",
+        contributions: [],
+      },
     },
     { version: manifest.version, digest: "current", manifest },
   ],
@@ -102,6 +109,28 @@ test("预检与详情展示同一份节点、权限、版本和摘要", () => {
   const html = renderToStaticMarkup(<ManifestDetails manifest={manifest} digest="test-digest" />);
   for (const text of ["图片工具", "v1.0.0", "改名", "图片", "canvas.image.read", "test-digest"])
     expect(html).toContain(text);
+});
+
+test("安装页只对有效的自报作者提供外链，不改变未认证提示", () => {
+  for (const [url, valid] of [
+    [author.url, true],
+    ["http://example.org/", false],
+    ["https://user@example.org/", false],
+  ] as const) {
+    const html = renderToStaticMarkup(
+      <ManifestDetails
+        manifest={{ ...manifest, author: { ...author, url } }}
+        digest="test-digest"
+      />,
+    );
+    expect(html).toContain("发布者未认证");
+    expect(html).toContain(valid ? "作者（自报）" : "未署名");
+    expect(html.includes("href=")).toBe(valid);
+    if (valid) {
+      expect(html).toContain('target="_blank"');
+      expect(html).toContain('rel="noopener noreferrer"');
+    }
+  }
 });
 
 test("预检与详情按语言解释已知权限，多动作共享的标识与未映射权限均只显示一次", async () => {
@@ -176,7 +205,19 @@ test("画布应用属于插件中心，系统设置中的原有画布插件保�
   }
   const dom = await installStaticMotionDom();
   const originalRole = useAdminStore.getState().role;
-  const read = spyOn(service, "get").mockResolvedValue([row] as never);
+  const signed: PluginInstallation = {
+    ...row,
+    pluginId: "example.signed",
+    versions: row.versions.map((entry) => ({
+      ...entry,
+      manifest: {
+        ...entry.manifest,
+        pluginId: "example.signed",
+        ...(entry.version === row.active ? { author } : {}),
+      },
+    })),
+  };
+  const read = spyOn(service, "get").mockResolvedValue([signed, row] as never);
   useAdminStore.setState({ role: "super_admin" });
   try {
     const { default: PluginsPage } = await import("@/pages/admin/ai/plugins");
@@ -191,7 +232,18 @@ test("画布应用属于插件中心，系统设置中的原有画布插件保�
       expect(view.container.textContent).toContain("上传安装包");
       expect(read.mock.calls.map(([path]) => path)).toEqual(["/admin/product-plugins"]);
       expect(view.container.textContent).toContain("1 个动作");
-      await dom.click(view.container.querySelector("tbody button"));
+      const credits = view.container.querySelectorAll('tbody [data-slot="plugin-author"]');
+      expect(credits).toHaveLength(2);
+      expect(credits[0]?.textContent).toContain(author.name);
+      expect(credits[1]?.textContent).toContain("未署名");
+      expect(view.container.textContent).not.toContain("其他版本作者");
+      expect(view.container.querySelector('tbody [data-slot="plugin-author"] a')).toBeNull();
+      await dom.click(credits[0]);
+      expect(
+        document
+          .querySelector('[role="dialog"] [data-slot="plugin-author"] a')
+          ?.getAttribute("href"),
+      ).toBe(author.url);
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain("共 1 项权限");
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain("canvas.image.read");
     } finally {
@@ -231,7 +283,10 @@ test("安装前先核对和试加载，旧宿主不传分发方式，试加载�
       trial.mockClear();
       write.mockClear();
       preflight.mockResolvedValue({
-        package: { manifest, digest: "reviewed" },
+        package: {
+          manifest: behavior === "legacy" ? manifest : { ...manifest, author },
+          digest: "reviewed",
+        },
         expectedRevision: 0,
         addedPermissions: manifest.permissions,
         uploadId: "draft",
@@ -247,6 +302,14 @@ test("安装前先核对和试加载，旧宿主不传分发方式，试加载�
           input.dispatchEvent(new dom.win.Event("change", { bubbles: true }));
         });
         await dom.flush();
+        const credit = document.querySelector('[role="dialog"] [data-slot="plugin-author"]');
+        if (behavior === "legacy") {
+          expect(credit?.textContent).toContain("未署名");
+          expect(credit?.querySelector("a")).toBeNull();
+        } else {
+          expect(credit?.textContent).toContain(author.name);
+          expect(credit?.querySelector("a")?.getAttribute("href")).toBe(author.url);
+        }
         expect(trial).not.toHaveBeenCalled();
         expect(write).not.toHaveBeenCalled();
         const choice = document.querySelector('[role="checkbox"]');

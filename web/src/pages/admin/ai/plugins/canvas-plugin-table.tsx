@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 import { toast } from "sonner";
 import { listPluginInstallations, operatePlugin } from "@/api/product-plugins";
 import type { PluginInstallation } from "@/api/product-plugins/type";
+import { PluginAuthor } from "@/product-plugins/author";
 import { publishPluginChange } from "@/product-plugins/catalog";
 import { DataPanel, DataPanelBody, DataPanelPagination } from "@/components/admin-ui/data-panel";
 import {
@@ -218,6 +219,11 @@ function CanvasPluginTable({ uploadOpen, setUploadOpen }: PluginPanelProps) {
                         <div className="text-muted-foreground max-w-64 truncate font-mono text-xs">
                           {row.pluginId}
                         </div>
+                        <PluginAuthor
+                          author={current.manifest.author}
+                          compact
+                          className="max-w-64 whitespace-normal"
+                        />
                       </TableCell>
                       <TableCell className="px-3 py-3 max-md:hidden">
                         <div className="flex flex-wrap gap-1">

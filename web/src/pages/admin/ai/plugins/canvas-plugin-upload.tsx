@@ -9,6 +9,7 @@ import { Upload } from "lucide-react";
 import { toast } from "sonner";
 import { preflightPlugin, installPlugin } from "@/api/product-plugins";
 import type { PluginManifest, PluginPreflight } from "@/api/product-plugins/type";
+import { PluginAuthor } from "@/product-plugins/author";
 import { publishPluginChange } from "@/product-plugins/catalog";
 import { Tag } from "@/components/admin-ui/tag";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -170,6 +171,7 @@ export function ManifestDetails({
           {manifest.title} · v{manifest.version}
         </strong>
         <p className="text-muted-foreground break-all font-mono text-xs">{manifest.pluginId}</p>
+        <PluginAuthor author={manifest.author} />
         <p className="text-muted-foreground text-xs">{t("productPlugins.unverified")}</p>
       </div>
       <p>
