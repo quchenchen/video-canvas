@@ -18,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { PluginAuthor } from "@/product-plugins/author";
 import { permissionKey } from "@/product-plugins/market";
 import { panelMotion, panelTiming } from "./market-ui";
 
@@ -94,6 +95,7 @@ export function AppDialog({
                 v{manifest.version}
               </span>
             </DialogTitle>
+            <PluginAuthor author={manifest.author} className="flex" />
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <ShieldAlert className="size-3.5 shrink-0 text-status-warning" aria-hidden />
               {label("productPlugins.unverified")}

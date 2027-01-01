@@ -25,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { PluginAuthor } from "@/product-plugins/author";
 import { copyToClipboard } from "@/utils/admin/clipboard";
 import { AppDialog } from "./install-dialog";
 import {
@@ -163,6 +164,7 @@ export function MarketCard({
             ) : (
               <span className="tabular-nums">v{m.version}</span>
             )}
+            <PluginAuthor author={m.author} compact className="[&_bdi]:truncate" />
           </div>
         </div>
         {(!personal || item.added) && (

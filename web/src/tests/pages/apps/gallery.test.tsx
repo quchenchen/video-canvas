@@ -81,6 +81,7 @@ test("旧宿主只读画布贡献，支持未注明节点的图片、搜索动�
     ]);
     expect(root.textContent).toContain("颜色工具");
     expect(root.textContent).toContain("挑帧");
+    expect(root.textContent).toContain("未署名");
     expect(root.textContent).not.toContain("我的应用");
     await dom.click(button(root, "图片"));
     expect(root.textContent).not.toContain("挑帧");
@@ -88,6 +89,8 @@ test("旧宿主只读画布贡献，支持未注明节点的图片、搜索动�
     expect(root.textContent).toContain("颜色工具");
     await dom.click(button(root, "查看权限"));
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("读取当前图片");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("未署名");
+    expect(document.querySelector('[role="dialog"] a')).toBeNull();
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("unknown.permission");
     expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("确认安装");
     expect(write).not.toHaveBeenCalled();
@@ -95,6 +98,71 @@ test("旧宿主只读画布贡献，支持未注明节点的图片、搜索动�
     await close();
     read.mockRestore();
     write.mockRestore();
+  }
+});
+
+test("当前署名仅在权限弹窗提供主页链接，历史版本不沿用当前作者", async () => {
+  const author = { name: "示例团队", url: "https://author.example/" };
+  const listing = {
+    ...video,
+    manifest: { ...video.manifest, author },
+    personal: true,
+    added: false,
+  };
+  const read = spyOn(service, "get").mockImplementation(async (path) =>
+    path === "/apps"
+      ? ([listing] as never)
+      : ([{ version: "1.0.0", digest: "c".repeat(64), active: false }] as never),
+  );
+  const write = spyOn(service, "post").mockResolvedValue({} as never);
+  const { dom, root, close } = await render();
+  try {
+    const card = root.querySelector("article");
+    expect(card?.textContent).toContain(author.name);
+    expect(card?.textContent).toContain("作者（自报）");
+    expect(card?.querySelector('[data-slot="plugin-author"] a')).toBeNull();
+    await dom.click(root.querySelector("button[aria-label*=版本]"));
+    const history = document.querySelector('[role="dialog"]');
+    expect(history?.textContent).toContain("1.0.0");
+    expect(history?.textContent).not.toContain(author.name);
+    expect(history?.querySelector("a")).toBeNull();
+    await dom.click(button(document, "关闭"));
+    await dom.click(button(root, "安装"));
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain(author.name);
+    expect(dialog?.textContent).toContain("作者（自报）");
+    expect(dialog?.querySelector("a")?.getAttribute("href")).toBe(author.url);
+    expect(dialog?.querySelector("a")?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(dialog?.querySelector("a")?.getAttribute("target")).toBe("_blank");
+    expect(read.mock.calls.map(([path]) => path)).toEqual(["/apps", "/apps/sample.video/versions"]);
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    await close();
+    read.mockRestore();
+    write.mockRestore();
+  }
+});
+
+test("异常作者主页不生成外链，不从目录发布方补署名", async () => {
+  const listing = {
+    ...image,
+    author: "目录发布方",
+    manifest: { ...image.manifest, author: { name: "异常声明", url: "https://user@example.org/" } },
+  };
+  const read = spyOn(service, "get").mockResolvedValue([listing] as never);
+  const { dom, root, close } = await render();
+  try {
+    expect(root.textContent).toContain("未署名");
+    expect(root.textContent).not.toContain(listing.author);
+    await dom.click(button(root, "查看权限"));
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain("未署名");
+    expect(dialog?.textContent).toContain("发布者未认证");
+    expect(dialog?.textContent).not.toContain("异常声明");
+    expect(dialog?.querySelector("a")).toBeNull();
+  } finally {
+    await close();
+    read.mockRestore();
   }
 });
 
