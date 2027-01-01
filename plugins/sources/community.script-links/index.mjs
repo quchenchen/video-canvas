@@ -49,7 +49,8 @@ function run(input) {
 export default {
   pluginId: "community.script-links",
   title: "原稿与角色场景",
-  version: "1.0.2-preview.1",
+  version: "1.0.3-preview.1",
+  author: { name: "quchenchen", url: "https://github.com/quchenchen/" },
   hostRange: "=0.8.5",
   icon: "book",
   surface: "drama.inspect",
