@@ -47,7 +47,8 @@ function run(input) {
 export default {
   pluginId: "community.reference-check",
   title: "资产引用检查",
-  version: "1.0.2-preview.1",
+  version: "1.0.3-preview.1",
+  author: { name: "quchenchen", url: "https://github.com/quchenchen/" },
   hostRange: "=0.8.5",
   icon: "scan",
   surface: "drama.inspect",

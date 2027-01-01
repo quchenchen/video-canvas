@@ -5,10 +5,14 @@ import plugin from "./index.mjs";
 const [action] = plugin.actions;
 const { run, ...declaration } = action;
 
+test("署名与候选版本匹配，主页保留末尾斜杠", () => {
+  assert.deepEqual(plugin.author, { name: "quchenchen", url: "https://github.com/quchenchen/" });
+  assert.equal(plugin.version, "1.0.3-preview.1");
+});
+
 test("仅声明查引用的工作室入口与权限", () => {
   assert.equal(plugin.pluginId, "community.reference-check");
   assert.equal(plugin.hostRange, "=0.8.5");
-  assert.equal(plugin.version, "1.0.2-preview.1");
   assert.equal(plugin.surface, "drama.inspect");
   assert.equal(plugin.actions.length, 1);
   assert.deepEqual(declaration, {
