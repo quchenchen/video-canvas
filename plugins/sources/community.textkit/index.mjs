@@ -76,7 +76,8 @@ export default {
   pluginId: "community.textkit",
   icon: "template",
   title: "创作文本模板",
-  version: "1.1.0",
+  version: "1.1.1",
+  author: { name: "quchenchen", url: "https://github.com/quchenchen/" },
   hostRange: "=0.8.5",
   actions: [
     {
