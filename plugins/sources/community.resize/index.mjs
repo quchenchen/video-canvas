@@ -6,7 +6,8 @@ export default {
   pluginId: "community.resize",
   icon: "scale",
   title: "本地图片放大",
-  version: "1.0.3-preview.1",
+  version: "1.0.4-preview.1",
+  author: { name: "quchenchen", url: "https://github.com/quchenchen/" },
   hostRange: "=0.8.5",
   actions: [
     {
