@@ -2,7 +2,8 @@ export default {
   pluginId: "community.caption-check",
   icon: "scan",
   title: "字幕质检",
-  version: "1.0.0",
+  version: "1.0.1",
+  author: { name: "quchenchen", url: "https://github.com/quchenchen/" },
   hostRange: "=0.8.5",
   actions: [
     {
