@@ -133,7 +133,8 @@ export default {
   pluginId: "offline.shot-srt",
   icon: "film",
   title: "镜头转字幕",
-  version: "0.0.1",
+  version: "0.0.2",
+  author: { name: "quchenchen", url: "https://github.com/quchenchen/" },
   hostRange: "=0.8.5",
   actions: [
     {
