@@ -79,7 +79,7 @@ function isPreview(source: string) {
 type Download = {
   /** 本次请求的身份与取消信号。 */
   controller: AbortController;
-  /** 原件独立限额，移出屏幕即撤销。 */
+  /** 原件不能预取。旧版协作图仍走协作媒体限额。 */
   original: boolean;
 };
 
@@ -145,7 +145,7 @@ export function createCoverQueue<T>(
     let prefetching = false;
     for (const [source, task] of pending) {
       if (isScopedMedia(source)) scoped++;
-      if (task.original) large = true;
+      else if (task.original) large = true;
       if (waiting.get(source)?.priority === PREFETCH) prefetching = true;
     }
     const now = Date.now();
@@ -162,12 +162,15 @@ export function createCoverQueue<T>(
       if (failure && failure.count > retryDelays.length) failures.delete(source);
       const url = (fallback.has(source) && demand.fallback) || source;
       const original = url !== source || !isPreview(source);
-      if (original && (large || prefetch)) continue;
+      if (original && prefetch) continue;
+      /** 旧版协作地址没有缩略图参数，和受限缩略图共用四路，不占单路原图兜底。 */
       if (isScopedMedia(source)) {
         if (scoped >= MAX_SCOPED) continue;
         scoped++;
+      } else if (original) {
+        if (large) continue;
+        large = true;
       }
-      if (original) large = true;
       start(source, url, original);
     }
     if (Number.isFinite(wake)) retryTimer = setTimeout(pump, Math.max(0, wake - Date.now()));

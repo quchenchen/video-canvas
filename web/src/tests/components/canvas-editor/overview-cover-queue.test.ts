@@ -52,6 +52,44 @@ test("可见预览占六路，受限媒体最多四路，纯原图只用一路",
   }
 });
 
+test("旧版协作图保留原地址并发四路，慢图不阻塞补位，屏外原件不预取", async () => {
+  const { show, queue, calls } = harness();
+  const urls = Array.from({ length: 8 }, (_, n) => "/api/v1/canvas-media/scene/" + n);
+  show(
+    ...urls.map((url) => card(url, 45, url)),
+    card("outside", 102, "/api/v1/canvas-media/scene/out"),
+  );
+  expect(calls.map((call) => call.source)).toEqual(urls.slice(0, 4));
+  queue.idle();
+  for (let i = 1; i < urls.length; i++) {
+    calls[i].finish("ready");
+    await flush();
+    expect(calls).toHaveLength(Math.min(4 + i, urls.length));
+  }
+  calls[0].finish("slow");
+  await flush();
+  expect(calls.map((call) => call.source)).toEqual(urls);
+  queue.pause();
+});
+
+test("旧版协作图和新版缩略图共享四路限额，不占用所有者原图兜底名额", async () => {
+  const { show, queue, calls } = harness();
+  const owner = { ...card("owner"), previewFallback: "/files/owner" };
+  const legacy = card("legacy", 45, "/api/v1/canvas-media/c/legacy");
+  const thumbs = Array.from({ length: 4 }, (_, n) =>
+    card(String(n), 45, "/api/v1/canvas-media/c/" + n + "?variants=1&v=thumb"),
+  );
+  show(owner, legacy, ...thumbs);
+  expect(calls).toHaveLength(5);
+  calls[0].fail();
+  await flush();
+  expect(calls[5]?.source).toBe(owner.previewFallback);
+  calls[1].finish("ready");
+  await flush();
+  expect(calls[6]?.source).toBe(thumbs[3].preview!);
+  queue.pause();
+});
+
 test("停稳且屏内已完成才单路预取，移动中不启动下一张，屏外永不回退原图", async () => {
   const { show, queue, calls } = harness();
   show(
