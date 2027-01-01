@@ -6,6 +6,12 @@ const actions = Object.fromEntries(plugin.actions.map((action) => [action.action
 const invoke = (key, kind, values = {}, extra = {}) =>
   actions[key].run({ source: { kind, label: "镜头一", ...extra }, values });
 
+test("署名与候选版本匹配，主页保留末尾斜杠", () => {
+  assert.deepEqual(plugin.author, { name: "quchenchen", url: "https://github.com/quchenchen/" });
+  assert.equal(plugin.version, "1.0.3-preview.1");
+  assert.equal(plugin.hostRange, "=0.8.5");
+});
+
 test("组合应用分开声明权限，仅整理空行读取正文", () => {
   assert.equal(plugin.pluginId, "example.studio");
   assert.deepEqual(
