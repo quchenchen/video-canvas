@@ -4,7 +4,8 @@ export default {
   pluginId: "lj.imageprompt",
   icon: "wand",
   title: "图片提词",
-  version: "1.0.3-preview.1",
+  version: "1.0.4-preview.1",
+  author: { name: "quchenchen", url: "https://github.com/quchenchen/" },
   hostRange: "=0.8.5",
   actions: [
     {

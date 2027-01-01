@@ -6,6 +6,12 @@ const [extract] = plugin.actions;
 const run = (values, kind = "image") =>
   extract.run({ source: { kind, src: "private", assetId: "private" }, values });
 
+test("署名与候选版本匹配，主页保留末尾斜杠", () => {
+  assert.deepEqual(plugin.author, { name: "quchenchen", url: "https://github.com/quchenchen/" });
+  assert.equal(plugin.version, "1.0.4-preview.1");
+  assert.equal(plugin.hostRange, "=0.8.5");
+});
+
 test("仅声明图片提词草稿，默认目标为构图", () => {
   assert.equal(plugin.pluginId, "lj.imageprompt");
   assert.equal(plugin.actions.length, 1);
