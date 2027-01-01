@@ -5,6 +5,12 @@ import plugin from "./index.mjs";
 const [crop] = plugin.actions;
 const run = (values, kind = "image") => crop.run({ source: { kind, assetId: "private" }, values });
 
+test("署名与候选版本匹配，主页保留末尾斜杠", () => {
+  assert.deepEqual(plugin.author, { name: "quchenchen", url: "https://github.com/quchenchen/" });
+  assert.equal(plugin.version, "1.0.4-preview.1");
+  assert.equal(plugin.hostRange, "=0.8.5");
+});
+
 test("只通过图片工具栏请求裁剪", () => {
   assert.equal(plugin.pluginId, "lj.imagefit");
   assert.equal(plugin.actions.length, 1);
