@@ -140,7 +140,8 @@ export default {
   pluginId: "offline.cue-check",
   icon: "scan",
   title: "镜头对白检查",
-  version: "0.0.2",
+  version: "0.0.3",
+  author: { name: "quchenchen", url: "https://github.com/quchenchen/" },
   hostRange: "=0.8.5",
   actions: [
     {

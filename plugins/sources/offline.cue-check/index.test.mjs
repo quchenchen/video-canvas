@@ -2,10 +2,17 @@ import { expect, test } from "bun:test";
 import plugin from "./index.mjs";
 import { readFileSync } from "node:fs";
 
+test("署名与候选版本匹配，主页保留末尾斜杠", () => {
+  expect(plugin.author).toStrictEqual({
+    name: "quchenchen",
+    url: "https://github.com/quchenchen/",
+  });
+  expect(plugin.version).toBe("0.0.3");
+});
+
 test("只声明独立文本读写，拒绝非文本和空白稿", () => {
   expect(plugin).toMatchObject({
     pluginId: "offline.cue-check",
-    version: "0.0.2",
     hostRange: "=0.8.5",
   });
   expect(plugin.actions.map((a) => a.actionId)).toEqual(["check"]);
