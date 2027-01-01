@@ -35,7 +35,7 @@
     "difference": "Channel RMS spread",
     "muted": "Silent channel detected",
     "ranges": "Quiet ranges (first 50)",
-    "audioNote": "Counts samples with absolute amplitude ≥ 0.999 per channel. Quiet intervals start at the track origin and cover at least 0.5 s at or below −60 dBFS on all channels.",
+    "audioNote": "Counts samples with absolute amplitude ≥ 0.999 per channel. Silence means all channels stay at or below −60 dBFS for at least 0.5 s. Times are relative to the start of playback.",
     "videoNote": "Frame rate is estimated from up to 60 packets. An audio track can be silent."
   },
   "productPlugins": {

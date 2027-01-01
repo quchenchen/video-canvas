@@ -1,7 +1,14 @@
 import { expect, spyOn, test } from "bun:test";
-import { Input, InputAudioTrack, type InputVideoTrack } from "mediabunny";
+import {
+  AudioSample,
+  AudioSampleSink,
+  Input,
+  InputAudioTrack,
+  type InputVideoTrack,
+} from "mediabunny";
 import { PcmMeter } from "@/product-plugins/media-inspection/pcm";
 import { inspectMedia } from "@/product-plugins/media-inspection";
+import { reportRows } from "@/product-plugins/media-inspection/asset";
 
 /** 直接生成交织的 16 位 PCM，避免测试调用编码器、音频设备或网络。 */
 function wav(
@@ -96,7 +103,12 @@ test("超出解码上限仍保留音轨规格，不能把未分析的数据当�
 });
 
 /** 视频轨道用测试替身提供元数据，不需要外部样片或编码器。 */
-async function videoReport(missingRate = false) {
+async function videoReport({
+  missingRate = false,
+  first = 0.2,
+  end = 1.2,
+  blob = new Blob(["fixture"]),
+} = {}) {
   const track = {
     getCodec: async () => "avc",
     getDisplayWidth: async () => 1280,
@@ -108,10 +120,10 @@ async function videoReport(missingRate = false) {
   } as unknown as InputVideoTrack;
   const video = spyOn(Input.prototype, "getPrimaryVideoTrack").mockResolvedValue(track);
   const tracks = spyOn(Input.prototype, "getAudioTracks").mockResolvedValue([]);
-  const duration = spyOn(Input.prototype, "computeDuration").mockResolvedValue(1.2);
-  const start = spyOn(Input.prototype, "getFirstTimestamp").mockResolvedValue(0.2);
+  const duration = spyOn(Input.prototype, "computeDuration").mockResolvedValue(end);
+  const start = spyOn(Input.prototype, "getFirstTimestamp").mockResolvedValue(first);
   try {
-    return await inspectMedia(new Blob(["fixture"]), "video", new AbortController().signal);
+    return await inspectMedia(blob, "video", new AbortController().signal);
   } finally {
     start.mockRestore();
     duration.mockRestore();
@@ -133,6 +145,106 @@ test("从视频轨道读取画幅、编码、估计帧率和缺失音轨", async
   });
 });
 
+test("裁剪前的负时间戳和 AAC 预卷不计入视频时长", async () => {
+  const trimmed = await videoReport({ first: -1.223, end: 1.08 });
+  expect(trimmed.duration).toBe(1.08);
+  expect(reportRows(trimmed, (key) => key)).toContainEqual(["duration", "00:01.080"]);
+  expect((await videoReport({ first: -0.023, end: 3 })).duration).toBe(3);
+  expect((await videoReport({ first: -0.5, end: -0.1 })).duration).toBeNull();
+});
+
+/** 模拟实际 MP4 的电影头，音频末包可能比声明的播放终点长。 */
+function movieHeader(version: number, duration: number) {
+  const bytes = new Uint8Array(16 + 8 + 8 + (version ? 120 : 108));
+  const data = new DataView(bytes.buffer);
+  const box = (at: number, name: string, size: number) => {
+    data.setUint32(at, size);
+    bytes.set(new TextEncoder().encode(name), at + 4);
+  };
+  box(0, "ftyp", 16);
+  bytes.set(new TextEncoder().encode("isom"), 8);
+  box(16, "mdat", 8);
+  box(24, "moov", bytes.length - 24);
+  box(32, "mvhd", bytes.length - 32);
+  data.setUint8(40, version);
+  data.setUint32(version ? 60 : 52, 44100);
+  if (version) data.setBigUint64(64, BigInt(duration));
+  else data.setUint32(56, duration);
+  return new Blob([bytes], { type: "video/mp4" });
+}
+
+test("MP4 末包的 AAC 填充不延长电影头标明的播放区间，未知或偏长的声明不覆盖实测终点", async () => {
+  const inspect = async (blob: Blob) =>
+    (await videoReport({ first: -1024 / 44100, end: 3.018594, blob })).duration;
+  expect(await inspect(movieHeader(0, 132300))).toBe(3);
+  expect(await inspect(movieHeader(1, 132300))).toBe(3);
+  expect(await inspect(movieHeader(0, 0))).toBe(3.018594);
+  expect(await inspect(movieHeader(0, 44100))).toBe(3.018594);
+  expect(await inspect(movieHeader(0, 176400))).toBe(3.018594);
+  expect(await inspect(movieHeader(1, 132300).slice(0, 45))).toBe(3.018594);
+});
+
+function packet(timestamp: number, data: Float32Array) {
+  return new AudioSample({ format: "f32", numberOfChannels: 1, sampleRate: 8000, timestamp, data });
+}
+
+/** WAV 提供 1 秒的终点和真实解码配置，解码包模拟编辑列表造成的偏移。 */
+async function shiftedAudio(first: number, packets: AudioSample[]) {
+  const start = spyOn(InputAudioTrack.prototype, "getFirstTimestamp").mockResolvedValue(first);
+  const samples = spyOn(AudioSampleSink.prototype, "samples").mockImplementation(
+    async function* () {
+      yield* packets;
+    },
+  );
+  try {
+    const result = await audio(wav(8000, 1));
+    /** 跳过编码预卷再解码会丢失 AAC 首帧的声音。 */
+    if (first < 0) expect(samples.mock.calls[0]![0] ?? -Infinity).toBeLessThanOrEqual(first);
+    return result;
+  } finally {
+    samples.mockRestore();
+    start.mockRestore();
+  }
+}
+
+test("整包预卷、跨零包的负帧和尾部填充均不影响峰值、近削波及静音区间", async () => {
+  const result = await shiftedAudio(-0.5, [
+    packet(-0.5, new Float32Array(2000).fill(1)),
+    packet(-0.25, new Float32Array(4000).fill(1, 0, 2000)),
+    packet(0.25, new Float32Array(8000).fill(0.5, 2000, 6000).fill(1, 6000)),
+  ]);
+  expect(result.duration).toBe(1);
+  expect(result.pcmIssue).toBeNull();
+  expect(result.pcm?.peakDbfs).toBeCloseTo(-6.02, 2);
+  expect(result.pcm?.nearClipSamples).toBe(0);
+  expect(result.pcm?.silenceIntervals).toEqual([{ start: 0, end: 0.5 }]);
+  expect(reportRows(result, (key) => key)).toContainEqual(["ranges", "00:00.000 – 00:00.500"]);
+});
+
+test("正起点音频以可播放首帧为零，不能通过重置起点掩盖缺失的开头", async () => {
+  const result = await shiftedAudio(0.25, [packet(0.25, new Float32Array(6000))]);
+  expect(result.duration).toBe(0.75);
+  expect(result.pcm?.silenceIntervals).toEqual([{ start: 0, end: 0.75 }]);
+  const missing = await shiftedAudio(0.25, [packet(0.375, new Float32Array(6000))]);
+  expect(missing).toMatchObject({ duration: 0.75, pcm: null, pcmIssue: "incomplete" });
+});
+
+test("相邻包有重叠时只统计一次，不能让静音终点超过时长", async () => {
+  const result = await shiftedAudio(0, [
+    packet(0, new Float32Array(4080)),
+    packet(0.5, new Float32Array(4000)),
+  ]);
+  expect(result.pcm?.silenceIntervals).toEqual([{ start: 0, end: 1 }]);
+});
+
+test("中途缺帧时保留时长，不把后续的静音提前", async () => {
+  const result = await shiftedAudio(0, [
+    packet(0, new Float32Array(3920).fill(0.5)),
+    packet(0.5, new Float32Array(4000)),
+  ]);
+  expect(result).toMatchObject({ duration: 1, pcm: null, pcmIssue: "incomplete" });
+});
+
 test("拒绝空文件、错误格式、错误目标轨道和需要外部资源的 HLS 清单", async () => {
   await expect(audio(new Blob())).rejects.toThrow();
   await expect(audio(new Blob(["unreadable"]))).rejects.toThrow();
@@ -152,7 +264,11 @@ test("未开始和读取中都响应取消，不把取消包装成无数据", as
 });
 
 test("缺失视频帧率时不猜测帧率，保留可读取的信息", async () => {
-  expect(await videoReport(true)).toMatchObject({ width: 1280, height: 720, frameRate: null });
+  expect(await videoReport({ missingRate: true })).toMatchObject({
+    width: 1280,
+    height: 720,
+    frameRate: null,
+  });
 });
 
 test("无法解码或采样率丢失时仅返回已有元数据", async () => {

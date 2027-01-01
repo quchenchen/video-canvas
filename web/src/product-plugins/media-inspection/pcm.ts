@@ -6,7 +6,7 @@ export type PcmInspection = {
   nearClipSamples: number;
   /** 静音总段数，包含未列出的区间。 */
   silenceCount: number;
-  /** 前 50 段静音，相对音轨起点的秒数，右端不包含在区间中。 */
+  /** 前 50 段静音，相对音轨可播放起点的秒数，右端不包含在区间中。 */
   silenceIntervals: {
     /** 静音起点，秒。 */
     start: number;

@@ -1,5 +1,6 @@
 import type { Input, InputAudioTrack } from "mediabunny";
 
+import { movieDuration } from "./movie-duration";
 import { PcmMeter, type PcmInspection } from "./pcm";
 
 export type { PcmInspection } from "./pcm";
@@ -48,6 +49,7 @@ export type MediaInspection = VideoInspection | AudioInspection;
 const MAX_SAMPLES = 60_000_000;
 const MAX_SECONDS = 600;
 const CHUNK_FRAMES = 8192;
+const TIMING_TOLERANCE = 0.05;
 
 /** 单个可选字段读取失败不应抹去同一轨道已知的其他规格。 */
 async function optional<T>(read: () => Promise<T>) {
@@ -69,13 +71,39 @@ function ratio(width: number, height: number) {
   return `${width / a}:${height / a}`;
 }
 
-async function video(input: Input): Promise<VideoInspection> {
+/** 容器或主音轨的可播放区间，所有时间均以秒为单位。 */
+type PlaybackRange = {
+  /** 首个可播放时刻，排除负时间戳的预卷。 */
+  start: number;
+  /** 不包含在播放区间中的终点。 */
+  end: number;
+  /** 报告时长，也是音频分析的预算依据。 */
+  duration: number;
+};
+
+/** computeDuration 返回末包终点。首包为正时保留它的偏移，为负时从零开始播放。 */
+async function playbackRange(
+  source: Input | InputAudioTrack,
+  blob: Blob,
+  signal: AbortSignal,
+): Promise<PlaybackRange | null> {
+  const [first, last] = await Promise.all([source.getFirstTimestamp(), source.computeDuration()]);
+  const start = Math.max(0, first);
+  if (!Number.isFinite(first) || !positive(last - start)) return null;
+  let end = last;
+  if (first < 0) {
+    const declared = await optional(() => movieDuration(blob, signal));
+    /** 仅扣除容差内的尾部填充，不能用明显偏短的文件头截断正常轨道。 */
+    if (declared !== null && declared < last && last - declared <= TIMING_TOLERANCE) end = declared;
+  }
+  return { start, end, duration: end - start };
+}
+
+async function video(input: Input, blob: Blob, signal: AbortSignal): Promise<VideoInspection> {
   const track = await input.getPrimaryVideoTrack();
   if (!track) throw new Error("Missing video track");
-  const [duration, codec, width, height, frameRate, hasAudio] = await Promise.all([
-    optional(async () =>
-      positive((await input.computeDuration()) - (await input.getFirstTimestamp())),
-    ),
+  const [range, codec, width, height, frameRate, hasAudio] = await Promise.all([
+    optional(() => playbackRange(input, blob, signal)),
     optional(() => track.getCodec()),
     optional(async () => positive(await track.getDisplayWidth())),
     optional(async () => positive(await track.getDisplayHeight())),
@@ -84,7 +112,7 @@ async function video(input: Input): Promise<VideoInspection> {
   ]);
   return {
     kind: "video",
-    duration,
+    duration: range?.duration ?? null,
     codec,
     width,
     height,
@@ -99,34 +127,40 @@ async function measure(
   track: InputAudioTrack,
   sampleRate: number,
   channels: number,
-  duration: number,
+  range: PlaybackRange,
   signal: AbortSignal,
 ): Promise<PcmInspection | AudioInspection["pcmIssue"]> {
   if (!(await track.canDecode())) return "unsupported";
   const { AudioSampleSink } = await import("mediabunny");
   const meter = new PcmMeter(sampleRate, channels);
   const buffer = new Float32Array(CHUNK_FRAMES * channels);
-  let start: number | undefined;
+  const frames = Math.round(range.duration * sampleRate);
   let lastYield = performance.now();
-  for await (const sample of new AudioSampleSink(track).samples()) {
+  /** AAC 首帧可能依赖预卷包，解码时保留预卷，只在统计时裁掉它。 */
+  for await (const sample of new AudioSampleSink(track).samples(undefined, range.end)) {
     try {
       signal.throwIfAborted();
-      start ??= sample.timestamp;
-      if (
-        sample.numberOfChannels !== channels ||
-        sample.sampleRate !== sampleRate ||
-        Math.abs(sample.timestamp - start - meter.frames / sampleRate) > 0.05
-      )
+      if (sample.numberOfChannels !== channels || sample.sampleRate !== sampleRate)
         return "incomplete";
-      const total = meter.frames + sample.numberOfFrames;
+      /** 解码器可能返回横跨边界的整包。按帧取交集，不能丢掉跨零包内可播放的部分。 */
+      const position = Math.round((sample.timestamp - range.start) * sampleRate);
+      if (!Number.isSafeInteger(position)) return "incomplete";
+      const from = meter.frames - position;
+      const to = Math.min(sample.numberOfFrames, frames - position);
+      if (position >= frames || position + sample.numberOfFrames <= 0) continue;
+      /** 跳过相邻包已统计的帧。缺帧会让静音区间提前，不能用拼接掩盖缺口。 */
+      if (from < 0 || (meter.frames > 0 && from > TIMING_TOLERANCE * sampleRate))
+        return "incomplete";
+      if (from >= to) continue;
+      const total = meter.frames + to - from;
       if (total > MAX_SECONDS * sampleRate || total * channels > MAX_SAMPLES) return "limit";
-      for (let offset = 0; offset < sample.numberOfFrames; offset += CHUNK_FRAMES) {
+      for (let offset = from; offset < to; offset += CHUNK_FRAMES) {
         if (performance.now() - lastYield > 15) {
           await new Promise<void>((resolve) => setTimeout(resolve, 0));
           signal.throwIfAborted();
           lastYield = performance.now();
         }
-        const count = Math.min(CHUNK_FRAMES, sample.numberOfFrames - offset);
+        const count = Math.min(CHUNK_FRAMES, to - offset);
         const data = buffer.subarray(0, count * channels);
         sample.copyTo(data, {
           format: "f32",
@@ -140,34 +174,39 @@ async function measure(
       sample.close();
     }
   }
-  if (!meter.frames || Math.abs(meter.frames / sampleRate - duration) > 0.05) return "incomplete";
+  if (!meter.frames || Math.abs(meter.frames / sampleRate - range.duration) > TIMING_TOLERANCE)
+    return "incomplete";
   return meter.finish();
 }
 
-async function audio(input: Input, bytes: number, signal: AbortSignal): Promise<AudioInspection> {
+async function audio(input: Input, blob: Blob, signal: AbortSignal): Promise<AudioInspection> {
   const track = await input.getPrimaryAudioTrack();
   if (!track) throw new Error("Missing audio track");
-  const [duration, codec, channels, sampleRate] = await Promise.all([
-    optional(async () =>
-      positive((await track.computeDuration()) - (await track.getFirstTimestamp())),
-    ),
+  const [range, codec, channels, sampleRate] = await Promise.all([
+    optional(() => playbackRange(track, blob, signal)),
     optional(() => track.getCodec()),
     optional(async () => positive(await track.getNumberOfChannels())),
     optional(async () => positive(await track.getSampleRate())),
   ]);
-  const details = { kind: "audio" as const, duration, codec, channels, sampleRate };
+  const details = {
+    kind: "audio" as const,
+    duration: range?.duration ?? null,
+    codec,
+    channels,
+    sampleRate,
+  };
   signal.throwIfAborted();
-  if (!duration || !sampleRate || !channels || !Number.isSafeInteger(channels) || sampleRate < 100)
+  if (!range || !sampleRate || !channels || !Number.isSafeInteger(channels) || sampleRate < 100)
     return { ...details, pcm: null, pcmIssue: "incomplete" };
   if (
-    bytes > 128 * 1024 * 1024 ||
-    duration > MAX_SECONDS ||
+    blob.size > 128 * 1024 * 1024 ||
+    range.duration > MAX_SECONDS ||
     channels > 8 ||
     sampleRate > 192000 ||
-    duration * sampleRate * channels > MAX_SAMPLES
+    range.duration * sampleRate * channels > MAX_SAMPLES
   )
     return { ...details, pcm: null, pcmIssue: "limit" };
-  const measured = await optional(() => measure(track, sampleRate, channels, duration, signal));
+  const measured = await optional(() => measure(track, sampleRate, channels, range, signal));
   signal.throwIfAborted();
   if (!measured || typeof measured === "string")
     return { ...details, pcm: null, pcmIssue: measured ?? "incomplete" };
@@ -206,7 +245,7 @@ export async function inspectMedia(
       formats: ALL_FORMATS.filter((f) => f !== HLS),
       source: new BlobSource(blob, { maxCacheSize: 4 * 1024 * 1024 }),
     });
-    return kind === "video" ? video(input) : audio(input, blob.size, deadline);
+    return kind === "video" ? video(input, blob, deadline) : audio(input, blob, deadline);
   };
   let abort: () => void;
   const cancelled = new Promise<never>((_, reject) => {

@@ -41,7 +41,7 @@ test("节点检查可重试、复制，切换素材和登录账号时取消未�
       .mockResolvedValueOnce({
         kind: "video",
         codec: "avc",
-        duration: 3,
+        duration: 1.08,
         width: 1280,
         height: 720,
         aspectRatio: "16:9",
@@ -68,7 +68,9 @@ test("节点检查可重试、复制，切换素材和登录账号时取消未�
       await dom.click(btn("重试"));
       await dom.flush();
       expect(document.body.textContent).toContain("1280 × 720");
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain("00:01.080");
       await dom.click(btn("复制报告"));
+      expect(copy.mock.calls[0]![0]).toContain("时长  00:01.080");
       expect(copy.mock.calls[0]![0]).toContain("16:9");
       expect(copy.mock.calls[0]![0]).not.toContain("/preview");
       await dom.click(btn("关闭检查"));

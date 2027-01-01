@@ -113,5 +113,8 @@ test("中英文都提供音视频检查文案", async () => {
     expect(mediaInspection.inspect).toBeTruthy();
     expect(mediaInspection.audioTitle).toBeTruthy();
     expect(mediaInspection.videoTitle).toBeTruthy();
+    expect(mediaInspection.audioNote).toContain(
+      lang === "zh-CN" ? "可播放起点" : "start of playback",
+    );
   }
 });
