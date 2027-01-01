@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import { cn } from "@/lib/utils";
+import { createScopedPreviewLoader } from "./scoped-preview";
 
 /** 只接受站内素材变体，受限画布代理和任意外链不跨层借图。 */
 const isFile = (src: string) => /^(?:https?:\/\/[^/?#]+)?\/files\//i.test(src);
 
 /**
  * 一个画布一份，键为同一版本的远景变体地址。只借用挂载中的 img 和 GPU 已有的小画布，
- * 不创建对象 URL，不持久化。GPU 使用可能经 302 跳转的图时仍须验证画布可读。
+ * 受限预览只在近景共享进行中的请求，不进入跨层索引。GPU 使用经跳转的图时仍须验证画布可读。
  */
 export function createPreviewBridge() {
   const images = new Map<string, Set<HTMLImageElement>>();
@@ -16,6 +17,7 @@ export function createPreviewBridge() {
     for (const listener of pending.get(source) ?? []) listener();
   }
   return {
+    subscribeScoped: createScopedPreviewLoader(),
     /** 同一素材在多个节点出现时，各节点各自释放引用。 */
     attach(source: string, image: HTMLImageElement) {
       if (!isFile(source)) return;

@@ -3,6 +3,8 @@ import { useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { MediaPreview, VideoPoster } from "@/components/canvas/media-preview";
+import { createPreviewBridge, PreviewBridgeContext } from "@/components/canvas/preview-bridge";
+import { CanvasEditorProviders, type CanvasEditorApi } from "@/components/canvas-editor/editor-api";
 import { installStaticMotionDom } from "@/tests/helpers/dom";
 import { posterRetryDelay } from "@/utils/canvas/media-lod";
 
@@ -55,6 +57,106 @@ function captureRetryTimers() {
   }) as never);
   return { pending, restore: () => timer.mockRestore() };
 }
+
+test("同画布八个受限缩略图共享一次请求和一次重试，只在最后一个引用离开后释放", async () => {
+  const dom = await installStaticMotionDom();
+  const timers = captureRetryTimers();
+  const pending = Promise.withResolvers<Response>();
+  const fetchImage = spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 502 }))
+    .mockImplementation(() => pending.promise);
+  const revoke = spyOn(URL, "revokeObjectURL");
+  const bridge = createPreviewBridge();
+  function Gallery() {
+    const [count, setCount] = useState(8);
+    return (
+      <PreviewBridgeContext value={bridge}>
+        {[4, 1, 0].map((n) => (
+          <button key={n} type="button" data-count={n} onClick={() => setCount(n)} />
+        ))}
+        {Array.from({ length: count }, (_, n) => (
+          <MediaPreview key={n} src={scoped} mode="thumb" />
+        ))}
+      </PreviewBridgeContext>
+    );
+  }
+  const view = await dom.mount(<Gallery />);
+  const resize = (count: number) =>
+    dom.click(view.container.querySelector(`[data-count="${count}"]`));
+  try {
+    await dom.flush();
+    expect(fetchImage).toHaveBeenCalledTimes(1);
+    expect(timers.pending).toHaveLength(1);
+    await resize(4);
+    expect(fetchImage.mock.calls[0]![1]?.signal?.aborted).toBe(false);
+    await dom.act(() => timers.pending.shift()!());
+    expect(fetchImage).toHaveBeenCalledTimes(2);
+    for (const [url, init] of fetchImage.mock.calls) {
+      expect(url).toBe(scoped + "&v=thumb");
+      expect(init).toMatchObject({ cache: "no-store", redirect: "error" });
+    }
+    await dom.act(async () => {
+      pending.resolve(new Response("preview", { headers: { "Content-Type": "image/png" } }));
+    });
+    await dom.flush();
+    const images = Array.from(view.container.querySelectorAll("img[src]"));
+    expect(images).toHaveLength(4);
+    const url = images[0]!.src;
+    expect(url.startsWith("blob:")).toBe(true);
+    expect(images.every((image) => image.src === url)).toBe(true);
+    await resize(1);
+    expect(revoke).not.toHaveBeenCalled();
+    await resize(0);
+    expect(revoke.mock.calls).toEqual([[url]]);
+  } finally {
+    await view.unmount();
+    fetchImage.mockRestore();
+    timers.restore();
+    revoke.mockRestore();
+    dom.restore();
+  }
+});
+
+test("受限请求按画布和完整地址隔离，旧画布最后一个订阅离开就取消，迟到响应不能回写", async () => {
+  const dom = await installStaticMotionDom();
+  const old = Promise.withResolvers<Response>();
+  const fetchImage = spyOn(globalThis, "fetch")
+    .mockImplementationOnce(() => old.promise)
+    .mockImplementation(() => new Promise(() => {}));
+  const create = spyOn(URL, "createObjectURL");
+  function Room() {
+    const [id, setId] = useState("a");
+    return (
+      <CanvasEditorProviders api={{ canvasId: id } as CanvasEditorApi} nodes={[]}>
+        <button type="button" onClick={() => setId("b")} />
+        <MediaPreview src={scoped} mode="thumb" />
+        <MediaPreview src={scoped} mode="thumb" />
+        <MediaPreview src={scoped + "&rev=2"} mode="thumb" />
+        <VideoPoster src={scoped} />
+      </CanvasEditorProviders>
+    );
+  }
+  const view = await dom.mount(<Room />);
+  try {
+    const urls = [scoped + "&v=thumb", scoped + "&rev=2&v=thumb", scoped + "&v=poster"];
+    expect(fetchImage.mock.calls.map(([url]) => url)).toEqual(urls);
+    await dom.click(view.container.querySelector("button"));
+    expect(fetchImage.mock.calls.map(([url]) => url)).toEqual([...urls, ...urls]);
+    const aborted = () => fetchImage.mock.calls.map(([, init]) => init?.signal?.aborted);
+    expect(aborted()).toEqual([true, true, true, false, false, false]);
+    old.resolve(new Response("old", { headers: { "Content-Type": "image/png" } }));
+    await dom.flush();
+    expect(create).not.toHaveBeenCalled();
+    expect(view.container.querySelector("img[src]")).toBeNull();
+  } finally {
+    await view.unmount();
+    const cancelled = fetchImage.mock.calls.every(([, init]) => init?.signal?.aborted);
+    fetchImage.mockRestore();
+    create.mockRestore();
+    dom.restore();
+    expect(cancelled).toBe(true);
+  }
+});
 
 test("受限缩略图与视频封面在补图后直接展示响应，不额外探测或回退原件", async () => {
   const dom = await installStaticMotionDom();

@@ -18,66 +18,7 @@ import { useLowDetail, useNodeSelected } from "./hooks/use-low-detail";
 import { MediaSkeleton } from "./media-skeleton";
 import { ImagePlaceholderIcon, VideoPlaceholderIcon } from "./placeholder-icons";
 import { OverviewBackdrop, PreviewBridgeContext, useOverviewBackdrop } from "./preview-bridge";
-
-/**
- * 受限预览只有在服务端明确告知正在补图时才允许重试。img 的 error 事件无法辨别状态码，
- * 因此在接近视口时直接读取预览响应并展示同一份像素，不额外发 HEAD 或请求原件。
- */
-function loadScopedPreview(
-  image: HTMLImageElement,
-  url: string,
-  fail: () => void,
-  onRetry?: (attempt: number) => void,
-) {
-  const controller = new AbortController();
-  const { signal } = controller;
-  let objectUrl: string | undefined;
-  let timer: number | undefined;
-  let observer: IntersectionObserver | undefined;
-
-  async function request(attempt = 0) {
-    if (signal.aborted) return;
-    try {
-      const response = await fetch(url, { signal, redirect: "error", cache: "no-store" });
-      if (signal.aborted) return;
-      const delay = posterRetryDelay(attempt);
-      if (response.status === 502 && delay !== null) {
-        onRetry?.(attempt + 1);
-        timer = window.setTimeout(() => void request(attempt + 1), delay);
-        return;
-      }
-      if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/")) {
-        fail();
-        return;
-      }
-      const blob = await response.blob();
-      if (signal.aborted) return;
-      objectUrl = URL.createObjectURL(blob);
-      image.src = objectUrl;
-    } catch {
-      if (!signal.aborted) fail();
-    }
-  }
-
-  if (typeof IntersectionObserver === "undefined") void request();
-  else {
-    observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer?.disconnect();
-        void request();
-      },
-      { rootMargin: "300px" },
-    );
-    observer.observe(image);
-  }
-  return () => {
-    controller.abort();
-    observer?.disconnect();
-    window.clearTimeout(timer);
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-  };
-}
+import { observeScopedPreview } from "./scoped-preview";
 
 /** 用显示图本身提供画幅。缓存命中时 ref 也能读到尺寸，不额外创建 Image。 */
 function useDisplayImage(
@@ -117,7 +58,11 @@ function useDisplayImage(
       release.current = undefined;
       if (!image) return;
       if (scopedUrl) {
-        release.current = loadScopedPreview(image, scopedUrl, () => setState("failed"), onRetry);
+        release.current = observeScopedPreview(
+          scopedUrl,
+          { image, fail: () => setState("failed"), onRetry },
+          bridge?.subscribeScoped,
+        );
         return;
       }
       if (bridge) release.current = bridge.attach(source, image);
