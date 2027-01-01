@@ -1,6 +1,7 @@
 {
   "pluginId": "lianjing.templates.story",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "author": { "name": "quchenchen", "url": "https://github.com/quchenchen/" },
   "surface": "canvas.imagePrompt.templates",
   "templates": [
     {
