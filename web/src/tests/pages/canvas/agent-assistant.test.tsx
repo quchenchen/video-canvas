@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { StatusLine } from "@/pages/canvas/agent/status-line";
 import { Assistant } from "@/pages/canvas/agent/message-list";
 import type { TimelineItem } from "@/utils/agent/timeline";
 
@@ -61,4 +62,12 @@ describe("助手消息：结束时不插入新元素、不位移", () => {
   test("这一轮的底栏已经有复制按钮时，消息上不再重复", () => {
     expect(html(item(), { copied: true })).not.toContain('aria-label="复制"');
   });
+});
+
+test("画布状态行只显示进度文字，不放停止按钮或快捷键提示", () => {
+  const markup = renderToStaticMarkup(
+    <StatusLine compact line={{ runId: "r", text: "思考中…", waiting: false, since: 0 }} />,
+  );
+  expect(markup).toContain("思考中…");
+  expect(markup).not.toMatch(/<button|<kbd|停止|agent-orb/);
 });

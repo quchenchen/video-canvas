@@ -74,3 +74,8 @@ describe("persist 迁移 migrateAgentSettings", () => {
     expect(migrateAgentSettings("x", 0)).toEqual({ pet: DEFAULT_PET_SETTINGS });
   });
 });
+
+test("新用户默认停靠，已有浮窗偏好不变", () => {
+  expect(useAgentSettings.getInitialState().docked).toBe(true);
+  expect(migrateAgentSettings({ docked: false }, 0)).toMatchObject({ docked: false });
+});

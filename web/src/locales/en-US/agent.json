@@ -111,6 +111,28 @@
       "verb": "Submit"
     }
   },
+  "compose": {
+    "steer": "Steer",
+    "revise": "Request changes",
+    "answer": "Answer",
+    "hold": "Save for later",
+    "send": "Send",
+    "stop": "Stop this turn",
+    "reviseHint": "Describe your changes",
+    "answerHint": "Type your answer",
+    "restore": "Restore draft",
+    "canRestore": "Restore after this turn with an empty composer",
+    "plain": "Use plain text up to 2,000 characters",
+    "form": "Enter a valid answer or select an option above",
+    "finishDraft": "Finish your feedback below first",
+    "skip": "Skip question",
+    "sending": "Sending…",
+    "wait": "Waiting for an update",
+    "steerHint": "Add guidance",
+    "context": "Context usage",
+    "placeholder": "Message Xiaojing",
+    "more": "More actions"
+  },
   "runStatus": {
     "failed": {
       "title": "Run failed",
@@ -140,6 +162,10 @@
       "title": "Wait timed out",
       "hint": "You didn't respond in time, so this round has ended"
     }
+  },
+  "reply": {
+    "question": "How can I edit these shots to build suspense?",
+    "suggest": "Explore pacing"
   },
   "activity": {
     "aborted": "Stopped",
@@ -200,5 +226,57 @@
     "failedCount_other": " · {{count}} failed",
     "stopWaiting": "Stop waiting"
   },
-  "read": "read"
+  "read": "read",
+  "preview": {
+    "cool": "Cool night",
+    "warm": "Warm lights",
+    "mono": "Monochrome",
+    "requestMessage": "Update only {{targets}} with a {{look}} color grade. Preserve the subjects and composition. Request previews and wait for my confirmation of the cost.",
+    "brisk": "Brisk",
+    "suspense": "Suspense",
+    "gentle": "Gentle",
+    "play": "Play shots",
+    "pause": "Pause",
+    "inc": "Add half a second",
+    "dec": "Remove half a second",
+    "shot": "Shot {{no}}",
+    "time": "{{time}} s",
+    "apply": "Apply to storyboard",
+    "applied": "Timing applied",
+    "undo": "Undo timing",
+    "stale": "Shots changed. Review again.",
+    "reload": "Reload",
+    "style": "Try a look",
+    "edit": "Timing",
+    "original": "Original",
+    "simulate": "Local preview",
+    "compare": "Drag to compare",
+    "result": "Result",
+    "previous": "Previous",
+    "request": "Update prompts & get quote",
+    "choose": "Select images",
+    "unavailable": "No preview available",
+    "locked": "Canvas editing unavailable",
+    "waiting": "Available when this turn ends",
+    "locate": "Locate on canvas",
+    "again": "Adjust",
+    "missing": "Node removed or image unavailable",
+    "sent": "Quote requested",
+    "retry": "Retry",
+    "failed": "Not generated",
+    "retryMessage": "Request only {{targets}} again, keep other results, and wait for my approval.",
+    "scope": "Apply to",
+    "none": "Select an image first",
+    "saving": "Applying",
+    "why": "View suggestion",
+    "current": "Current timing",
+    "show": "Open interactive preview",
+    "load": "Load preview",
+    "price": "Confirm · {{amount}} credits",
+    "timeSelection": "Preview shot timing",
+    "lookSelection": "Preview color treatments",
+    "ready": "Choose an image with content or a populated storyboard",
+    "sourceChanged": "The image changed or is still generating. Check the selection.",
+    "noChange": "Timing matches the storyboard"
+  }
 }

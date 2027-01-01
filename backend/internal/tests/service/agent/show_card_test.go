@@ -62,3 +62,19 @@ func TestShowCard_NotExecutableThroughPlatform(t *testing.T) {
 	_, err := b.br.ExecutePlatformTool(context.Background(), platformCtx(900005, "all"), "c1", "show_card", []byte(`{}`))
 	wantAgentCode(t, err, errcode.ErrInvalidParams)
 }
+
+// 交互摘要仍使用可回放的展示工具，不能替代生成审批。
+func TestShowCard_CanvasPreview(t *testing.T) {
+	for _, d := range AgentToolDecls("all", true, false) {
+		if d.Name != "show_card" {
+			continue
+		}
+		for _, kind := range []string{"shot_timing", "look_preview"} {
+			if !strings.Contains(d.Description, kind) || !strings.Contains(string(d.Parameters), kind) {
+				t.Fatalf("缺少画布预览 %s", kind)
+			}
+		}
+		return
+	}
+	t.Fatal("缺少 show_card")
+}

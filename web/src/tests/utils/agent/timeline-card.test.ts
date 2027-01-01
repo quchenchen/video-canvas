@@ -130,3 +130,17 @@ describe("card.shown：消息流里的独立卡片", () => {
     expect(a.filter((i) => i.type === "card").map((i) => i.key)).toEqual(["cc1", "cc3"]);
   });
 });
+
+test("已有提问卡时不再重复展示成功的提问调用，失败仍能查看", () => {
+  seq = 0;
+  const items = buildTimeline(
+    fold([
+      ...toolPair("bad", "ask_user", true),
+      ...toolPair("ok", "ask_user"),
+      ev("approval.created", { id: "q", run_id: "r1", kind: "ask", status: "pending" }),
+    ]),
+  );
+  expect(items.map((i) => i.type)).toEqual(["activity", "approval"]);
+  const activity = items[0];
+  expect(activity.type === "activity" && activity.tools.map((t) => t.status)).toEqual(["error"]);
+});

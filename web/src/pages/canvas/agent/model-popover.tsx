@@ -81,7 +81,10 @@ function ModelList({
 export function ModelPopover({
   onPick,
   disabled,
+  menu = false,
 }: {
+  /** 在加号菜单内提供带文字的紧凑入口。 */
+  menu?: boolean;
   onPick: (chip: Chip) => void;
   disabled?: boolean;
 }) {
@@ -89,8 +92,13 @@ export function ModelPopover({
   return (
     <Popover>
       <ChromeTooltip label="插入模型" side="top">
-        <PopoverTrigger aria-label="插入模型" disabled={disabled} className={AGENT_ICON_BTN}>
+        <PopoverTrigger
+          aria-label="插入模型"
+          disabled={disabled}
+          className={menu ? AGENT_PICKER_ROW : AGENT_ICON_BTN}
+        >
           <Layers3 aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
+          {menu && <span className="text-[13px]">插入模型</span>}
         </PopoverTrigger>
       </ChromeTooltip>
       <PopoverContent

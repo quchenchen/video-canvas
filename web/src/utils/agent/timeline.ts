@@ -179,7 +179,7 @@ const NOTABLE_STATUSES: readonly AgentRunStatus[] = [
 ];
 
 /** 结果直接以独立条目出现在消息流里、成功时不在活动组里重复一行的工具 */
-const HIDDEN_TOOL = "show_card";
+const HIDDEN_TOOLS = new Set(["show_card", "ask_user"]);
 
 /** 会改画布内容、「撤销本轮」能倒回去的工具（生成不在其中：已提交的任务撤销不了） */
 const WRITE_TOOLS = ["canvas_apply_ops", "canvas_arrange", "canvas_delete", "canvas_capture_frame"];
@@ -590,8 +590,8 @@ function groupTools(
       out.push(item);
       continue;
     }
-    // show_card 成功的那一次调用不在活动组里留记录（卡片本身就是结果）；失败的留着，让人看到模型改过参数
-    if (item.name === HIDDEN_TOOL && item.status !== "error") continue;
+    /** 卡片本身就是操作结果，工具出错时仍保留错误。 */
+    if (HIDDEN_TOOLS.has(item.name) && item.status !== "error") continue;
     const { type: _type, callId, runId, startedAt, endedAt, ...call } = item;
     if (!block || block.runId !== runId) {
       const summary = summaries.get(callId);

@@ -111,6 +111,28 @@
       "verb": "提交"
     }
   },
+  "compose": {
+    "steer": "补充本轮",
+    "revise": "发修改意见",
+    "answer": "提交回答",
+    "hold": "留到下轮",
+    "send": "发送",
+    "stop": "停止本轮",
+    "reviseHint": "输入修改意见",
+    "answerHint": "输入回答",
+    "restore": "取回草稿",
+    "canRestore": "本轮结束且输入框为空时可以取回",
+    "plain": "此处仅支持 2000 字以内的纯文字",
+    "form": "请按题目要求填写或选择答案",
+    "finishDraft": "请先处理输入框中的修改意见",
+    "skip": "跳过问题",
+    "sending": "发送中…",
+    "wait": "等待状态同步",
+    "steerHint": "补充要求",
+    "context": "上下文用量",
+    "placeholder": "给小镜发消息",
+    "more": "更多操作"
+  },
   "runStatus": {
     "failed": {
       "title": "运行失败",
@@ -140,6 +162,10 @@
       "title": "等待超时",
       "hint": "你太久没有回应，这一轮已经结束"
     }
+  },
+  "reply": {
+    "question": "这组镜头怎么剪更有悬念？",
+    "suggest": "聊聊剪辑节奏"
   },
   "activity": {
     "aborted": "已中止",
@@ -200,5 +226,57 @@
     "failedCount_other": " · {{count}} 项失败",
     "stopWaiting": "不用等了"
   },
-  "read": "read"
+  "read": "read",
+  "preview": {
+    "cool": "冷夜",
+    "warm": "暖灯",
+    "mono": "黑白",
+    "requestMessage": "请只为 {{targets}} 写入{{look}}色调的提示词，保留原有主体和构图，再申请生成预览，等我确认费用。",
+    "brisk": "利落",
+    "suspense": "悬念",
+    "gentle": "舒缓",
+    "play": "播放分镜",
+    "pause": "暂停",
+    "inc": "延长半秒",
+    "dec": "缩短半秒",
+    "shot": "第 {{no}} 镜",
+    "time": "{{time}} 秒",
+    "apply": "应用到分镜表",
+    "applied": "时长已应用",
+    "undo": "撤销时长",
+    "stale": "分镜已变更，请重新核对",
+    "reload": "重新读取",
+    "style": "试色",
+    "edit": "调节奏",
+    "original": "原图",
+    "simulate": "本地试色",
+    "compare": "拖动对比",
+    "result": "生成结果",
+    "previous": "上一版",
+    "request": "写入提示词并询价",
+    "choose": "选择图片",
+    "unavailable": "暂无可用画面",
+    "locked": "当前无法编辑画布",
+    "waiting": "本轮结束后可操作",
+    "locate": "在画布中定位",
+    "again": "接着调",
+    "missing": "节点已移除或图片不可用",
+    "sent": "已发出询价请求",
+    "retry": "重试",
+    "failed": "未生成",
+    "retryMessage": "只重新申请生成 {{targets}}，保留其他结果，等我确认费用。",
+    "scope": "应用范围",
+    "none": "请先选择图片",
+    "saving": "正在应用",
+    "why": "查看建议",
+    "current": "当前时长",
+    "show": "打开交互预览",
+    "load": "加载预览",
+    "price": "确认生成 · {{amount}} 积分",
+    "timeSelection": "试剪分镜节奏",
+    "lookSelection": "试试画面色调",
+    "ready": "请选择有画面的图片节点或有镜头的分镜表",
+    "sourceChanged": "图片已更换或正在生成，暂时无法询价",
+    "noChange": "时长与原表一致"
+  }
 }

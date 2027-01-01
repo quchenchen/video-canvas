@@ -1,6 +1,17 @@
+import { useTranslation } from "react-i18next";
+import type { ComposeAction } from "@/utils/agent/compose-action";
+import { toast } from "sonner";
 import type { Ref } from "react";
 import { motion } from "motion/react";
-import { ArrowUp, Check, ChevronDown, Square } from "lucide-react";
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  Square,
+  BookmarkPlus,
+  NotebookPen,
+  LoaderCircle,
+} from "lucide-react";
 
 import type { AgentModelDto } from "@/api/agent/type";
 import { ChromeTooltip } from "@/components/canvas/chrome/chrome";
@@ -21,14 +32,17 @@ import { ContextChips, type ContextRef } from "./context-chips";
 import { ContextRing } from "./context-ring";
 import { ModelPopover } from "./model-popover";
 import { SkillPopover } from "./skill-popover";
-import { AGENT_BAR_BTN, AGENT_POP } from "./styles";
+import { AGENT_BAR_BTN, AGENT_POP, AGENT_PICKER_ROW } from "./styles";
 
 /** 底栏右侧显示当前 Agent 模型，长名称在空间不足时换行。 */
 function AgentModelMenu({
   models,
   modelKey,
   busy,
+  compact = false,
 }: {
+  /** 普通画布的底栏只显示模型名称。 */
+  compact?: boolean;
   models: AgentModelDto[];
   modelKey: string;
   busy: boolean;
@@ -44,15 +58,18 @@ function AgentModelMenu({
           className={cn(
             AGENT_BAR_BTN,
             "h-auto min-h-8 min-w-0 shrink py-1 text-left whitespace-normal",
+            compact && "rounded-full text-[13px] text-muted-foreground disabled:opacity-100",
           )}
         >
-          <ModelLogo
-            vendor={current?.vendor}
-            name={current?.name ?? ""}
-            className="size-4 rounded-[5px]"
-          />
+          {!compact && (
+            <ModelLogo
+              vendor={current?.vendor}
+              name={current?.name ?? ""}
+              className="size-4 rounded-[5px]"
+            />
+          )}
           <span className="min-w-0 leading-tight wrap-anywhere">{current?.name ?? "未选"}</span>
-          <ChevronDown className="size-3.5 shrink-0" />
+          {!compact && <ChevronDown className="size-3.5 shrink-0" />}
         </PopoverTrigger>
       </ChromeTooltip>
       <PopoverContent
@@ -112,14 +129,14 @@ export type ComposerFeatures = {
 
 /**
  * 输入区（设计稿 6.8、6.9）：编辑区（画布选中的节点在光标处先是浅色占位，激活输入框后变成行内引用）；
- * 底栏左侧 ＋ 附件、模式、插入模型、插入技能，右侧 Agent 模型、上下文环、发送。
- * 运行中：编辑区为空时发送键是「停止」，有内容时是「插话」。外层容器（大圆角、聚焦光晕）由浮窗给。
+ * 普通画布的加号收纳工具和草稿，底栏右侧保留模型和发送。送往哪里由当前会话决定。
  */
 export function AgentComposer({
   text,
   onTextChange,
   onSend,
   onStop,
+  canvasInput,
   busy,
   sending,
   models,
@@ -141,6 +158,19 @@ export function AgentComposer({
   onTextChange: (text: string) => void;
   onSend: () => void;
   onStop: () => void;
+  /** 普通画布的投递方式，后台和短剧不传。 */
+  canvasInput?: {
+    /** 当前运行阶段允许的动作 */
+    action: ComposeAction;
+    /** 已保存的下轮草稿 */
+    next: string;
+    /** 不合法的回答或审批附件 */
+    invalid?: string;
+    /** 只保存到当前会话 */
+    onHold: () => void;
+    /** 用户主动取回 */
+    onRestore: () => void;
+  };
   /** Agent 正在运行（或在等你） */
   busy: boolean;
   /** 正在发出请求 */
@@ -170,22 +200,116 @@ export function AgentComposer({
   contextRefs?: readonly ContextRef[];
   onRemoveContextRef?: (id: string) => void;
 }) {
+  const { t } = useTranslation("agent");
+  const action = canvasInput?.action;
+  const decision = action === "answer" || action === "revise";
+  const canvas = !!canvasInput;
+  const holding = action === "hold";
+  const hint =
+    action === "answer"
+      ? t("compose.answerHint")
+      : action === "revise"
+        ? t("compose.reviseHint")
+        : action === "steer"
+          ? t("compose.steerHint")
+          : null;
   const canAttach = features?.attachments ?? true;
   const canMention = features?.mentions ?? true;
   const canPickModel = features?.models ?? true;
   const canSkill = features?.skills ?? true;
   const handle = editorRef as { current: AgentEditorHandle | null };
   const empty = !text.trim() && (!canAttach || attachments.items.length === 0);
-  const stopMode = busy && empty;
-  /** 托盘里的图片让发送不能点的原因（上传中、失败、模型不能看图）；停止不受影响 */
+  /** 执行中复用右下角的按钮。等用户回答或确认时保留发送箭头。 */
+  const stopMode = busy && empty && (!canvas || (!decision && !sending));
+  const canHold = !!text.trim() && !attachments.items.length && !canvasInput?.next && !sending;
   const blocked = stopMode ? null : attachmentBlockReason(attachments.items, vision);
-  const ready = !stopMode && !empty && !blocked;
-
-  const sendLabel = stopMode ? "停止" : (blocked ?? (busy ? "插话" : "发送"));
+  const reason = stopMode
+    ? null
+    : blocked || canvasInput?.invalid || (holding ? t("compose.wait") : null);
+  const ready = !stopMode && !empty && !reason && !sending;
+  const sendLabel = stopMode
+    ? canvas
+      ? t("compose.stop")
+      : "停止"
+    : holding
+      ? t("compose.wait")
+      : action
+        ? t(`compose.${action}`)
+        : (blocked ?? (busy ? "插话" : "发送"));
+  const menuActions = canvasInput
+    ? (close: () => void) => (
+        <>
+          {!decision && canPickModel && (
+            <ModelPopover
+              menu
+              onPick={(chip) => {
+                handle.current?.insertChip(chip);
+                close();
+              }}
+            />
+          )}
+          {!decision && canSkill && (
+            <SkillPopover
+              menu
+              onPick={(chip) => {
+                handle.current?.insertChip(chip);
+                close();
+              }}
+            />
+          )}
+          {canvasInput.next ? (
+            <button
+              type="button"
+              className={AGENT_PICKER_ROW}
+              disabled={busy || !empty || sending}
+              title={busy || !empty ? t("compose.canRestore") : canvasInput.next}
+              onClick={() => {
+                canvasInput.onRestore();
+                close();
+              }}
+            >
+              <NotebookPen className="size-4 shrink-0" />
+              <span className="min-w-0 truncate">
+                {t("compose.restore")} · {canvasInput.next}
+              </span>
+            </button>
+          ) : (
+            busy &&
+            canHold && (
+              <button
+                type="button"
+                className={AGENT_PICKER_ROW}
+                onClick={() => {
+                  canvasInput.onHold();
+                  close();
+                }}
+              >
+                <BookmarkPlus className="size-4 shrink-0" />
+                {t("compose.hold")}
+              </button>
+            )
+          )}
+          {busy && (
+            <button
+              type="button"
+              className={AGENT_PICKER_ROW}
+              onClick={() => {
+                onStop();
+                close();
+              }}
+            >
+              <Square className="size-4 shrink-0" />
+              {t("compose.stop")}
+            </button>
+          )}
+        </>
+      )
+    : undefined;
   return (
-    <div className="flex flex-col gap-1.5 p-2.5">
+    <div className={cn("flex min-w-0 flex-col gap-1.5 p-2.5", canvas && "gap-3 p-3")}>
       {canAttach && (
         <AttachmentTray
+          large={canvas}
           items={attachments.items}
           vision={vision}
           onRetry={attachments.retry}
@@ -198,61 +322,72 @@ export function AgentComposer({
       <AgentEditor
         handleRef={editorRef}
         nodes={canMention ? nodes : []}
-        selection={canMention ? selection : []}
+        selection={canMention && !decision ? selection : []}
         refNodes={refNodes}
         placeholder={
-          busy
-            ? "补充要求，Agent 会在下一步看到"
-            : (placeholder ?? "描述你的想法，@ 引用节点，/ 插入技能")
+          canvas
+            ? (placeholder ?? hint ?? t("compose.placeholder"))
+            : busy
+              ? "补充要求，Agent 会在下一步看到"
+              : (placeholder ?? "描述你的想法，@ 引用节点，/ 插入技能")
         }
         onChange={onTextChange}
-        onSubmit={() => !empty && !sending && !blocked && onSend()}
-        onImages={canAttach ? attachments.add : undefined}
+        onSubmit={() => {
+          if (ready) onSend();
+          else if (canvas && reason && !empty) toast.info(reason);
+        }}
+        onImages={canAttach && !decision ? attachments.add : undefined}
         mentions={canMention}
         skills={canSkill}
       />
-      {/* 插入工具保持图标宽度，让当前模型名有空间完整显示。 */}
-      <div className="flex min-w-0 flex-nowrap items-center gap-0.5">
+      <div className="flex min-w-0 items-center gap-1">
         {canAttach && (
-          <>
-            <AttachPopover
-              onAttachDocuments={
-                features?.attachments === "images" ? undefined : attachments.addDocuments
-              }
-              onAttachImages={attachments.add}
-            />
-            <span aria-hidden className="bg-foreground/8 mx-1 h-3.5 w-px shrink-0" />
-          </>
+          <AttachPopover
+            onAttachDocuments={
+              features?.attachments === "images" ? undefined : attachments.addDocuments
+            }
+            onAttachImages={attachments.add}
+            actions={menuActions}
+            hasDraft={!!canvasInput?.next}
+            allowUploads={!decision}
+          />
         )}
-        {(canPickModel || canSkill) && (
+        {!canvas && (canPickModel || canSkill) && (
           <div role="group" aria-label="插入工具" className="flex shrink-0 items-center gap-0.5">
             {canPickModel && <ModelPopover onPick={(chip) => handle.current?.insertChip(chip)} />}
             {canSkill && <SkillPopover onPick={(chip) => handle.current?.insertChip(chip)} />}
           </div>
         )}
         <span className="min-w-1 flex-1" />
-        <AgentModelMenu models={models} modelKey={modelKey} busy={busy} />
-        <ContextRing tokens={context.tokens} window={context.window} />
-        <ChromeTooltip label={sendLabel} shortcut={stopMode ? "Esc" : "Enter"} side="top">
+        <AgentModelMenu compact={canvas} models={models} modelKey={modelKey} busy={busy} />
+        {!canvas && <ContextRing tokens={context.tokens} window={context.window} />}
+        <ChromeTooltip
+          label={reason ?? (sending ? t("compose.sending") : sendLabel)}
+          shortcut={stopMode ? "Esc" : "Enter"}
+          side="top"
+        >
           <motion.button
             type="button"
             aria-label={sendLabel}
-            disabled={!stopMode && (empty || sending || !!blocked)}
+            disabled={!stopMode && !ready}
             whileTap={TAP}
             onClick={stopMode ? onStop : onSend}
             className={cn(
               "focus-visible:ring-node-ring/60 ml-0.5 grid size-9 shrink-0 place-items-center rounded-full outline-none transition-[background-color,color,box-shadow] duration-120 focus-visible:ring-2",
-              ready
+              canvas && "size-8",
+              ready || (canvas && stopMode)
                 ? "bg-foreground text-background hover:bg-foreground/90"
                 : stopMode
                   ? "bg-foreground/12 text-foreground hover:bg-foreground/16"
                   : "bg-foreground/10 text-muted-foreground cursor-not-allowed",
             )}
           >
-            {stopMode ? (
-              <Square className="size-3.5 fill-current" />
+            {sending && canvas ? (
+              <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />
+            ) : stopMode ? (
+              <Square aria-hidden className="size-3.5 fill-current" />
             ) : (
-              <ArrowUp className="size-4.5" />
+              <ArrowUp aria-hidden className="size-5" />
             )}
           </motion.button>
         </ChromeTooltip>

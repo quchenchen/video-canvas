@@ -27,6 +27,8 @@ import type {
 import { useAgentSettings } from "@/store/agent-settings";
 import { ADMIN_SESSION_SCOPE, useAgentStore } from "@/store/agent";
 import { useCreditsStore } from "@/store/credits";
+import { composeAction, inlineDecision } from "@/utils/agent/compose-action";
+import { createDraftBook } from "@/utils/agent/draft-book";
 import { visibleSessions } from "@/utils/agent/drama";
 import { activeRunId, emptySession } from "@/utils/agent/session-state";
 import { buildRunStrip, buildStatusLine, buildTimeline } from "@/utils/agent/timeline";
@@ -87,6 +89,8 @@ export function useAgentController({
   const allSessions = useAgentStore((s) => s.sessionsByCanvas[canvasId]) ?? NO_SESSIONS;
   const sessions = useMemo(() => visibleSessions(allSessions, mode), [allSessions, mode]);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [drafts] = useState(createDraftBook);
+  const [draft, setDraft] = useState(() => drafts.get(canvasId, null));
   const [sending, setSending] = useState(false);
   /** 用户点 ✕ 隐藏了计划的那几轮运行 */
   const [hiddenPlans, setHiddenPlans] = useState<ReadonlySet<string>>(new Set());
@@ -96,6 +100,23 @@ export function useAgentController({
     useAgentStore((s) => (sessionId ? s.sessions[sessionId] : undefined)) ?? emptySession();
   const session = sessions.find((s) => s.id === sessionId) ?? null;
   const sendingRef = useRef(false);
+  const decidingRef = useRef(false);
+  const [later, setLater] = useState<Record<string, string>>({});
+  const nextDraft = sessionId ? (later[sessionId] ?? "") : "";
+  /** 下轮草稿跟随会话，关闭面板时仍保留，绝不自动发出。 */
+  const holdNext = useCallback(
+    (value: string) => {
+      if (!sessionId) return;
+      setLater((old) => {
+        if (value && old[sessionId]) return old;
+        const next = { ...old };
+        if (value) next[sessionId] = value;
+        else delete next[sessionId];
+        return next;
+      });
+    },
+    [sessionId],
+  );
   /** 本机发起的运行带的页面上下文（运行 id → 上下文）：事件里没带 page_context 时，消息下面的引用靠它 */
   const [sentContexts, setSentContexts] = useState<Record<string, AdminPageContext>>({});
   /** 画布上的会话列表拿到了（成功或失败都算）：之前正文区不该闪出「空会话」 */
@@ -109,6 +130,7 @@ export function useAgentController({
   /** 切到一个会话：先放上去，再取最新一页聊天记录（加载过的不重复取）；更早的往上翻时再取 */
   const openSession = useCallback(
     (target: AgentSessionDto | null) => {
+      setDraft(drafts.get(canvasId, target?.id ?? null));
       setSessionId(target?.id ?? null);
       if (target) {
         const loading = useAgentStore.getState().loadLatest(target.id);
@@ -118,7 +140,7 @@ export function useAgentController({
           : loading.then(() => useAgentStore.getState().loadWatches(target.id)));
       }
     },
-    [admin],
+    [admin, canvasId, drafts],
   );
 
   // 打开画布：拉会话列表，默认接着最近的一个
@@ -168,6 +190,9 @@ export function useAgentController({
     );
     return list.at(-1) ?? null;
   }, [activeRun, state.approvals]);
+  const canvasMode = mode === DEFAULT_MODE;
+  const runStatus = activeRun ? state.runs[activeRun]?.status : undefined;
+  const action = composeAction(runStatus, pending);
   /** 会话里进行中的后台等待（多批合并），没有为 null：监听条据此显示，标签页标题也用它 */
   const watch = useMemo(() => summarizeWatches(activeWatches(state)), [state]);
   /** 不用等了：取消还没交给 Agent 的等待，生成照常完成；接口失败的提示由全局请求拦截器弹出 */
@@ -192,39 +217,38 @@ export function useAgentController({
       ? await createAdminAssistantSession({ model_key: modelKey || undefined })
       : await createAgentSession(canvasId, { mode, model_key: modelKey || undefined });
     useAgentStore.getState().upsertSession(created);
+    drafts.created(canvasId, created.id);
     setSessionId(created.id);
     return created;
-  }, [admin, canvasId, mode, modelKey, session]);
+  }, [admin, canvasId, drafts, mode, modelKey, session]);
 
   /** 对审批做决定；接口失败的提示由全局请求拦截器弹出，返回是否成功 */
   const decide = useCallback(
     async (approvalId: string, req: DecideAgentApprovalReq): Promise<"ok" | "failed"> => {
-      // 第一次批准生成时顺带问一次系统通知权限：之后生成结束、需要批准时页面在后台也能提醒；拒绝或不支持就算了
-      if (req.decision === "approve" && state.approvals[approvalId]?.kind === "generate") {
-        ensureNotificationPermission();
-      }
+      if (decidingRef.current) return "failed";
+      decidingRef.current = true;
       try {
+        /** 首次批准生成时尝试开启后台通知。 */
+        if (req.decision === "approve" && state.approvals[approvalId]?.kind === "generate") {
+          ensureNotificationPermission();
+        }
         const decided = await decideAgentApproval(approvalId, req);
-        // 后台助手：决定的结果立刻并进会话，变更单马上从「待审核」变成结果
-        if (admin && sessionId && decided?.id) {
+        /** HTTP 返回早于事件时先更新决定，避免仍然可批准旧单。 */
+        if ((admin || canvasMode) && sessionId && decided?.id === approvalId) {
           useAgentStore.getState().ingestApproval(sessionId, decided);
         }
         if (!admin) void useCreditsStore.getState().refresh();
         return "ok";
       } catch {
         return "failed";
+      } finally {
+        decidingRef.current = false;
       }
     },
-    [admin, sessionId, state.approvals],
+    [admin, canvasMode, sessionId, state.approvals],
   );
 
-  /**
-   * 发送：运行中就是插话，否则发起新一轮。返回是否发出去了（没发出去输入框要保留原文）。
-   * 运行正停在一条提问上时，发消息视为新消息：先拒绝（不回答）这个提问，运行恢复后再把消息作为插话交给 Agent，
-   * Agent 收到的工具结果是「用户没有回答」；拒绝没成功就不发，输入框保留原文。
-   * 停在其他审批（生成、删除、变更单等）上时，卡片保持待确认：消息直接作为插话发出，Agent 服务先扣着，
-   * 等你做出决定、运行重新开始时再交给模型（期间时间线上它显示为排队中，读到后进入对话）。
-   */
+  /** 普通画布先核对输入目的，再决定回答、拒绝附言或插话。后台和短剧助手保留原有契约。 */
   const send = useCallback(
     async (text: string, attachments?: AgentAttachmentReq[]) => {
       const message = text.trim() || (attachments?.length ? "请查看附件。" : "");
@@ -234,6 +258,22 @@ export function useAgentController({
       try {
         const prepared = prepareSend ? await prepareSend() : {};
         if (!prepared) return false;
+        if (canvasMode && sessionId) {
+          const current = useAgentStore.getState().sessions[sessionId] ?? emptySession();
+          if (activeRunId(current) !== activeRun) return false;
+          if (activeRun) {
+            const now = Object.values(current.approvals).findLast(
+              (a) => a.run_id === activeRun && a.status === "pending",
+            );
+            const actual = composeAction(current.runs[activeRun]?.status, now);
+            if (actual !== action || now?.id !== pending?.id || actual === "hold") return false;
+            if (now) {
+              if (attachments?.length) return false;
+              const request = inlineDecision(now, message);
+              return !!request && (await decide(now.id, request)) === "ok";
+            }
+          }
+        }
         if (activeRun) {
           if (
             pending?.kind === "ask" &&
@@ -267,6 +307,9 @@ export function useAgentController({
     },
     [
       activeRun,
+      canvasMode,
+      action,
+      sessionId,
       admin,
       prepareSend,
       decide,
@@ -349,7 +392,13 @@ export function useAgentController({
       } catch {
         return;
       }
+      drafts.remove(canvasId, target.id);
       useAgentStore.getState().removeSession(canvasId, target.id);
+      setLater((old) => {
+        const next = { ...old };
+        delete next[target.id];
+        return next;
+      });
       if (target.id === sessionId) {
         const rest = visibleSessions(
           useAgentStore.getState().sessionsByCanvas[canvasId] ?? [],
@@ -358,7 +407,7 @@ export function useAgentController({
         openSession(rest[0] ?? null);
       }
     },
-    [canvasId, mode, openSession, sessionId],
+    [canvasId, drafts, mode, openSession, sessionId],
   );
 
   const hidePlan = useCallback(
@@ -368,6 +417,11 @@ export function useAgentController({
 
   return {
     /** 展示卡片里的 ref 能去哪：后台助手跳后台页面，其余在画布里定位节点 */
+    canvasMode,
+    draft,
+    action,
+    nextDraft,
+    holdNext,
     scope: (admin ? "admin" : "canvas") as "admin" | "canvas",
     sessions,
     session,

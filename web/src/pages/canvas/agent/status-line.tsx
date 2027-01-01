@@ -19,13 +19,30 @@ function useElapsed(since: number | null) {
 }
 
 /**
- * 消息流末尾的状态行：运行中唯一的实时指示（流光和计时只在这里）。
- * 运行中：品牌小圆点 + 流光文字「思考中… / 正在{工具}…」+ 秒数 + 「Esc 停止」；
- * 等你决定：手形图标 + 静态的「等你确认 ↓」，决定框就在下方。
+ * 画布状态行只显示当前进度，右下角输入框负责停止。嵌入式入口沿用原来的计时和提示。
  */
-export function StatusLine({ line }: { line: StatusLineModel }) {
+export function StatusLine({
+  line,
+  compact = false,
+}: {
+  line: StatusLineModel;
+  compact?: boolean;
+}) {
   const reduce = useReducedMotion();
-  const seconds = useElapsed(line.waiting ? null : line.since);
+  const seconds = useElapsed(line.waiting || compact ? null : line.since);
+  if (compact)
+    return (
+      <motion.div
+        role="status"
+        className="text-muted-foreground min-h-5 text-sm"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: DURATION.fast, ease: EASE_OUT }}
+      >
+        <ShimmerText>{line.text}</ShimmerText>
+      </motion.div>
+    );
   return (
     <motion.div
       role="status"

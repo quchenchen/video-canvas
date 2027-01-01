@@ -52,7 +52,7 @@ const THUMB_BASE =
   "text-muted-foreground hover:bg-chrome-hover hover:text-foreground focus-visible:ring-node-ring/60 grid size-7 place-items-center rounded-lg outline-none transition-colors duration-120 focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40 aria-pressed:text-foreground aria-pressed:bg-foreground/10 [&_svg]:size-3.5";
 
 /** 复制这一轮的回答 */
-function CopyButton({ text }: { text: string }) {
+export function CopyButton({ text }: { text: string }) {
   return (
     <motion.button
       type="button"

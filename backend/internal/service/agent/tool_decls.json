@@ -1119,7 +1119,7 @@
 },
 {
   "name": "show_card",
-  "description": "把有结构的结论用卡片展示给用户，替代大段文字。kind=summary 是结论卡：标题加 1 到 12 行「标签｜值｜徽标」，适合说明查到的对象、状态、清单；kind=table 是对比表：2 到 5 列、1 到 20 行（每行单元格数必须等于列数），适合多行同构数据的对照。卡片之外正文只留一两句过渡或下一步，不要重复卡片里的内容。引用后台对象（模型、渠道、插件、定价设置）或画布节点时在行或单元格里带 ref（type 取 model / channel / plugin / pricing_settings / user / register_settings / smtp_settings / storage / image_processor / node，key 是对象的标识：模型 key、渠道 key、插件 key、节点 id，用户/存储/图片服务用数字 ID，注册设置用 register，邮件服务用 smtp；pricing_settings 不需要 key），前端会渲染成可点击跳转，不要在正文里写路径或网址；外部链接只能放在 sources 里（仅 http/https）。notes 最多 3 条提示，tone 取 ok / warn / bad / info。每一轮最多展示 3 张卡。需要用户回答的问题不要放进卡片，用 ask_user。参数超限或不合法会返回错误，按提示改后重调。",
+  "description": "把有结构的结论用卡片展示给用户，替代大段文字。仅普通画布的 summary 可加 preview：讨论现有分镜表节奏时用 shot_timing（唯一一行 ref 引用分镜表），想试色时用 look_preview（每行 ref 引用一个已有图片节点，不重复）。预览只展示，不能替代生成审批。kind=summary 是结论卡：标题加 1 到 12 行「标签｜值｜徽标」，适合说明查到的对象、状态、清单；kind=table 是对比表：2 到 5 列、1 到 20 行（每行单元格数必须等于列数），适合多行同构数据的对照。卡片之外正文只留一两句过渡或下一步，不要重复卡片里的内容。引用后台对象（模型、渠道、插件、定价设置）或画布节点时在行或单元格里带 ref（type 取 model / channel / plugin / pricing_settings / user / register_settings / smtp_settings / storage / image_processor / node，key 是对象的标识：模型 key、渠道 key、插件 key、节点 id，用户/存储/图片服务用数字 ID，注册设置用 register，邮件服务用 smtp；pricing_settings 不需要 key），前端会渲染成可点击跳转，不要在正文里写路径或网址；外部链接只能放在 sources 里（仅 http/https）。notes 最多 3 条提示，tone 取 ok / warn / bad / info。每一轮最多展示 3 张卡。需要用户回答的问题不要放进卡片，用 ask_user。参数超限或不合法会返回错误，按提示改后重调。",
   "parameters": {
     "type": "object",
     "required": [
@@ -1135,6 +1135,11 @@
           "table"
         ],
         "description": "summary 结论卡；table 对比表"
+      },
+      "preview": {
+        "type": "string",
+        "enum": ["shot_timing", "look_preview"],
+        "description": "可选，仅普通画布 summary 使用。shot_timing 只引用一个分镜表，look_preview 引用 1 到 12 个已有图片节点。每行 ref.type=node、ref.key=真实节点 id，label 和 value 用简短说明，不能传网址、代码或价格。"
       },
       "title": {
         "type": "string",

@@ -61,7 +61,7 @@ export type AgentEditorHandle = {
   /** 在光标处插入文字 */
   insertText: (text: string) => void;
   /** 整个换成这段消息文本（里面的 @[名字](类型:id) 还原成 chip），光标放到末尾 */
-  setText: (text: string) => void;
+  setText: (text: string, focus?: boolean) => void;
   /** 清空 */
   clear: () => void;
   /** 把焦点放回编辑器 */
@@ -571,8 +571,11 @@ export function AgentEditor({
       insertText: (text) => {
         editor?.chain().focus().insertContent(text).run();
       },
-      setText: (text) => {
-        editor?.chain().setContent(messageToDoc(text)).focus("end").run();
+      setText: (text, focus = true) => {
+        if (!editor) return;
+        const chain = editor.chain().setContent(messageToDoc(text));
+        if (focus) chain.focus("end");
+        chain.run();
       },
       clear: () => {
         editor?.commands.clearContent(true);

@@ -1,7 +1,8 @@
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 import {
   Check,
   ClipboardList,
-  CornerDownRight,
   FilePen,
   Hand,
   MessageCircleQuestion,
@@ -14,6 +15,7 @@ import {
 
 import type {
   AgentApprovalDto,
+  AgentAskPayload,
   AdminSecretResult,
   AdminTestRunPayload,
   AdminTestRunResult,
@@ -27,7 +29,7 @@ import {
   resultSummary,
 } from "@/utils/admin/assistant/change-order";
 import { formatSeconds } from "@/utils/agent/activity";
-import { askAnsweredRows, askCount } from "@/utils/agent/ask";
+import { askAnsweredRows, askCount, askQuestions } from "@/utils/agent/ask";
 
 import { ApprovalCard } from "./approval-card";
 import { approvalTitle, deletePayload } from "./approval-title";
@@ -48,14 +50,41 @@ const safeResultLink = (url?: string) =>
 /**
  * 消息流里的审批 / 提问：等你决定时（运行正停在它上面）直接是完整的交互卡片 ApprovalCard；
  * 变更单执行后原地变成结果卡 ChangeResultCard；其余情况只占一行——决定后写明结果（拒绝的理由、你的回答跟在后面），
- * 答过的提问是「↳ 问题 回答」，跳过的提问是「↳ 跳过了这个问题」。
+ * 提问和回复分行，给完整题干和长回答各自留出宽度。
  */
 export function ApprovalRow({ approvalId, ctl }: { approvalId: string; ctl: AgentController }) {
+  const { t } = useTranslation("agent");
   const approval = ctl.state.approvals[approvalId];
   if (!approval) return null;
-  // 运行正停在这条审批上：完整的交互卡片（过期、运行已结束而仍待决定的单子只读，走下面的一行）
-  if (approval.status === "pending" && ctl.pending?.id === approval.id)
-    return <ApprovalCard approval={approval} ctl={ctl} />;
+  /** 单道开放题只留一处编辑，在消息里读题，在主输入框作答。 */
+  if (approval.status === "pending" && ctl.pending?.id === approval.id) {
+    if (!ctl.canvasMode || approval.kind !== "ask")
+      return <ApprovalCard approval={approval} ctl={ctl} />;
+    const questions = askQuestions(approval.payload as AgentAskPayload);
+    const single = questions.length === 1 && ["text", "number", "url"].includes(questions[0].kind);
+    return (
+      <div className="flex min-w-0 flex-col items-start gap-1">
+        {single ? (
+          <p className="w-full text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
+            {questions[0].question}
+          </p>
+        ) : (
+          <div className="w-full min-w-0">
+            <ApprovalCard approval={approval} ctl={ctl} />
+          </div>
+        )}
+        <Button
+          size="xs"
+          variant="ghost"
+          className="text-muted-foreground"
+          disabled={ctl.sending}
+          onClick={() => void ctl.decide(approval.id, { decision: "reject" })}
+        >
+          {t("compose.skip")}
+        </Button>
+      </div>
+    );
+  }
   // 变更单执行后：原地变成结果卡（读不出内容或结果的，退回一行摘要）
   if (
     approval.kind === "admin_change" &&
@@ -168,45 +197,39 @@ export function ApprovalRow({ approvalId, ctl }: { approvalId: string; ctl: Agen
       ? approval.quote_credits
       : null;
 
-  // 答过的提问（设计稿 6.12）：每题一行「↳ 问题  答案」挂在过程轨上，问题淡、答案实；选填没答的写「没回答」
+  /** 记录不复用审批的单行摘要，长文本、换行和连续字符都需要完整可见。 */
   const rows = ask && !pending && approval.status !== "rejected" ? askAnsweredRows(approval) : [];
   const rowClass =
-    "text-muted-foreground flex h-7 min-w-0 items-center gap-2 text-[12.5px] whitespace-nowrap [&_svg]:size-3.5 [&_svg]:shrink-0";
+    "flex w-full min-w-0 flex-col items-start gap-2 text-[13.5px] leading-relaxed wrap-anywhere whitespace-pre-wrap";
   const answerRow = (question: string, reply: string, key?: number) => (
     <div key={key} aria-label={`你的回答：${reply || "没回答"}`} className={rowClass}>
-      <CornerDownRight />
-      <span className="max-w-[55%] truncate">{question}</span>
+      <span className="text-foreground/90 w-full">{question}</span>
       <span
-        className={cn("min-w-0 truncate", reply ? "text-foreground font-medium" : "opacity-70")}
+        className={cn(
+          "max-w-[88%] self-end",
+          reply ? "bg-foreground/7 rounded-2xl px-3 py-2" : "text-muted-foreground text-xs",
+        )}
       >
         {reply || "没回答"}
       </span>
     </div>
   );
   if (ask && !pending && approval.status === "rejected" && !answer) {
-    // 跳过的提问（用户改发了新消息）：多题收成一行「跳过了 N 个问题」
     const count = askCount(approval);
+    const skipped = count > 1 ? `跳过了 ${count} 个问题` : "跳过了这个问题";
     return (
-      <div
-        aria-label={count > 1 ? `跳过了 ${count} 个问题` : "跳过了这个问题"}
-        className={rowClass}
-      >
-        <CornerDownRight />
-        {count > 1 ? (
-          <span className="min-w-0 truncate">跳过了 {count} 个问题</span>
-        ) : (
-          <>
-            <span className="max-w-[55%] truncate">{title}</span>
-            <span className="min-w-0 truncate">跳过了这个问题</span>
-          </>
-        )}
+      <div aria-label={skipped} className={rowClass}>
+        {count === 1 && <span className="w-full">{title}</span>}
+        <span className="text-muted-foreground text-xs">{skipped}</span>
       </div>
     );
   }
   if (rows.length === 1) return answerRow(rows[0].question, rows[0].answer);
   if (rows.length > 1)
     return (
-      <div className="flex flex-col">{rows.map((r, i) => answerRow(r.question, r.answer, i))}</div>
+      <div className="flex min-w-0 flex-col gap-4">
+        {rows.map((r, i) => answerRow(r.question, r.answer, i))}
+      </div>
     );
   if (ask && !pending && answer) return answerRow(title, answer);
 
@@ -226,7 +249,7 @@ export function ApprovalRow({ approvalId, ctl }: { approvalId: string; ctl: Agen
         title={trial ? text : undefined}
         className={cn(
           "min-w-0",
-          trial ? "wrap-anywhere" : "truncate",
+          ask ? "wrap-anywhere whitespace-pre-wrap" : trial ? "wrap-anywhere" : "truncate",
           pending && "text-foreground",
         )}
       >

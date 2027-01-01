@@ -317,11 +317,11 @@
         opacity: 1;
         transition-duration: var(--d-base);
       }
-      .node[data-v="b"][data-state="loading"] .play .tri {
+      .node[data-v="b"][data-spinner] .play .tri {
         opacity: 0;
         transform: scale(0.6);
       }
-      .node[data-v="b"][data-state="loading"] .play .ring {
+      .node[data-v="b"][data-spinner] .play .ring {
         opacity: 1;
         transform: scale(1);
       }
@@ -330,6 +330,7 @@
         box-shadow: none;
         backdrop-filter: none;
       }
+      .node[data-v="b"][data-state="loading"]:not([data-spinner]) .play,
       .node[data-v="b"][data-state="idle"] .play {
         background: oklch(0 0 0 / 0.55);
         box-shadow: 0 6px 16px oklch(0 0 0 / 0.25);
@@ -477,7 +478,7 @@
         {
           v: "b",
           title: "B · 封面压暗 + 居中 spinner",
-          desc: "点击后封面叠一层 black/30 压暗（180ms 淡入），按钮背景消失只留旋转环；就绪后遮罩和环一起淡出，video 淡入。",
+          desc: "点击后立即压暗封面，120ms 后仍在加载才显示旋转环。首帧就绪立即淡入视频。",
         },
         {
           v: "c",
@@ -485,7 +486,7 @@
           desc: "按钮缩小到 92% 并变淡，封面上一道斜向高光自左向右循环扫过（沿用生成中骨架屏的语言）；就绪后高光淡出，video 淡入。",
         },
       ];
-      const MIN_SHOW = 320; // 加载态至少显示这么久，避免极快网络下环一闪而过
+      const SPINNER_DELAY = 120;
 
       const tri =
         '<svg class="tri" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
@@ -528,9 +529,14 @@
         const node = col.querySelector(".node");
         const label = { idle: "封面", loading: "加载中", playing: "播放中", paused: "已暂停" };
         let timer = null;
+        let spinner = null;
 
         const set = (s) => {
           node.dataset.state = s;
+          if (s !== "loading") {
+            clearTimeout(spinner);
+            delete node.dataset.spinner;
+          }
           col.querySelector('[data-role="state"]').textContent = label[s];
           col.querySelector('[data-role="sel"]').textContent =
             node.dataset.selected === "true" ? "是" : "否";
@@ -550,7 +556,7 @@
           if (node.dataset.state !== "idle") return;
           node.dataset.selected = "true"; // 点击节点即选中
           set("loading");
-          const started = performance.now();
+          spinner = setTimeout(() => { node.dataset.spinner = "true"; }, SPINNER_DELAY);
           const wait = +$("delay").value;
           clearTimeout(timer);
           timer = setTimeout(() => {
@@ -559,8 +565,7 @@
               flash(col, "视频加载失败，已退回封面");
               return;
             }
-            const rest = Math.max(0, MIN_SHOW - (performance.now() - started));
-            timer = setTimeout(() => set("playing"), rest);
+            set("playing");
           }, wait);
         });
 

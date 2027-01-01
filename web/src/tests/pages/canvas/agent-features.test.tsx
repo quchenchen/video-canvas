@@ -16,10 +16,11 @@ import type { AgentComposer as AgentComposerType } from "@/pages/canvas/agent/ag
 describe("AgentEmpty：副标题可选", () => {
   const starters = [{ icon: (() => null) as never, text: "核对价格" }];
 
-  test("画布欢迎区显示品牌标识与三个创作入口", () => {
+  test("画布欢迎区提供问答与原有创作入口", () => {
     const html = renderToStaticMarkup(<AgentEmpty onStarter={() => {}} />);
     expect(html).toContain('data-slot="logo"');
     expect(html).toContain("小镜助手");
+    expect(html).toContain("聊聊剪辑节奏");
     expect(html).toContain("剧本拆分镜");
     expect(html).toContain("人物资产清单");
     expect(html).toContain("按场景整理画布");
@@ -196,7 +197,96 @@ describe("AgentComposer：画布能力开关", () => {
   const has = (container: HTMLElement, label: string) =>
     container.querySelector(`[aria-label="${label}"]`) !== null;
 
-  test("缺省：附件、插入模型、插入技能都在（画布现状），占位文字是画布的", async () => {
+  test("画布思考中且没有输入时，右下角原发送键变为圆形停止键", async () => {
+    let sent = 0,
+      stopped = 0;
+    await mount({
+      text: "  ",
+      busy: true,
+      onSend: () => sent++,
+      onStop: () => stopped++,
+      canvasInput: { action: "steer", next: "", onHold: () => {}, onRestore: () => {} },
+    });
+    const buttons = container.querySelectorAll<HTMLButtonElement>("button");
+    expect(buttons).toHaveLength(3);
+    const last = buttons[buttons.length - 1];
+    expect(last.getAttribute("aria-label")).toBe("停止本轮");
+    expect(last.classList.contains("rounded-full")).toBe(true);
+    expect(last.querySelectorAll("svg.lucide-square")).toHaveLength(1);
+    expect(last.disabled).toBe(false);
+    last.click();
+    expect(stopped).toBe(1);
+    expect(sent).toBe(0);
+  });
+  for (const action of ["answer", "revise"] as const) {
+    test(`等待 ${action} 时仍显示发送箭头，避免误停本轮`, async () => {
+      await mount({
+        busy: true,
+        canvasInput: { action, next: "", onHold: () => {}, onRestore: () => {} },
+      });
+      expect(has(container, "停止本轮")).toBe(false);
+      const button = container.querySelectorAll<HTMLButtonElement>("button")[2];
+      expect(button.querySelectorAll("svg.lucide-arrow-up")).toHaveLength(1);
+      expect(button.disabled).toBe(true);
+    });
+  }
+  for (const action of ["send", "steer", "answer", "revise", "hold"] as const) {
+    test(`普通画布 ${action} 只保留加号、模型和图标发送，不占用额外一行`, async () => {
+      let sent = 0;
+      const label = {
+        send: "发送",
+        steer: "补充本轮",
+        answer: "提交回答",
+        revise: "发修改意见",
+        hold: "等待状态同步",
+      }[action];
+      await mount({
+        text: "水电费",
+        busy: action !== "send",
+        onSend: () => sent++,
+        canvasInput: { action, next: "", onHold: () => {}, onRestore: () => {} },
+      });
+      expect(container.textContent).not.toMatch(
+        /阶段已变|转为回答|转为修改意见|留到下轮|旧方案|提交回答|正在准备|下一步读取/,
+      );
+      expect(has(container, "添加附件")).toBe(true);
+      expect(has(container, "Agent 模型")).toBe(true);
+      expect(has(container, "插入模型")).toBe(false);
+      expect(has(container, "插入技能")).toBe(false);
+      expect(container.querySelectorAll("button")).toHaveLength(3);
+      const button = container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+      expect(button?.classList.contains("rounded-full")).toBe(true);
+      expect(button?.querySelector("svg")).toBeTruthy();
+      expect(button?.textContent).toBe("");
+      button?.click();
+      expect(sent).toBe(action === "hold" ? 0 : 1);
+    });
+  }
+  test("未处理的草稿不在输入框上方展开，仍能从加号菜单找回", async () => {
+    await mount({
+      canvasInput: { action: "send", next: "下轮再做分镜", onHold: () => {}, onRestore: () => {} },
+    });
+    expect(container.textContent).not.toContain("下轮再做分镜");
+    expect(container.querySelectorAll("button")).toHaveLength(3);
+  });
+  test("不合规的回答不能发送，也不抢占输入空间", async () => {
+    await mount({
+      busy: true,
+      text: "暂时跳过",
+      canvasInput: {
+        action: "answer",
+        invalid: "请按问题要求在卡片中作答",
+        next: "",
+        onHold: () => {},
+        onRestore: () => {},
+      },
+    });
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="提交回答"]')?.disabled).toBe(
+      true,
+    );
+    expect(container.textContent).not.toContain("请按问题要求在卡片中作答");
+  });
+  test("兼容嵌入入口：附件、插入模型、插入技能都在，占位文字是画布的", async () => {
     await mount();
     expect(has(container, "添加附件")).toBe(true);
     expect(has(container, "插入模型")).toBe(true);

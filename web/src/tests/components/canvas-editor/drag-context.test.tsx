@@ -497,6 +497,31 @@ test("移除最后一个节点后显示空画布提示，添加节点后收起",
   }
 });
 
+test("小镜顶栏保留新对话、停靠切换、设置与收起，不提供全屏展开", async () => {
+  const editor = await mountEditor("personal");
+  try {
+    await editor.dom.act(async () => {
+      editor.dom.win.dispatchEvent(
+        new editor.dom.win.KeyboardEvent("keydown", { key: "/", ctrlKey: true }),
+      );
+    });
+    const panel = editor.view.container
+      .querySelector(".agent-composer")
+      ?.closest('[role="dialog"]');
+    const controls = Array.from(panel?.querySelectorAll("header button") ?? [], (button) =>
+      button.getAttribute("aria-label"),
+    );
+    expect(controls).toContain("新对话");
+    expect(controls).toContain("Agent 设置");
+    expect(controls).toContain("收起 Agent");
+    expect(controls.some((label) => label === "改为浮窗" || label === "停靠到右侧")).toBe(true);
+    expect(controls).not.toContain("展开对话");
+    expect(controls).not.toContain("还原对话");
+  } finally {
+    await editor.dispose();
+  }
+});
+
 test("Agent 浮窗跟随画布选区并显示最新节点标题", async () => {
   const editor = await mountEditor("personal");
   try {

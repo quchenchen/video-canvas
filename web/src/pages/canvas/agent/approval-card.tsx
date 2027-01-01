@@ -1,4 +1,13 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { DraftGuard } from "./draft-guard";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 import { motion } from "motion/react";
 import {
   ClipboardList,
@@ -42,6 +51,7 @@ import { AdminChangeDetail } from "./admin-change-detail";
 import { AdminSecretDetail, AdminTestRunDetail } from "./admin-approval-detail";
 import { AskForm } from "./ask-form";
 import { approvalTitle, deletePayload } from "./approval-title";
+import { GenerationSelection } from "./preview-results";
 import { MoreButton, useFold } from "./fold-list";
 
 /** 审批卡里的一个编号选项 */
@@ -165,6 +175,8 @@ export function ApprovalCard({
 }
 
 function DecisionCard({ approval, ctl }: { approval: AgentApprovalDto; ctl: AgentController }) {
+  const { t } = useTranslation("agent");
+  const guard = useContext(DraftGuard);
   const credits = useCreditsStore((s) => s.credits);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -314,6 +326,17 @@ function DecisionCard({ approval, ctl }: { approval: AgentApprovalDto; ctl: Agen
     }
   }
 
+  if (ctl.canvasMode && (gen || del)) {
+    if (guard?.blocked || ctl.sending) {
+      for (const option of options) {
+        option.disabled = true;
+        if (option.key === "approve") option.note = t("compose.finishDraft");
+      }
+    }
+    const explain = options.find((o) => o.key === "explain");
+    if (explain && guard) explain.label = t("compose.revise");
+  }
+
   const firstEnabled = Math.max(
     0,
     options.findIndex((o) => !o.disabled),
@@ -327,8 +350,9 @@ function DecisionCard({ approval, ctl }: { approval: AgentApprovalDto; ctl: Agen
   useEffect(() => {
     const focused = document.activeElement;
     if (focused && focused !== document.body) return;
+    if (ctl.canvasMode && (gen || del)) return;
     buttons.current.find((b) => b && !b.disabled)?.focus({ preventScroll: true });
-  }, [approval.id]);
+  }, [approval.id, ctl.canvasMode, gen, del]);
   // 卡片消失（决定后变成记录行）时撤掉画布上的删除高亮：此时鼠标不会再触发 mouseleave
   useEffect(() => {
     if (!isDelete) return;
@@ -352,6 +376,10 @@ function DecisionCard({ approval, ctl }: { approval: AgentApprovalDto; ctl: Agen
     const option = options[i];
     if (!option || option.disabled || busy) return;
     setIdx(i);
+    if (option.key === "explain" && guard && (gen || del)) {
+      guard.focus();
+      return;
+    }
     if (option.input) {
       setEditing(true);
       return;
@@ -371,6 +399,7 @@ function DecisionCard({ approval, ctl }: { approval: AgentApprovalDto; ctl: Agen
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (secret || editing || (e.target as HTMLElement).closest("input, [role=checkbox]")) return;
+    if (ctl.canvasMode && (gen || del) && /^[1-9]$/.test(e.key)) return;
     if (/^[1-9]$/.test(e.key) && Number(e.key) <= options.length) {
       e.preventDefault();
       choose(Number(e.key) - 1);
@@ -429,45 +458,56 @@ function DecisionCard({ approval, ctl }: { approval: AgentApprovalDto; ctl: Agen
         />
       )}
 
-      {items > 0 && (
-        <div className="flex flex-col gap-0.5">
-          {del && del.outputs.some(Boolean) && (
-            <p className="text-destructive text-xs">
-              含 {del.outputs.filter(Boolean).length} 个产物
-            </p>
-          )}
-          <ul className="flex flex-col gap-0.5">
-            {Array.from({ length: fold.visible }, (_, i) => {
-              const label = gen ? gen.items[i].label : (del?.labels[i] ?? del?.node_ids[i]);
-              return (
-                <li key={i} className="flex items-center gap-2 py-0.5 text-xs">
-                  <Checkbox
-                    checked={picks[i]}
-                    disabled={busy}
-                    onCheckedChange={(on) =>
-                      setPicks((prev) => prev.map((v, j) => (j === i ? on === true : v)))
-                    }
-                    aria-label={`${gen ? "生成" : "删除"}「${label}」`}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{label}</span>
-                  {gen && (
-                    <>
-                      <span className="text-muted-foreground shrink-0">
-                        {gen.items[i].model_name}
-                        {gen.items[i].count > 1 && ` × ${gen.items[i].count}`}
-                      </span>
-                      <span className="text-credit shrink-0 tabular-nums">
-                        ✦ {gen.items[i].price * gen.items[i].count}
-                      </span>
-                    </>
-                  )}
-                  {del?.outputs[i] && <span className="text-destructive shrink-0">含产物</span>}
-                </li>
-              );
-            })}
-          </ul>
-          <MoreButton count={fold.hidden} onClick={fold.expand} />
-        </div>
+      {gen && ctl.canvasMode ? (
+        <GenerationSelection
+          items={gen.items}
+          picks={picks}
+          disabled={busy}
+          toggle={(index) =>
+            setPicks((prev) => prev.map((value, i) => (i === index ? !value : value)))
+          }
+        />
+      ) : (
+        items > 0 && (
+          <div className="flex flex-col gap-0.5">
+            {del && del.outputs.some(Boolean) && (
+              <p className="text-destructive text-xs">
+                含 {del.outputs.filter(Boolean).length} 个产物
+              </p>
+            )}
+            <ul className="flex flex-col gap-0.5">
+              {Array.from({ length: fold.visible }, (_, i) => {
+                const label = gen ? gen.items[i].label : (del?.labels[i] ?? del?.node_ids[i]);
+                return (
+                  <li key={i} className="flex items-center gap-2 py-0.5 text-xs">
+                    <Checkbox
+                      checked={picks[i]}
+                      disabled={busy}
+                      onCheckedChange={(on) =>
+                        setPicks((prev) => prev.map((v, j) => (j === i ? on === true : v)))
+                      }
+                      aria-label={`${gen ? "生成" : "删除"}「${label}」`}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{label}</span>
+                    {gen && (
+                      <>
+                        <span className="text-muted-foreground shrink-0">
+                          {gen.items[i].model_name}
+                          {gen.items[i].count > 1 && ` × ${gen.items[i].count}`}
+                        </span>
+                        <span className="text-credit shrink-0 tabular-nums">
+                          ✦ {gen.items[i].price * gen.items[i].count}
+                        </span>
+                      </>
+                    )}
+                    {del?.outputs[i] && <span className="text-destructive shrink-0">含产物</span>}
+                  </li>
+                );
+              })}
+            </ul>
+            <MoreButton count={fold.hidden} onClick={fold.expand} />
+          </div>
+        )
       )}
 
       {!secret && (

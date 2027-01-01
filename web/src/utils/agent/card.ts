@@ -25,7 +25,15 @@ export type CardNote = { tone: CardTone; text: string };
 export type CardSource = { title: string; url?: string };
 
 type CardBase = { title: string; tone: CardTone; notes: CardNote[]; sources: CardSource[] };
-export type SummaryCard = CardBase & { kind: "summary"; rows: CardSummaryRow[] };
+/** 保留摘要正文，旧客户端或画布目标失效时仍可阅读。 */
+export type SummaryCard = CardBase & {
+  /** 结论卡 */
+  kind: "summary";
+  /** 每行说明及目标 */
+  rows: CardSummaryRow[];
+  /** 仅画布支持的本地交互 */
+  preview?: "shot_timing" | "look_preview";
+};
 export type TableCard = CardBase & {
   kind: "table";
   columns: string[];
@@ -113,7 +121,14 @@ export function parseCard(raw: unknown): AgentCard | null {
         ...(ref && { ref }),
       });
     }
-    return { kind: "summary", ...base, rows };
+    const preview = raw.preview;
+    const ids = rows.map((row) => (row.ref?.type === "node" ? row.ref.key : undefined));
+    const interactive =
+      ((preview === "shot_timing" && rows.length === 1) ||
+        (preview === "look_preview" && rows.length <= 12)) &&
+      ids.every((id) => id && id.length <= 200 && !/[\s()]/.test(id)) &&
+      new Set(ids).size === rows.length;
+    return { kind: "summary", ...base, rows, ...(interactive && { preview }) };
   }
   if (raw.kind === "table") {
     if (!Array.isArray(raw.columns) || raw.columns.length < 2) return null;

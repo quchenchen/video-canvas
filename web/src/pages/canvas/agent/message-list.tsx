@@ -36,11 +36,13 @@ import type { RefNode } from "@/utils/agent/selection-refs";
 import type { NodeOption } from "./agent-editor";
 import { SelectionRefs } from "./selection-refs";
 import { ApprovalRow } from "./approval-row";
+import { GenerationResults } from "./preview-results";
+import { MediaCard } from "./media-card";
 import { InfoCard } from "./info-card";
 import { ContextChips } from "./context-chips";
 import { Markdown } from "./markdown";
 import { MessageAttachments } from "./message-attachments";
-import { RunFeedback } from "./run-feedback";
+import { CopyButton, RunFeedback } from "./run-feedback";
 import { ChangesPanel, ChangesPill, useRunChanges } from "./run-summary";
 import { ShimmerText } from "./shimmer-text";
 import { StatusLine } from "./status-line";
@@ -92,8 +94,11 @@ export function MessageList({
   showThinking,
   nodes,
   refNodes,
+  preview,
   onScrolled,
 }: {
+  /** 本地选区预览不进入会话历史。 */
+  preview?: ReactNode;
   ctl: AgentController;
   showThinking: boolean;
   /** 画布上现有的节点：改动摘要取名字 */
@@ -117,7 +122,7 @@ export function MessageList({
   const body = ctl.timeline.filter((item) => !isQueued(item));
   /** 每轮的改动摘要和反馈合成回答下面的一行底栏 */
   const entries = withRunFooters(body);
-  /** 最后一轮的底栏常显复制和评价，历史轮悬停才出现 */
+  /** 嵌入式助手的历史评价在悬停时显示，画布上的复制入口始终可见。 */
   const lastFooterKey = entries.findLast((e) => e.kind === "footer")?.key;
 
   /** 上次看到的内容高度：只有内容真的变高了，才算「有新内容」 */
@@ -188,6 +193,8 @@ export function MessageList({
       >
         <div ref={content} className="relative flex flex-col gap-3 px-4 pt-3 pb-2">
           {entries.map((entry) => {
+            if (ctl.canvasMode && entry.kind === "footer" && !entry.copyText && !entry.summary)
+              return null;
             if (entry.kind === "item") {
               const { item } = entry;
               if (item.type === "assistant" && item.streaming && !item.text) return null;
@@ -228,8 +235,15 @@ export function MessageList({
           })}
           {/* popLayout：状态行退场时不再占位，上面的底栏直接接在它的位置，内容高度不会先多后少 */}
           <AnimatePresence mode="popLayout">
-            {ctl.statusLine && <StatusLine key={ctl.statusLine.runId} line={ctl.statusLine} />}
+            {ctl.statusLine && !(ctl.canvasMode && ctl.pending && ctl.statusLine.waiting) && (
+              <StatusLine
+                key={ctl.statusLine.runId}
+                line={ctl.statusLine}
+                compact={ctl.canvasMode}
+              />
+            )}
           </AnimatePresence>
+          {preview}
         </div>
       </div>
       {/* 顶部的加载提示悬浮在列表上，不占文档流：出现和消失都不会让内容位移 */}
@@ -283,7 +297,7 @@ export function MessageList({
   );
 }
 
-/** 一轮回答下面的底栏：改动胶囊 + 复制 + 评价，改动明细在下方展开 */
+/** 画布回答只保留复制，改动记录单独展开。嵌入式助手沿用评价条。 */
 function RunFooter({
   entry,
   ctl,
@@ -295,8 +309,10 @@ function RunFooter({
   nodes: NodeOption[];
   quiet: boolean;
 }) {
-  if (!entry.summary)
+  if (!entry.summary) {
+    if (ctl.canvasMode) return <CopyButton text={entry.copyText} />;
     return <RunFeedback runId={entry.runId} ctl={ctl} copyText={entry.copyText} quiet={quiet} />;
+  }
   return (
     <RunFooterWithChanges
       entry={entry}
@@ -322,6 +338,16 @@ function RunFooterWithChanges({
   quiet: boolean;
 }) {
   const changes = useRunChanges(summary, ctl, nodes);
+  if (ctl.canvasMode)
+    return (
+      <div className="flex min-w-0 flex-col gap-2 text-xs">
+        <div className="flex items-center gap-1">
+          {entry.copyText && <CopyButton text={entry.copyText} />}
+          <ChangesPill changes={changes} />
+        </div>
+        <ChangesPanel changes={changes} />
+      </div>
+    );
   return (
     <RunFeedback
       runId={entry.runId}
@@ -371,9 +397,20 @@ function Item({
       return <Assistant item={item} showThinking={showThinking} copied={copied} />;
     case "activity":
       return <ActivityGroup item={item} />;
-    case "approval":
-      return <ApprovalRow approvalId={item.approvalId} ctl={ctl} />;
+    case "approval": {
+      const approval = ctl.state.approvals[item.approvalId];
+      return (
+        <>
+          <ApprovalRow approvalId={item.approvalId} ctl={ctl} />
+          {ctl.canvasMode && approval?.kind === "generate" && approval.status === "executed" && (
+            <GenerationResults approval={approval} ctl={ctl} />
+          )}
+        </>
+      );
+    }
     case "card":
+      if (ctl.canvasMode && item.card.kind === "summary" && item.card.preview)
+        return <MediaCard card={item.card} ctl={ctl} />;
       return <InfoCard card={item.card} scope={ctl.scope} />;
     case "status":
       return <StatusCard item={item} ctl={ctl} />;

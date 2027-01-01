@@ -1,6 +1,14 @@
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { motion } from "motion/react";
-import { ArrowUpRight, Clapperboard, LayoutGrid, Users, type LucideIcon } from "lucide-react";
+import {
+  MessageSquareText,
+  ArrowUpRight,
+  Clapperboard,
+  LayoutGrid,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 
 import { Logo } from "@/components/brand/logo";
 import { TAP_CARD } from "@/lib/motion";
@@ -61,6 +69,14 @@ export function AgentEmpty({
   /** 使用连镜标识及统一的欢迎区布局。 */
   branded?: boolean;
 }) {
+  const { t } = useTranslation("agent");
+  const starters: AgentEmptyCopy["starters"] =
+    copy === DEFAULT_COPY
+      ? [
+          { icon: MessageSquareText, label: t("reply.suggest"), text: t("reply.question") },
+          ...copy.starters,
+        ]
+      : copy.starters;
   return (
     <div className="agent-scroll flex min-h-0 flex-1 flex-col px-5 py-5">
       <div
@@ -98,7 +114,7 @@ export function AgentEmpty({
           )}
         </div>
         <div className={cn("flex w-full flex-col gap-1.5", !branded && "mb-4")}>
-          {copy.starters.map(({ icon: Icon, text, label, description }) => (
+          {starters.map(({ icon: Icon, text, label, description }) => (
             <motion.button
               key={text}
               type="button"
@@ -121,7 +137,7 @@ export function AgentEmpty({
                 <span className={branded ? "block font-medium" : "block truncate"}>
                   {label ?? text}
                 </span>
-                {description && (
+                {description && copy !== DEFAULT_COPY && (
                   <span className="text-muted-foreground block text-[11px] leading-4">
                     {description}
                   </span>

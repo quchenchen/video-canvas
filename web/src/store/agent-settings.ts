@@ -79,7 +79,7 @@ export const useAgentSettings = create<AgentSettings>()(
       modelKey: "",
       showThinking: false,
       offset: null,
-      docked: false,
+      docked: true,
       dockWidth: DOCK_WIDTH.default,
       pet: { ...DEFAULT_PET_SETTINGS },
       patch: (next) => set(next),

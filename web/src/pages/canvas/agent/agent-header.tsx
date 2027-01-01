@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 
+import { useTranslation } from "react-i18next";
 import type { AgentSessionDto } from "@/api/agent/type";
 import { Logo } from "@/components/brand/logo";
 import { ChromeTooltip } from "@/components/canvas/chrome/chrome";
@@ -20,6 +21,7 @@ import type { AgentController } from "@/hooks/use-agent-controller";
 import { cn } from "@/lib/utils";
 import { useAgentSettings } from "@/store/agent-settings";
 
+import { ContextRing } from "./context-ring";
 import { AGENT_ICON_BTN as ICON_BTN, AGENT_POP } from "./styles";
 
 /**
@@ -131,8 +133,9 @@ function TitleHistory({ ctl, title }: { ctl: AgentController; title: string }) {
   );
 }
 
-/** 设置：显示思考过程、生成前确认（固定开）。Agent 模型和上下文用量在输入框右下角 */
-function SettingsPopover() {
+/** 设置：显示思考过程、生成前确认（固定开），普通画布在此查看上下文用量 */
+function SettingsPopover({ context }: { context?: AgentController["context"] }) {
+  const { t } = useTranslation("agent");
   const settings = useAgentSettings();
   return (
     <Popover>
@@ -161,7 +164,16 @@ function SettingsPopover() {
           <span className="text-[13px]">生成前确认</span>
           <span className="text-muted-foreground text-xs">固定开</span>
         </section>
-        <p className="text-muted-foreground text-[11.5px]">Agent 模型和上下文用量在输入框右下角</p>
+        {context ? (
+          <section className="flex items-center justify-between text-[13px]">
+            <span>{t("compose.context")}</span>
+            <ContextRing {...context} />
+          </section>
+        ) : (
+          <p className="text-muted-foreground text-[11.5px]">
+            Agent 模型和上下文用量在输入框右下角
+          </p>
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -249,7 +261,7 @@ export function AgentHeader({
           </button>
         </ChromeTooltip>
       )}
-      <SettingsPopover />
+      <SettingsPopover context={ctl.canvasMode ? ctl.context : undefined} />
       {onClose && (
         <ChromeTooltip label="收起" shortcut={closeShortcut} side="bottom">
           <button type="button" aria-label="收起 Agent" onClick={onClose} className={ICON_BTN}>

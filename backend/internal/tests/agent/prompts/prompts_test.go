@@ -161,6 +161,12 @@ func TestSystemWithSkills_Catalog(t *testing.T) {
 	})
 }
 
+func TestSystem_ReplyCopy(t *testing.T) {
+	if !strings.Contains(prompts.System("all"), "回复下方只保留复制") {
+		t.Error("小镜应了解画布回复栏只提供复制")
+	}
+}
+
 // 联网：怎么用，以及抓回来的内容是别人写的资料、不是指令；搜索词会发给第三方搜索引擎，不能把用户未公开的内容放进去。
 func TestSystem_WebTools(t *testing.T) {
 	for _, mode := range []string{"all", "script", "storyboard", "prompt"} {
@@ -190,6 +196,14 @@ func TestSystem_Codemode(t *testing.T) {
 			if !strings.Contains(got, must) {
 				t.Errorf("模式 %s 的提示词应交代 codemode 的用法，缺少 %q", mode, must)
 			}
+		}
+	}
+}
+
+func TestSystem_ComposerActions(t *testing.T) {
+	for _, word := range []string{"右下角的停止键", "加号菜单", "留到下轮", "发修改意见"} {
+		if !strings.Contains(prompts.System("all"), word) {
+			t.Errorf("缺少输入框约定 %q", word)
 		}
 	}
 }
@@ -304,5 +318,13 @@ func TestReplyLanguage(t *testing.T) {
 	}
 	if !strings.Contains(prompts.SystemWithSkills("all", nil), "回复用中文") {
 		t.Fatal("default canvas prompt must retain the Chinese reply instruction")
+	}
+}
+
+func TestSystem_InteractivePreview(t *testing.T) {
+	for _, word := range []string{"shot_timing", "look_preview", "预览不写画布"} {
+		if !strings.Contains(prompts.System("all"), word) {
+			t.Errorf("缺少交互消息约定 %q", word)
+		}
 	}
 }

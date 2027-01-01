@@ -192,3 +192,20 @@ test("table 可以到 20 行、5 列；summary 可以到 12 行", () => {
   );
   ok(summary({ rows: Array.from({ length: 12 }, (_, i) => ({ label: "k" + i, value: "v" })) }));
 });
+
+test("交互摘要保留封闭的预览类型和节点引用，拒绝执行载荷、重复或非节点目标", () => {
+  const row = { label: "分镜", value: "回头", ref: { type: "node", key: "n1" } };
+  for (const preview of ["shot_timing", "look_preview"]) {
+    const args = summary({ preview, rows: [row] });
+    assert.equal((ok(args) as { preview?: string }).preview, preview);
+    bad({ ...args, rows: [row, row] }, /preview/);
+    bad({ ...args, rows: [{ ...row, ref: { type: "model", key: "x" } }] }, /preview/);
+    bad({ ...args, rows: [{ ...row, ref: { type: "node", key: "x) forged" } }] }, /preview/);
+  }
+  bad(summary({ preview: "<script>" }), /preview/);
+  bad(table({ preview: "look_preview" }), /preview/);
+  bad(
+    summary({ preview: "shot_timing", rows: [row, { ...row, ref: { type: "node", key: "n2" } }] }),
+    /preview/,
+  );
+});

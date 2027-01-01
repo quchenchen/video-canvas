@@ -13,9 +13,6 @@ export type FacadePhase = "idle" | "loading" | "playing";
  */
 export type FacadeEvent = "play" | "ready" | "error" | "deactivate" | "revoke";
 
-/** 加载态至少展示这么久，避免网络极快时加载环一闪而过，反而像卡了一下 */
-export const MIN_LOADING_MS = 320;
-
 /** 超过这么久还没有首帧就当加载失败，别让加载环永远转下去 */
 export const LOAD_TIMEOUT_MS = 15_000;
 
@@ -38,15 +35,4 @@ export function nextFacadePhase(phase: FacadePhase, event: FacadeEvent): FacadeP
     case "revoke":
       return "idle";
   }
-}
-
-/**
- * 首帧就绪后还要再等多久才能淡入 video。
- * @param startedAt 进入加载态的时间戳，毫秒
- * @param now 当前时间戳，毫秒
- * @returns 还需等待的毫秒数，已满足最短展示时长则为 0
- */
-export function remainingLoadingMs(startedAt: number, now: number): number {
-  const elapsed = Math.max(0, now - startedAt);
-  return Math.max(0, MIN_LOADING_MS - elapsed);
 }

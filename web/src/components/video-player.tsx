@@ -11,7 +11,6 @@ import { createVideoSlotPool, formatMediaDuration } from "@/utils/canvas/media-l
 import {
   LOAD_TIMEOUT_MS,
   nextFacadePhase,
-  remainingLoadingMs,
   type FacadeEvent,
   type FacadePhase,
 } from "@/utils/canvas/video-facade-state";
@@ -226,8 +225,8 @@ function FacadeVideo({ src, phase, onFrame, onError, onRevoke, onVideo }: Facade
         }}
         playsInline
         preload="auto"
-        onLoadedData={onFrame}
-        onError={onLoadError}
+        onLoadedData={isPresent ? onFrame : undefined}
+        onError={isPresent ? onLoadError : undefined}
         className="size-full object-contain"
       />
       <VideoControls videoRef={videoRef} />
@@ -258,22 +257,20 @@ type VideoPlayerProps = {
  * 失去激活、加载失败、被名额池回收时，视频停止并淡出，露出封面。
  * 填满父级盒子，画幅由父级决定。
  */
-export function VideoPlayer({
-  src,
-  durationMs,
-  active = true,
-  onVideo,
-  playSignal,
-}: VideoPlayerProps) {
+export function VideoPlayer(props: VideoPlayerProps) {
+  return <PlayerSession key={props.src} {...props} />;
+}
+
+/** 素材换版时旧播放器、加载计时器与暂停帧一起释放。 */
+function PlayerSession({ src, durationMs, active = true, onVideo, playSignal }: VideoPlayerProps) {
   const { t } = useTranslation("generation");
   const reduce = useReducedMotion();
   const [phase, setPhase] = useState<FacadePhase>("idle");
-  const [frameReady, setFrameReady] = useState(false);
+  const [showSpinner, setShowSpinner] = useState(false);
   /** 封面是否已就绪（加载完或确定没有封面）；播放钮和时长角标等它一起淡入 */
   const [posterSettled, setPosterSettled] = useState(false);
   /** 每次点播放换一个，旧 video 还在淡出时不会被新一轮播放复用 */
   const [session, setSession] = useState(0);
-  const startedAt = useRef(0);
   const duration = formatMediaDuration(durationMs);
 
   const dispatch = useCallback(
@@ -294,15 +291,12 @@ export function VideoPlayer({
     if (!active) setPhase(nextFacadePhase(phase, "deactivate"));
   }
 
-  // 首帧到了，但加载态要满最短展示时长才淡入 video，免得加载环一闪而过
+  /** 加载提示延后一个短动效，首帧、声音和读屏状态都不等待这只计时器。 */
   useEffect(() => {
-    if (phase !== "loading" || !frameReady) return;
-    const timer = setTimeout(
-      () => dispatch("ready"),
-      remainingLoadingMs(startedAt.current, performance.now()),
-    );
+    if (phase !== "loading") return;
+    const timer = setTimeout(() => setShowSpinner(true), DURATION.fast * 1000);
     return () => clearTimeout(timer);
-  }, [phase, frameReady, dispatch]);
+  }, [phase, session]);
 
   // 迟迟没有首帧就按失败处理，别让加载环永远转下去
   useEffect(() => {
@@ -313,8 +307,7 @@ export function VideoPlayer({
 
   /** 从封面开始播放：挂载新一轮 video，封面压暗转圈，首帧出来后淡入 */
   const start = useCallback(() => {
-    startedAt.current = performance.now();
-    setFrameReady(false);
+    setShowSpinner(false);
     setSession((n) => n + 1);
     dispatch("play");
   }, [dispatch]);
@@ -328,6 +321,7 @@ export function VideoPlayer({
   }, [playSignal, phase, start]);
 
   const loading = phase === "loading";
+  const spinning = loading && showSpinner;
   const playing = phase === "playing";
   const transition = playing ? LEAVE : ENTER;
 
@@ -340,7 +334,7 @@ export function VideoPlayer({
             key={session}
             src={src}
             phase={phase}
-            onFrame={() => setFrameReady(true)}
+            onFrame={() => dispatch("ready")}
             onError={fail}
             onRevoke={() => dispatch("revoke")}
             onVideo={onVideo}
@@ -374,13 +368,13 @@ export function VideoPlayer({
         <motion.span
           className="absolute inset-0 rounded-full bg-black/55 shadow-lg backdrop-blur"
           initial={false}
-          animate={{ opacity: loading ? 0 : 1 }}
+          animate={{ opacity: spinning ? 0 : 1 }}
           transition={SWAP}
         />
         <motion.span
           className="relative col-start-1 row-start-1"
           initial={false}
-          animate={{ opacity: loading ? 0 : 1, scale: loading && !reduce ? 0.6 : 1 }}
+          animate={{ opacity: spinning ? 0 : 1, scale: spinning && !reduce ? 0.6 : 1 }}
           transition={SWAP}
         >
           <Play className="size-5 translate-x-px fill-current" />
@@ -388,35 +382,37 @@ export function VideoPlayer({
         <motion.span
           className="relative col-start-1 row-start-1"
           initial={false}
-          animate={{ opacity: loading ? 1 : 0, scale: loading || reduce ? 1 : 0.8 }}
+          animate={{ opacity: spinning ? 1 : 0, scale: spinning || reduce ? 1 : 0.8 }}
           transition={SWAP}
         >
           {/* 减少动态效果时环不旋转，只留静止的弧 */}
-          <svg
-            viewBox="0 0 28 28"
-            className={reduce ? "size-7" : "size-7 animate-spin [animation-duration:0.9s]"}
-            aria-hidden
-          >
-            <circle
-              cx="14"
-              cy="14"
-              r="11"
-              fill="none"
-              stroke="currentColor"
-              strokeOpacity="0.25"
-              strokeWidth="2.4"
-            />
-            <circle
-              cx="14"
-              cy="14"
-              r="11"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.4"
-              strokeLinecap="round"
-              strokeDasharray="22 66"
-            />
-          </svg>
+          {spinning && (
+            <svg
+              viewBox="0 0 28 28"
+              className={reduce ? "size-7" : "size-7 animate-spin [animation-duration:0.9s]"}
+              aria-hidden
+            >
+              <circle
+                cx="14"
+                cy="14"
+                r="11"
+                fill="none"
+                stroke="currentColor"
+                strokeOpacity="0.25"
+                strokeWidth="2.4"
+              />
+              <circle
+                cx="14"
+                cy="14"
+                r="11"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeDasharray="22 66"
+              />
+            </svg>
+          )}
         </motion.span>
       </motion.button>
       <span role="status" className="sr-only">

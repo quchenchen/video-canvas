@@ -47,11 +47,14 @@ function ProgressRing({ percent }: { percent: number }) {
  */
 export function AttachmentTray({
   items,
+  large = false,
   vision,
   onRetry,
   onRemove,
 }: {
   items: TrayItem[];
+  /** 画布输入框上方的独立图片预览。 */
+  large?: boolean;
   /** 当前模型能不能看图 */
   vision: boolean;
   onRetry: (id: string) => void;
@@ -107,6 +110,7 @@ export function AttachmentTray({
               title={failed && item.error ? `上传失败：${item.error}` : item.name}
               className={cn(
                 "group/tile border-chrome-border relative size-14 shrink-0 overflow-hidden rounded-lg border",
+                large && "size-20 rounded-xl",
                 failed && "border-status-warning ring-status-warning ring-1",
                 !vision && item.status === "done" && "opacity-45",
               )}

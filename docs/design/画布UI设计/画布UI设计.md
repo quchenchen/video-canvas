@@ -725,22 +725,22 @@ idle（封面）          loading（B）               playing / paused（选中
 
 | 触发                                   | 属性                                                                                              | 时长 / 曲线                                      | 方向                                                       |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------- |
-| 点击播放（进入 loading）               | 按钮背景 `→ transparent`；三角 `scale 1→0.6` + `opacity →0`；加载环 `scale 0.8→1` + `opacity 0→1` | `DURATION.fast` 120ms，`EASE_OUT`                | 同一个按钮原地变形，不新增元素                             |
-| 同上                                   | 遮罩 `opacity 0→1`                                                                                | `DURATION.base` 180ms                            | 整块封面均匀压暗                                           |
+| 等待首帧超过 120 ms                    | 按钮背景 `→ transparent`；三角 `scale 1→0.6` + `opacity →0`；加载环 `scale 0.8→1` + `opacity 0→1` | `DURATION.fast` 120ms，`EASE_OUT`                | 同一个按钮原地变形，不新增元素                             |
+| 点击播放                               | 遮罩 `opacity 0→1`                                                                                | `DURATION.base` 180ms                            | 整块封面均匀压暗                                           |
 | 点击瞬间                               | 按钮 `TAP`（`scale 0.96`）                                                                        | —                                                | 100ms 内给反馈                                             |
 | 首帧就绪（loading → playing）          | `<video>` 在封面上方 `opacity 0→1`；遮罩、加载环淡出；按钮 `scale →0.9` + `opacity →0`            | video 淡入 `DURATION.base` 180ms；其余淡出 126ms | 封面始终在底下，不会黑一下                                 |
 | 退回封面（节点未选中，无论是否在播放） | `<video>` `opacity 1→0` 露出封面；控制条淡出；按钮 `scale 0.9→1` + `opacity 0→1`                  | 淡出 126ms（进入的 70%），按钮 `DURATION.base`   | 回到点击前的样子，按钮在原位                               |
 | 加载环旋转                             | `rotate 0→360°`                                                                                   | 0.9s 线性循环                                    | 生成中类状态指示，属于规范里“常驻循环”的例外，加载结束即停 |
 | 减少动态效果                           | 环不旋转（静止弧），所有位移和缩放去掉，只留 `opacity` 淡入淡出                                   | —                                                | 读屏文本“视频加载中”照常                                   |
 
-**防闪规则**：loading 至少显示 320ms。网络极快时，首帧早于 320ms 也要等到 320ms 再淡入 video，否则环一闪而过，反而像卡了一下。
+**防闪规则变更**　原为加载态至少显示 320 ms。现在点击后立即压暗封面并通知读屏，等待 120 ms 仍无首帧才把三角换成加载环。首帧就绪便播放，撤销尚未触发的加载环。切换素材版本时清除旧播放器和计时器。
 
 #### 状态表
 
 | 状态                                                | 表现                                                                                 |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | idle                                                | 封面 + 播放按钮 + 时长角标                                                           |
-| loading                                             | 封面压暗 + 旋转环；按钮不可再点；容器 `role="status"`，读屏读“视频加载中”            |
+| loading                                             | 封面压暗，120 ms 后显示旋转环，按钮不可再点。容器 `role="status"`，读屏读“视频加载中”            |
 | playing                                             | video + 控制条                                                                       |
 | paused 且节点选中                                   | 保留 video 和控制条，停在当前帧                                                      |
 | 节点变为未选中（playing / paused / loading 均适用） | 立即 `pause()`，退回封面（见动效表）；loading 中取消选中则中止加载。再点播放从头开始 |
@@ -754,7 +754,7 @@ idle（封面）          loading（B）               playing / paused（选中
 
 #### 涉及的组件与文件
 
-- `components/canvas/video-facade.tsx`：新增 `loading` 状态、`active` 属性；加载环、遮罩、video 淡入淡出；监听 `loadeddata` / `error` / `pause` / `ended`；`active` 变为 false 时 `pause()` 并 `setPlaying(false)`（含 loading 中）。
+- `components/video-player.tsx`：新增 `loading` 状态、`active` 属性；加载环、遮罩、video 淡入淡出；监听 `loadeddata` / `error` / `pause` / `ended`；`active` 变为 false 时 `pause()` 并 `setPlaying(false)`（含 loading 中）。
 - `components/canvas/node-body.tsx`：`NodeMediaBody` 增加 `active` 并透传给 `VideoFacade`。
 - `components/canvas/node-video-body.tsx`：`NodeVideoBody` 增加 `active` 并透传。
 - `pages/canvas/video-node.tsx`：把 `MediaTaskNode` 的 `selected` 传下去。
@@ -830,7 +830,7 @@ idle（封面）          loading（B）               playing / paused（选中
 - `index.css`：`:root` 和 `.dark` 各补一条 `--sheen`（浅色 `oklch(1 0 0 / 0.7)`，深色 `oklch(1 0 0 / 0.09)`），`@theme inline` 里映射 `--color-sheen`；新增 `@keyframes node-sheen`。
 - `components/canvas/media-skeleton.tsx`（新）：`MediaSkeleton` 占位层，内部带 150ms 的延迟出现逻辑，导出给图片和视频共用。
 - `components/canvas/media-preview.tsx`：`ImageLayersInner` 缩略图和原图都未加载完时渲染 `MediaSkeleton`，缩略图 `<img>` 加 `opacity` 淡入；`VideoPosterInner` 加 `loaded` 状态，封面到了再淡入。
-- `components/canvas/video-facade.tsx`：播放钮和时长角标跟随封面 `loaded` 一起淡入（需要 `VideoPoster` 暴露 `onLoad`）。
+- `components/video-player.tsx`：播放钮和时长角标跟随封面 `loaded` 一起淡入（需要 `VideoPoster` 暴露 `onLoad`）。
 - `lib/motion.ts`：不新增档位，用现有 `DURATION.base` / `DURATION.exit`；150ms 延迟作为 `SKELETON_DELAY` 常量加进来。
 - `ui/skeleton.tsx`：不改（它是“生成中”的呼吸骨架，另有用途）。
 

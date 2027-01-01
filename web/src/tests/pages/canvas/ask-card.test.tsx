@@ -148,14 +148,14 @@ function fakeCtl(a: AgentApprovalDto, calls: Calls, actionable: boolean): AgentC
   } as unknown as AgentController;
 }
 
-async function mount(kind: "card" | "row", a: AgentApprovalDto) {
+async function mount(kind: "card" | "row" | "canvas", a: AgentApprovalDto) {
   const container = win.document.createElement("div");
   win.document.body.appendChild(container);
   const calls: Calls = { decisions: [] };
   let root: Root;
   await act(async () => {
     root = createRoot(container);
-    const ctl = fakeCtl(a, calls, kind === "card");
+    const ctl = { ...fakeCtl(a, calls, kind !== "row"), canvasMode: kind === "canvas" };
     root.render(
       kind === "card" ? (
         <ApprovalCard approval={a} ctl={ctl} />
@@ -356,6 +356,25 @@ describe("单题提问", () => {
   });
 });
 
+describe("画布单题直接使用主输入框", () => {
+  test("开放题只显示一次，复用底部输入，保留显式跳过", async () => {
+    const q: AgentAskQuestion = {
+      id: "q",
+      kind: "text",
+      question: "你准备怎么安排雨夜回头这一镜？",
+      required: true,
+    };
+    const m = await mount("canvas", multi([q]));
+    try {
+      expect(m.container.textContent).toContain(q.question);
+      expect(m.container.querySelectorAll("form, textarea, input")).toHaveLength(0);
+      await click(m.container.querySelector("button"));
+      expect(m.calls.decisions).toEqual([{ decision: "reject" }]);
+    } finally {
+      await m.unmount();
+    }
+  });
+});
 describe("消息流里的记录行", () => {
   const decided = (
     answers: Array<[string, string]>,
@@ -375,7 +394,29 @@ describe("消息流里的记录行", () => {
       },
     });
 
-  test("答完后每题一行「↳ 问题 回答」，没答的选填题写「没回答」", async () => {
+  test("窄栏历史里的题目、长回答和跳过的题目都能完整换行", async () => {
+    const question = "你想围绕“年后”做什么？比如写短剧、搭分镜，还是整理素材？";
+    const answer = "分镜图" + "a".repeat(160) + "\n再试色";
+    for (const status of ["approved", "rejected", "expired", "pending"] as const) {
+      const a = legacy({
+        status,
+        payload: { question, kind: "text" },
+        decision: status === "approved" ? { decision: "approve", answer } : null,
+      });
+      const m = await mount("row", a);
+      try {
+        expect(m.container.textContent).toContain(question);
+        if (status === "approved") expect(m.container.textContent).toContain(answer);
+        expect(m.container.querySelectorAll(".truncate, .whitespace-nowrap, .h-7")).toHaveLength(0);
+        expect(m.container.innerHTML).not.toContain("max-w-[55%]");
+        expect(m.container.querySelector(".wrap-anywhere")).not.toBeNull();
+      } finally {
+        await m.unmount();
+      }
+    }
+  });
+
+  test("答完后逐题显示完整问答，没答的选填题写「没回答」", async () => {
     const m = await mount(
       "row",
       decided([
@@ -402,7 +443,7 @@ describe("消息流里的记录行", () => {
     await m.unmount();
   });
 
-  test("旧的单题提问：答过是一行，跳过仍是「跳过了这个问题」", async () => {
+  test("旧的单题提问：答过保留问题和答案，跳过仍是「跳过了这个问题」", async () => {
     const answered = await mount(
       "row",
       legacy({ status: "approved", decision: { decision: "approve", answer: "9:16" } }),

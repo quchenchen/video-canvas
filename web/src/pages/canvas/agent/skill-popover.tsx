@@ -22,7 +22,10 @@ import { useSkillCatalog } from "./use-skill-catalog";
 export function SkillPopover({
   onPick,
   disabled,
+  menu = false,
 }: {
+  /** 在加号菜单内提供带文字的紧凑入口。 */
+  menu?: boolean;
   onPick: (chip: Chip) => void;
   disabled?: boolean;
 }) {
@@ -33,8 +36,13 @@ export function SkillPopover({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <ChromeTooltip label="插入技能" side="top">
-        <PopoverTrigger aria-label="插入技能" disabled={disabled} className={AGENT_ICON_BTN}>
+        <PopoverTrigger
+          aria-label="插入技能"
+          disabled={disabled}
+          className={menu ? AGENT_PICKER_ROW : AGENT_ICON_BTN}
+        >
           <Workflow aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
+          {menu && <span className="text-[13px]">插入技能</span>}
         </PopoverTrigger>
       </ChromeTooltip>
       <PopoverContent

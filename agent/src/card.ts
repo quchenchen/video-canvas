@@ -55,7 +55,7 @@ interface CardBase {
   sources?: CardSource[];
 }
 export type Card =
-  | (CardBase & { kind: "summary"; rows: SummaryRow[] })
+  | (CardBase & { kind: "summary"; rows: SummaryRow[]; preview?: "shot_timing" | "look_preview" })
   | (CardBase & { kind: "table"; columns: string[]; rows: Array<{ cells: TableCell[] }> });
 
 export const CARD_LIMITS = {
@@ -225,8 +225,19 @@ function validate(args: unknown): Card {
 
   if (args.kind === "summary") {
     const rows = list(args.rows, "rows", 1, CARD_LIMITS.summaryRows).map(summaryRow);
-    return withExtra({ kind: "summary" as const, ...base, rows });
+    const card = { kind: "summary" as const, ...base, rows };
+    const preview = args.preview;
+    if (preview == null) return withExtra(card);
+    if (preview !== "shot_timing" && preview !== "look_preview")
+      throw new Bad("preview 只能是 shot_timing 或 look_preview");
+    if (preview === "shot_timing" && rows.length !== 1)
+      throw new Bad("shot_timing preview 只引用一个分镜表");
+    const ids = rows.map((row) => (row.ref?.type === "node" ? row.ref.key : undefined));
+    if (ids.some((id) => !id || /[\s()]/.test(id)) || new Set(ids).size !== ids.length)
+      throw new Bad("preview 每行必须引用不同的画布节点");
+    return withExtra({ ...card, preview } as Card);
   }
+  if (args.preview != null) throw new Bad("preview 仅适用于 summary");
   const columns = list(args.columns, "columns", CARD_LIMITS.columnsMin, CARD_LIMITS.columnsMax).map(
     (c, i) => need(c, `columns[${i}]`, CARD_LIMITS.column),
   );

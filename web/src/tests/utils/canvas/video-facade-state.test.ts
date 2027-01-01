@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  LOAD_TIMEOUT_MS,
-  MIN_LOADING_MS,
-  nextFacadePhase,
-  remainingLoadingMs,
-} from "@/utils/canvas/video-facade-state";
+import { LOAD_TIMEOUT_MS, nextFacadePhase } from "@/utils/canvas/video-facade-state";
 
 describe("nextFacadePhase：视频节点封面 ⇄ 视频的状态机", () => {
   test("封面点击播放进入加载中", () => {
@@ -45,23 +40,7 @@ describe("nextFacadePhase：视频节点封面 ⇄ 视频的状态机", () => {
   });
 });
 
-describe("remainingLoadingMs：加载态最短展示时长", () => {
-  test("首帧来得太快，补足剩余时间，避免加载环一闪而过", () => {
-    expect(remainingLoadingMs(1000, 1100)).toBe(MIN_LOADING_MS - 100);
-  });
-
-  test("已经展示够久，不再等待", () => {
-    expect(remainingLoadingMs(1000, 1000 + MIN_LOADING_MS)).toBe(0);
-    expect(remainingLoadingMs(1000, 9000)).toBe(0);
-  });
-
-  test("时钟回拨时不超过最短时长", () => {
-    expect(remainingLoadingMs(1000, 500)).toBe(MIN_LOADING_MS);
-  });
-});
-
-describe("常量", () => {
-  test("加载超时远大于最短展示时长", () => {
-    expect(LOAD_TIMEOUT_MS).toBeGreaterThan(MIN_LOADING_MS * 10);
-  });
+test("加载超时保留 15 秒，首帧到达无需满足最短加载时长", () => {
+  expect(LOAD_TIMEOUT_MS).toBe(15_000);
+  expect(nextFacadePhase(nextFacadePhase("idle", "play"), "ready")).toBe("playing");
 });
